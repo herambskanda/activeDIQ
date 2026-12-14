@@ -22,7 +22,8 @@ const (
 	CodeNoAddress         = "no_address" // the account has no mail address
 	CodeNoRenderer        = "no_renderer"
 	CodeRenderFailed      = "render_failed"
-	CodeAttemptsExhausted = "attempts_exhausted" // reserved for a row found past its last attempt after a crash
+	CodeCredentials       = "credentials_unavailable" // the relay's sealed AUTH password could not be opened (transient: the key provider may be down)
+	CodeAttemptsExhausted = "attempts_exhausted"      // reserved for a row found past its last attempt after a crash
 )
 
 // LeaseSlack is the least a Lease must exceed the sender's timeout by, so an outcome is recorded
@@ -68,6 +69,8 @@ type Dispatcher struct {
 	Deliveries *Deliveries
 	Sender     *mail.Sender
 	Accounts   Accounts
+	// Keys opens the relay's sealed AUTH password. It may be nil only while no tenant has one.
+	Keys settings.DEKSource
 	// Renderers by Delivery purpose.
 	Renderers map[string]Renderer
 	// Backoff is the wait before attempt n+1 after attempt n failed (n starts at 1). Default 1 m, 5 m,
@@ -221,18 +224,29 @@ func (d *Dispatcher) attempt(ctx context.Context, t tenant.ID, lease time.Durati
 	var content Content
 	var relay settings.Relay
 	var from mailaddr.Address
+	var auth mail.Auth
+	defer func() { auth.Password.Destroy() }()
 	var o outcome
 	err := d.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
 		o = outcome{}
-		cfg, err := (settings.Store{}).Get(ctx, tx)
-		if err != nil {
+		auth.Password.Destroy() // a retried transaction starts clean
+		cfg, pw, err := (settings.Store{Keys: d.Keys}).ForSend(ctx, t, tx)
+		switch {
+		case errors.Is(err, settings.ErrCredentials):
+			o.code = CodeCredentials
+			return nil
+		case err != nil:
 			return err
 		}
+		auth = mail.Auth{Password: pw}
 		if cfg.Relay == nil {
 			o.code = mail.CodeNoRelay
 			return nil
 		}
 		relay = *cfg.Relay
+		if relay.PasswordSet {
+			auth.Username = relay.Username
+		}
 		if from, err = mailaddr.Parse(relay.From); err != nil {
 			o.code = mail.CodeNoRelay
 			return nil
@@ -303,7 +317,7 @@ func (d *Dispatcher) attempt(ctx context.Context, t tenant.ID, lease time.Durati
 	case o.lost || o.code != "":
 		return o
 	}
-	res, err := d.Sender.Send(ctx, relay, mail.Message{From: from, To: to, Subject: content.Subject, Text: content.Text, Attachments: content.Attachments})
+	res, err := d.Sender.SendAuth(ctx, relay, auth, mail.Message{From: from, To: to, Subject: content.Subject, Text: content.Text, Attachments: content.Attachments})
 	if err != nil {
 		var me *mail.Error
 		if errors.As(err, &me) {

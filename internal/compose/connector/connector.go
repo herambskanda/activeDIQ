@@ -26,7 +26,7 @@ import (
 // crash loop.
 var (
 	ErrNoConfig    = errors.New("connector: " + config.EnvConnectorConfig + " is not set")
-	ErrNotEnrolled = errors.New("connector: not enrolled; enrol this connector first")
+	ErrNotEnrolled = errors.New("connector: not enrolled; run `connector enrol` first")
 	// ErrStateDirUnsafe: the state directory (or its parent) could not be created or verified as
 	// restricted to the service identity. The connector refuses to start: it reads and writes the
 	// shrink baseline, ratchet and records there (T-0577, T-0596).

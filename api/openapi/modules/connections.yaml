@@ -5,6 +5,51 @@
 # credential of ours, so the state it presents is the credential.
 paths:
   /connections:
+    get:
+      tags: [connections]
+      operationId: listConnections
+      summary: List the caller's connections with their lifecycle state
+      description: >-
+        One page of the directory connections of the caller's tenant in every lifecycle state, drafts and
+        verifying ones included, discarded ones excluded. listConnectionHealth answers only for connections
+        that are in service, so this is how a connection that is still being set up is found again. Rows are
+        ordered by createdAt, then id, so the order is stable. A row carries no credential, credential
+        reference, directory identity or bind identity; getConnection reads one connection. The tenant is the
+        authenticated principal's. A caller without connections.read gets 403, never an empty list.
+      x-permission: connections.read
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-002]
+      parameters:
+        - $ref: shared/paging.yaml#/components/parameters/PageCursor
+        - $ref: shared/paging.yaml#/components/parameters/PageLimit
+      responses:
+        "200":
+          description: A page of connections
+          content:
+            application/json:
+              schema:
+                $ref: modules/connections.yaml#/components/schemas/ConnectionList
+              example:
+                items:
+                  - id: 3f0c8a52-6a1e-4c1b-9d57-2a7b1e5c9a10
+                    kind: ad_forest
+                    displayName: corp.example.com
+                    state: draft
+                    createdAt: "2026-11-12T08:14:03Z"
+                page:
+                  nextCursor: null
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
     post:
       tags: [connections]
       operationId: createConnection
@@ -12,10 +57,11 @@ paths:
       description: >-
         Creates a connection in the draft state (DM-10, spec L1) and answers it with its id. Nothing is read
         from the directory and nothing is activated: the connection has no directoryIdentity until a
-        verification (verifyConnection) reads it. The connection binds an existing directory credential by
-        credentialId (a gMSA, a keytab reference or an Entra certificate registered through the credential
-        flow); this operation never accepts a password, keytab or key, so a secret cannot travel in this
-        body. An AD forest needs transport ldaps or starttls, and an Entra tenant takes none. There is no
+        verification (verifyConnection) reads it. The connection binds an existing directory credential when
+        credentialId is supplied (a gMSA, a keytab reference or an Entra certificate registered through the
+        credential flow), otherwise the server generates a connector-local reference (AD forests only; the
+        keytab stays on the connector host). This operation never accepts a password, keytab or key, so a
+        secret cannot travel in this body. An AD forest needs transport ldaps or starttls, and an Entra tenant takes none. There is no
         option to skip certificate validation. Needs a fresh step-up (TM section 7.4, directory credential or
         connection changes). The Idempotency-Key is the request ID of the audit event: a retry with the same
         key and body answers the connection already created and changes nothing, and the same key with a
@@ -135,8 +181,8 @@ paths:
         draft whatever the verdict (DM-10.I10); it never activates. A verdict of pass needs every required
         check answered, and an over-privilege or read-sufficiency question that could not be answered is
         could_not_verify, never a pass. The run is synchronous: the answer is the completed run, and a run
-        that did not complete (the connector stream ended without its completion message) is answered 503,
-        records no result and can be repeated. A connection that is not a draft answers 409 wrong_state.
+        that did not complete (the connector stream ended without its completion message) is answered 503, is
+        recorded as a failed run (DM-10.I10) and can be repeated with a new Idempotency-Key. A connection that is not a draft answers 409 wrong_state.
         Reasons and messages never carry a DN, object name, account name, directory result text or secret;
         the objects behind a finding are read through the findings view, which needs connections.verify and
         is not part of this answer. The Idempotency-Key is the request ID of the audit events: a retry with
@@ -214,6 +260,126 @@ paths:
           $ref: shared/problems.yaml#/components/responses/Internal
         "503":
           $ref: shared/problems.yaml#/components/responses/DirectoryUnavailable
+  /connections/{connectionId}/activate:
+    post:
+      tags: [connections]
+      operationId: activateConnection
+      summary: Activate a draft connection
+      description: >-
+        Moves a draft connection to active (DM-10 L4). Activation needs a passing verification at most 15
+        minutes old (FR-17); when the newest one is older or there is none, the connection is verified inline
+        first. A refused activation leaves the connection in draft and answers 409: code is the refusal
+        reason and errors names each check that did not pass (pointer /checks/V7, code the check's reason,
+        detail its title). A connection that is already active answers 200 with its newest run and changes
+        nothing, so a retry is safe; any other state that is not draft answers 409 wrong_state. An activator who may not
+        be granted what activation grants answers 403 naming the privilege, and nothing is activated. If a
+        role that activation grants no longer carries only its intended permissions, the answer is 409
+        activation_role_changed and nothing is activated. A run
+        that did not complete answers 503. The Idempotency-Key is the request ID of the audit events: a retry
+        with the same key never starts a second inline verification. Needs a fresh step-up.
+      x-permission: connections.manage
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 1024
+      x-activediq-parity: [ADM-002]
+      parameters:
+        - $ref: modules/connections.yaml#/components/parameters/ConnectionId
+        - $ref: modules/connections.yaml#/components/parameters/ConnectionIdempotencyKey
+      responses:
+        "200":
+          description: The active connection and the run that qualified it
+          content:
+            application/json:
+              schema:
+                $ref: modules/connections.yaml#/components/schemas/ConnectionVerificationResult
+              example:
+                connection:
+                  id: 3f0c8a52-6a1e-4c1b-9d57-2a7b1e5c9a10
+                  kind: ad_forest
+                  displayName: corp.example.com
+                  state: active
+                  transport: ldaps
+                  directoryIdentity: 0b4f1c3e-52d7-4a68-9e0b-6c1d7a3f8e25
+                  credentialId: 7b1d4e90-3c52-4f0a-8a61-0e2f9d6c4b13
+                  lastVerificationId: 5d2a9c71-8e34-4b06-a1f7-3c9e0d5b6a42
+                  verifiedAt: "2026-11-15T13:41:12Z"
+                  createdAt: "2026-11-15T13:40:00Z"
+                  updatedAt: "2026-11-15T13:42:00Z"
+                verification:
+                  id: 5d2a9c71-8e34-4b06-a1f7-3c9e0d5b6a42
+                  kind: onboarding
+                  verdict: pass
+                  startedAt: "2026-11-15T13:41:02Z"
+                  completedAt: "2026-11-15T13:41:12Z"
+                  checkListVersion: 1
+                  checks:
+                    - check: V1
+                      title: Locate
+                      outcome: pass
+                      reason: null
+                      message: null
+                      findingCount: 0
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "422":
+          $ref: shared/problems.yaml#/components/responses/IdempotencyKeyReuse
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+        "503":
+          $ref: shared/problems.yaml#/components/responses/DirectoryUnavailable
+  /connections/{connectionId}/connector-token:
+    post:
+      tags: [connections]
+      operationId: issueConnectorToken
+      summary: Issue the enrolment token of a connection's connector
+      description: >-
+        Creates a pending connector component, its single-use enrolment token (one hour) and the
+        connection's binding to it in one transaction. The token is in this response and nowhere else:
+        only its SHA-256 is stored and no later read returns it. Issuing again retires each earlier
+        component of this connection that never enrolled, so its token stops working; an enrolled
+        connector keeps serving. A replay with the same Idempotency-Key answers 409
+        token_already_issued, because the token cannot be shown twice. Needs a fresh step-up.
+      x-permission: fleet.enrollment.issue
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: reveal
+        maxBodyBytes: 1024
+      x-activediq-parity: [ADM-002]
+      parameters:
+        - $ref: modules/connections.yaml#/components/parameters/ConnectionId
+        - $ref: modules/connections.yaml#/components/parameters/ConnectionIdempotencyKey
+      responses:
+        "201":
+          description: The token, shown once
+          content:
+            application/json:
+              schema:
+                $ref: modules/connections.yaml#/components/schemas/ConnectorToken
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/StepUpRequired
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
   /connections/health:
     get:
       tags: [connections]
@@ -481,7 +647,7 @@ components:
         What createConnection needs. transport is required for ad_forest and must be absent for
         entra_tenant. There is no field for a secret.
       type: object
-      required: [kind, displayName, credentialId]
+      required: [kind, displayName]
       additionalProperties: false
       properties:
         kind:
@@ -491,7 +657,9 @@ components:
           minLength: 1
           maxLength: 200
         credentialId:
-          description: The directory credential to bind, by id. A reference, never material.
+          description: >-
+            The directory credential to bind, by id. A reference, never material. Omit it for an AD forest to
+            have the server generate a connector-local reference. Required for an Entra tenant.
           type: string
           format: uuid
         transport:
@@ -534,11 +702,33 @@ components:
         updatedAt:
           type: string
           format: date-time
+    ConnectorToken:
+      description: >-
+        The enrolment token of a connector, returned once at issue. Give it to the connector's enrol
+        command on stdin or in a file only the connector can read.
+      type: object
+      required: [token, componentId, tokenId, expiresAt]
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+          maxLength: 128
+        componentId:
+          type: string
+          format: uuid
+        tokenId:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+          format: date-time
     VerificationKind:
-      description: Why the run happened. verifyConnection records onboarding runs.
+      description: >-
+        Why the run happened. verifyConnection records onboarding runs; activateConnection records an
+        activation run when it has to verify inline.
       type: string
       x-activediq-enum: open
-      enum: [onboarding]
+      enum: [onboarding, activation]
     VerificationVerdict:
       description: pass, refused (over-privilege only, overridable), could_not_verify or failed.
       type: string
@@ -615,6 +805,38 @@ components:
           $ref: modules/connections.yaml#/components/schemas/Connection
         verification:
           $ref: modules/connections.yaml#/components/schemas/ConnectionVerification
+    ConnectionListItem:
+      description: One connection in the list. Nothing here is a credential, a directory identity or an identity the connection binds as.
+      type: object
+      required: [id, kind, displayName, state, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: modules/connections.yaml#/components/schemas/ConnectionKind
+        displayName:
+          type: string
+          maxLength: 200
+        state:
+          $ref: modules/connections.yaml#/components/schemas/ConnectionLifecycleState
+        createdAt:
+          type: string
+          format: date-time
+    ConnectionList:
+      description: A page of the tenant's connections.
+      type: object
+      required: [items, page]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 1000
+          items:
+            $ref: modules/connections.yaml#/components/schemas/ConnectionListItem
+        page:
+          $ref: shared/paging.yaml#/components/schemas/PageInfo
     ConnectionHealthList:
       description: One row per readable connection. Not paged, because a tenant has few connections; at most 256.
       type: object

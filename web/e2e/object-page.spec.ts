@@ -45,6 +45,17 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/api/v1/account/profile", (route) =>
     route.fulfill({ json: { language: "en" } }),
   );
+  // The Overview also reads Recent changes.
+  await page.route("**/api/v1/directory/objects/users/*/history*", (route) =>
+    route.fulfill({
+      json: {
+        object: { kind: "user", state: "live", name: "Priya Raman", dn: "CN=Priya Raman" },
+        items: [],
+        nextCursor: null,
+        retention: { policy: "sinceFirstSync", since: "2026-10-02T08:00:00Z" },
+      },
+    }),
+  );
 });
 
 function watch(page: Page) {

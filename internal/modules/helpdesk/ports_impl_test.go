@@ -9,9 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skenzeriq/activediq/internal/platform/egress"
 	"github.com/skenzeriq/activediq/internal/platform/keys"
 	"github.com/skenzeriq/activediq/internal/platform/notify/mail"
+	"github.com/skenzeriq/activediq/internal/platform/notify/mailtest"
 	"github.com/skenzeriq/activediq/internal/platform/notify/settings"
+	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
@@ -176,12 +179,20 @@ func TestSenderNeverLogsBodyOrAddress(t *testing.T) {
 	}
 }
 
-type relayFake struct{ r settings.Relay }
+type relayFake struct {
+	r  settings.Relay
+	pw string
+}
 
-func (r relayFake) Relay(context.Context, tenant.ID) (settings.Relay, error) { return r.r, nil }
+func (r relayFake) Relay(context.Context, tenant.ID) (settings.Relay, mail.Auth, error) {
+	if r.pw == "" {
+		return r.r, mail.Auth{}, nil
+	}
+	return r.r, mail.Auth{Username: r.r.Username, Password: secret.FromBytes([]byte(r.pw))}, nil
+}
 
 func TestMailTransportRefusesPlaintext(t *testing.T) {
-	m, err := NewMailTransport(relayFake{settings.Relay{Host: "smtp.example.com", Security: settings.Plaintext, PlaintextOptIn: true, From: "noreply@example.com"}}, &mail.Sender{Dialer: panicDialer{}})
+	m, err := NewMailTransport(relayFake{r: settings.Relay{Host: "smtp.example.com", Security: settings.Plaintext, PlaintextOptIn: true, From: "noreply@example.com"}}, &mail.Sender{Dialer: panicDialer{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,5 +268,26 @@ func fullConfig(t *testing.T) Config {
 func TestNewTenantMACKeyNeedsItsSources(t *testing.T) {
 	if _, err := NewTenantMACKey(nil, nil); err == nil {
 		t.Fatal("built without sources")
+	}
+}
+
+// A relay with a login: the code mail authenticates after TLS with the configured password.
+func TestMailTransportAuthenticates(t *testing.T) {
+	srv := mailtest.Start(t, mailtest.STARTTLS)
+	srv.RequireAuth("relay-user", "relay-pw-helpdesk")
+	eg, err := egress.New(egress.Config{Allow: mailtest.Loopback(), RootCAs: srv.CA()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay := settings.Relay{Host: srv.Host(), Port: srv.Port(), Security: settings.StartTLS, From: "noreply@ok.example", Username: "relay-user", PasswordSet: true}
+	tr, err := NewMailTransport(relayFake{r: relay, pw: "relay-pw-helpdesk"}, &mail.Sender{Dialer: eg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Deliver(context.Background(), tenant.ID{}, "user@ok.example", "Code", "123456"); err != nil {
+		t.Fatal(err)
+	}
+	if m := srv.Messages(); len(m) != 1 || !m[0].TLS || m[0].AuthUser != "relay-user" {
+		t.Fatalf("messages %+v", m)
 	}
 }

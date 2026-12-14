@@ -47,6 +47,15 @@ grant made directly to `activediq_app`, or to a role it is a member of, must be 
 If the migrations were already applied and only the server refuses to start, run step 3 and start the new
 server. No rollback is needed.
 
+## Saved change-history reports are removed (migration 0129)
+
+The upgrade removes all saved runs and exports of the five change-history reports (`usr-06`, `cmp-03`,
+`grp-05`, `ctc-02`, `ou-02`), whoever ran them and whether or not they hold an old folder path, because older
+results can show a folder path the reader may not see. Exports
+still being made fail. The export files are deleted at the next daily retention pass. Run the report again to
+get a new result. No `export expired` audit event is written for the exports the upgrade expires. Files already
+downloaded or e-mailed cannot be recalled.
+
 ## Rolling back
 
 **Do not roll back only the program after migration 0112.** 0112 drops `inventory_group_members.via`, which

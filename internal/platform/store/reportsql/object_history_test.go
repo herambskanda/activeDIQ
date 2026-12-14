@@ -245,3 +245,78 @@ func TestNewObjectHistorySource_ChecksTheSchema(t *testing.T) {
 		t.Error("an invalid object anchor must be refused")
 	}
 }
+
+// A stored DN of a moved or renamed row may name folders outside the object's current position, so the header
+// row carries a gate that admits only a caller holding a whole naming context in every scope layer (grants,
+// policy, token). Anything narrower renders the gate FALSE, and both the shown DN and the filter box go through it.
+func TestCompileObjectHistory_HistoricalDNGate(t *testing.T) {
+	sub := grant([]authz.ScopeTerm{term(authz.TermSubtree, 1, 2)})
+	one := grant([]authz.ScopeTerm{term(authz.TermOneLevel, 1, 2)})
+	nc := grant([]authz.ScopeTerm{term(authz.TermNamingContext, 1, 3)})
+	ncExc := grant([]authz.ScopeTerm{term(authz.TermNamingContext, 1, 3)}, term(authz.TermSubtree, 1, 5))
+	pat, err := store.LikePattern{}.Contains("vault")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := func(t *testing.T, scope authz.ReadScope) (string, string) {
+		t.Helper()
+		q := historyQuery(scope)
+		q.Text = &pat
+		st, err := reportsql.CompileObjectHistory(historySource(t), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sql, _ := st.Statement()
+		_, rest, ok := strings.Cut(sql, `"t".dn AS dn, `)
+		g, _, ok2 := strings.Cut(rest, " AS dn_visible")
+		if !ok || !ok2 {
+			t.Fatalf("the statement has no DN gate:\n%s", sql)
+		}
+		return g, sql
+	}
+	const closed = "COALESCE(FALSE, false)"
+	for name, sc := range map[string]authz.ReadScope{
+		"subtree":             authztest.ReadScope(sub),
+		"one_level":           authztest.ReadScope(one),
+		"nc_with_exclude":     authztest.ReadScope(ncExc),
+		"policy_narrower":     authztest.ReadScopeWithPolicy(authz.PolicyLayer{Grants: []authz.ScopeGrant{sub}}, nc),
+		"policy_excludes":     authztest.ReadScopeWithPolicy(authz.PolicyLayer{Grants: []authz.ScopeGrant{ncExc}}, nc),
+		"grants_narrower":     authztest.ReadScopeWithPolicy(authz.PolicyLayer{Grants: []authz.ScopeGrant{nc}}, sub),
+		"token_narrower":      authztest.ReadScopeWithToken(authz.TokenLayer{Include: sub.Include}, nc),
+		"token_excludes":      authztest.ReadScopeWithToken(authz.TokenLayer{Include: nc.Include, Exclude: ncExc.Exclude}, nc),
+		"empty":               authztest.ReadScope(),
+		"tenant_wide_subtree": authztest.ReadScopeFor("directory.read", true, sub),
+	} {
+		t.Run("hidden/"+name, func(t *testing.T) {
+			if g, _ := gate(t, sc); g != closed {
+				t.Errorf("gate = %s, want %s", g, closed)
+			}
+		})
+	}
+	for name, sc := range map[string]authz.ReadScope{
+		"naming_context":  authztest.ReadScope(nc),
+		"union_with_more": authztest.ReadScope(sub, nc, ncExc),
+		"policy_wide":     authztest.ReadScopeWithPolicy(authz.PolicyLayer{Grants: []authz.ScopeGrant{sub, nc}}, nc),
+		"token_wide":      authztest.ReadScopeWithToken(authz.TokenLayer{Include: nc.Include}, nc),
+	} {
+		t.Run("shown/"+name, func(t *testing.T) {
+			g, sql := gate(t, sc)
+			if g == closed {
+				t.Fatalf("the gate is closed for a domain-wide caller:\n%s", sql)
+			}
+			// Only naming-context terms open the gate: no subtree or one-level arm is part of it.
+			for _, narrow := range []string{"@>", "parent_guid"} {
+				if strings.Contains(g, narrow) {
+					t.Errorf("the gate holds a narrow term %q: %s", narrow, g)
+				}
+			}
+			const shown = "CASE WHEN h.dn_visible AND c.change_kind IN ('moved', 'renamed') THEN c.dn END"
+			if n := strings.Count(sql, shown); n != 2 {
+				t.Errorf("the gated DN appears %d times, want 2 (the column and the filter):\n%s", n, sql)
+			}
+			if n := strings.Count(sql, "c.dn"); n != 2 {
+				t.Errorf("c.dn is read %d times, want only through the gate", n)
+			}
+		})
+	}
+}

@@ -1595,7 +1595,7 @@
         "description": "What createConnection needs. transport is required for ad_forest and must be absent for entra_tenant. There is no field for a secret.",
         "properties": {
           "credentialId": {
-            "description": "The directory credential to bind, by id. A reference, never material.",
+            "description": "The directory credential to bind, by id. A reference, never material. Omit it for an AD forest to have the server generate a connector-local reference. Required for an Entra tenant.",
             "format": "uuid",
             "type": "string"
           },
@@ -1613,8 +1613,7 @@
         },
         "required": [
           "kind",
-          "displayName",
-          "credentialId"
+          "displayName"
         ],
         "type": "object",
         "x-activediq-tag": "connections"
@@ -1740,6 +1739,61 @@
         "x-activediq-enum": "open",
         "x-activediq-tag": "connections"
       },
+      "ConnectionList": {
+        "additionalProperties": false,
+        "description": "A page of the tenant's connections.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionListItem"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "items",
+          "page"
+        ],
+        "type": "object",
+        "x-activediq-tag": "connections"
+      },
+      "ConnectionListItem": {
+        "additionalProperties": false,
+        "description": "One connection in the list. Nothing here is a credential, a directory identity or an identity the connection binds as.",
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "displayName": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ConnectionKind"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ConnectionLifecycleState"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "displayName",
+          "state",
+          "createdAt"
+        ],
+        "type": "object",
+        "x-activediq-tag": "connections"
+      },
       "ConnectionSummary": {
         "additionalProperties": false,
         "description": "How many connections the tenant has. A count only; no connection is identified.",
@@ -1836,6 +1890,36 @@
         "required": [
           "connection",
           "verification"
+        ],
+        "type": "object",
+        "x-activediq-tag": "connections"
+      },
+      "ConnectorToken": {
+        "additionalProperties": false,
+        "description": "The enrolment token of a connector, returned once at issue. Give it to the connector's enrol command on stdin or in a file only the connector can read.",
+        "properties": {
+          "componentId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "token": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "tokenId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "componentId",
+          "tokenId",
+          "expiresAt"
         ],
         "type": "object",
         "x-activediq-tag": "connections"
@@ -2296,6 +2380,10 @@
           "mail": {
             "maxLength": 1024,
             "type": "string"
+          },
+          "managedServiceAccount": {
+            "description": "True for a group managed service account, listed under computers. It has no object page. Absent otherwise.",
+            "type": "boolean"
           },
           "matchClass": {
             "$ref": "#/components/schemas/DirectorySearchMatchClass"
@@ -2823,16 +2911,22 @@
             ]
           },
           "directCount": {
-            "description": "Direct members the caller may see.",
+            "description": "Direct members the caller may see. Null when the membership is too large to list; items is then empty and nothing was counted.",
             "maximum": 100000000,
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "effectiveCount": {
-            "description": "Effective (nested) members the caller may see.",
+            "description": "Effective (nested) members the caller may see. Null when the membership is too large to list; items is then empty and nothing was counted.",
             "maximum": 100000000,
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "items": {
             "items": {
@@ -3388,6 +3482,27 @@
         "type": "object",
         "x-activediq-tag": "notify"
       },
+      "NotifyRelayCredentials": {
+        "additionalProperties": false,
+        "description": "The relay login (input of notify.settings.credentials.set; the password travels apart from the Action input).",
+        "properties": {
+          "password": {
+            "$ref": "#/components/schemas/SecretInput"
+          },
+          "username": {
+            "description": "The login name, without control characters. At most 255 bytes.",
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "type": "object",
+        "x-activediq-tag": "notify"
+      },
       "NotifyRelaySecurity": {
         "description": "starttls upgrades a plaintext connection and refuses to continue without it; tls is implicit TLS; none is plaintext and needs the opt-in.",
         "enum": [
@@ -3509,6 +3624,10 @@
             "maxItems": 200,
             "type": "array"
           },
+          "clearCredentials": {
+            "description": "Removes the stored relay login. It is also removed whenever the relay's host, port or security changes or the relay is removed. Setting a login is setNotifyCredentials.",
+            "type": "boolean"
+          },
           "relay": {
             "$ref": "#/components/schemas/NotifyRelay"
           }
@@ -3587,7 +3706,7 @@
             "$ref": "#/components/schemas/ObjectChangeKind"
           },
           "dn": {
-            "description": "The distinguished name after the change, for moved and renamed rows only; null otherwise. Text only.",
+            "description": "The distinguished name after the change, for moved and renamed rows only, and only for a caller who holds the object's whole domain with no exclude in every scope layer; null otherwise. Text only.",
             "maxLength": 4096,
             "type": [
               "string",
@@ -9630,9 +9749,10 @@
         "x-activediq-tag": "connections"
       },
       "VerificationKind": {
-        "description": "Why the run happened. verifyConnection records onboarding runs.",
+        "description": "Why the run happened. verifyConnection records onboarding runs; activateConnection records an activation run when it has to verify inline.",
         "enum": [
-          "onboarding"
+          "onboarding",
+          "activation"
         ],
         "type": "string",
         "x-activediq-enum": "open",
@@ -10562,8 +10682,73 @@
       }
     },
     "/connections": {
+      "get": {
+        "description": "One page of the directory connections of the caller's tenant in every lifecycle state, drafts and verifying ones included, discarded ones excluded. listConnectionHealth answers only for connections that are in service, so this is how a connection that is still being set up is found again. Rows are ordered by createdAt, then id, so the order is stable. A row carries no credential, credential reference, directory identity or bind identity; getConnection reads one connection. The tenant is the authenticated principal's. A caller without connections.read gets 403, never an empty list.",
+        "operationId": "listConnections",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PageCursor"
+          },
+          {
+            "$ref": "#/components/parameters/PageLimit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "items": [
+                    {
+                      "createdAt": "2026-11-12T08:14:03Z",
+                      "displayName": "corp.example.com",
+                      "id": "3f0c8a52-6a1e-4c1b-9d57-2a7b1e5c9a10",
+                      "kind": "ad_forest",
+                      "state": "draft"
+                    }
+                  ],
+                  "page": {
+                    "nextCursor": null
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionList"
+                }
+              }
+            },
+            "description": "A page of connections"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "List the caller's connections with their lifecycle state",
+        "tags": [
+          "connections"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "connections.read"
+      },
       "post": {
-        "description": "Creates a connection in the draft state (DM-10, spec L1) and answers it with its id. Nothing is read from the directory and nothing is activated: the connection has no directoryIdentity until a verification (verifyConnection) reads it. The connection binds an existing directory credential by credentialId (a gMSA, a keytab reference or an Entra certificate registered through the credential flow); this operation never accepts a password, keytab or key, so a secret cannot travel in this body. An AD forest needs transport ldaps or starttls, and an Entra tenant takes none. There is no option to skip certificate validation. Needs a fresh step-up (TM section 7.4, directory credential or connection changes). The Idempotency-Key is the request ID of the audit event: a retry with the same key and body answers the connection already created and changes nothing, and the same key with a different body is refused. A credential that does not exist, or that another connection already binds, answers 400 with a per-field error.",
+        "description": "Creates a connection in the draft state (DM-10, spec L1) and answers it with its id. Nothing is read from the directory and nothing is activated: the connection has no directoryIdentity until a verification (verifyConnection) reads it. The connection binds an existing directory credential when credentialId is supplied (a gMSA, a keytab reference or an Entra certificate registered through the credential flow), otherwise the server generates a connector-local reference (AD forests only; the keytab stays on the connector host). This operation never accepts a password, keytab or key, so a secret cannot travel in this body. An AD forest needs transport ldaps or starttls, and an Entra tenant takes none. There is no option to skip certificate validation. Needs a fresh step-up (TM section 7.4, directory credential or connection changes). The Idempotency-Key is the request ID of the audit event: a retry with the same key and body answers the connection already created and changes nothing, and the same key with a different body is refused. A credential that does not exist, or that another connection already binds, answers 400 with a per-field error.",
         "operationId": "createConnection",
         "parameters": [
           {
@@ -10892,6 +11077,165 @@
         "x-permission": "connections.read"
       }
     },
+    "/connections/{connectionId}/activate": {
+      "post": {
+        "description": "Moves a draft connection to active (DM-10 L4). Activation needs a passing verification at most 15 minutes old (FR-17); when the newest one is older or there is none, the connection is verified inline first. A refused activation leaves the connection in draft and answers 409: code is the refusal reason and errors names each check that did not pass (pointer /checks/V7, code the check's reason, detail its title). A connection that is already active answers 200 with its newest run and changes nothing, so a retry is safe; any other state that is not draft answers 409 wrong_state. An activator who may not be granted what activation grants answers 403 naming the privilege, and nothing is activated. If a role that activation grants no longer carries only its intended permissions, the answer is 409 activation_role_changed and nothing is activated. A run that did not complete answers 503. The Idempotency-Key is the request ID of the audit events: a retry with the same key never starts a second inline verification. Needs a fresh step-up.",
+        "operationId": "activateConnection",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConnectionId"
+          },
+          {
+            "$ref": "#/components/parameters/ConnectionIdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "connection": {
+                    "createdAt": "2026-11-15T13:40:00Z",
+                    "credentialId": "7b1d4e90-3c52-4f0a-8a61-0e2f9d6c4b13",
+                    "directoryIdentity": "0b4f1c3e-52d7-4a68-9e0b-6c1d7a3f8e25",
+                    "displayName": "corp.example.com",
+                    "id": "3f0c8a52-6a1e-4c1b-9d57-2a7b1e5c9a10",
+                    "kind": "ad_forest",
+                    "lastVerificationId": "5d2a9c71-8e34-4b06-a1f7-3c9e0d5b6a42",
+                    "state": "active",
+                    "transport": "ldaps",
+                    "updatedAt": "2026-11-15T13:42:00Z",
+                    "verifiedAt": "2026-11-15T13:41:12Z"
+                  },
+                  "verification": {
+                    "checkListVersion": 1,
+                    "checks": [
+                      {
+                        "check": "V1",
+                        "findingCount": 0,
+                        "message": null,
+                        "outcome": "pass",
+                        "reason": null,
+                        "title": "Locate"
+                      }
+                    ],
+                    "completedAt": "2026-11-15T13:41:12Z",
+                    "id": "5d2a9c71-8e34-4b06-a1f7-3c9e0d5b6a42",
+                    "kind": "onboarding",
+                    "startedAt": "2026-11-15T13:41:02Z",
+                    "verdict": "pass"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionVerificationResult"
+                }
+              }
+            },
+            "description": "The active connection and the run that qualified it"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReuse"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/DirectoryUnavailable"
+          }
+        },
+        "summary": "Activate a draft connection",
+        "tags": [
+          "connections"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 1024
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "connections.manage"
+      }
+    },
+    "/connections/{connectionId}/connector-token": {
+      "post": {
+        "description": "Creates a pending connector component, its single-use enrolment token (one hour) and the connection's binding to it in one transaction. The token is in this response and nowhere else: only its SHA-256 is stored and no later read returns it. Issuing again retires each earlier component of this connection that never enrolled, so its token stops working; an enrolled connector keeps serving. A replay with the same Idempotency-Key answers 409 token_already_issued, because the token cannot be shown twice. Needs a fresh step-up.",
+        "operationId": "issueConnectorToken",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConnectionId"
+          },
+          {
+            "$ref": "#/components/parameters/ConnectionIdempotencyKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorToken"
+                }
+              }
+            },
+            "description": "The token, shown once"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/StepUpRequired"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "Issue the enrolment token of a connection's connector",
+        "tags": [
+          "connections"
+        ],
+        "x-activediq-limits": {
+          "class": "reveal",
+          "maxBodyBytes": 1024
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "fleet.enrollment.issue"
+      }
+    },
     "/connections/{connectionId}/takeover-attestation": {
       "post": {
         "description": "Starts the TM-D17 attestation of an Entra connection. The answer is the IdP sign-in URL (authorization code with PKCE, one delegated read-only scope, no offline access) at which a Global Administrator of that tenant signs in. The server then makes the one read of the tenant's sync features itself and discards the token. Needs a fresh step-up.",
@@ -11002,7 +11346,7 @@
     },
     "/connections/{connectionId}/verify": {
       "post": {
-        "description": "Runs the onboarding verification (spec section 7, TM section 6.5 for AD and 6.6 for Entra) against a connection in draft and answers the recorded run: one row per check, each pass, warn, fail, could_not_verify or not_run with a stable reason code and a fixed, safe message. The run ends back in draft whatever the verdict (DM-10.I10); it never activates. A verdict of pass needs every required check answered, and an over-privilege or read-sufficiency question that could not be answered is could_not_verify, never a pass. The run is synchronous: the answer is the completed run, and a run that did not complete (the connector stream ended without its completion message) is answered 503, records no result and can be repeated. A connection that is not a draft answers 409 wrong_state. Reasons and messages never carry a DN, object name, account name, directory result text or secret; the objects behind a finding are read through the findings view, which needs connections.verify and is not part of this answer. The Idempotency-Key is the request ID of the audit events: a retry with the same key answers the run already recorded and does not start another.",
+        "description": "Runs the onboarding verification (spec section 7, TM section 6.5 for AD and 6.6 for Entra) against a connection in draft and answers the recorded run: one row per check, each pass, warn, fail, could_not_verify or not_run with a stable reason code and a fixed, safe message. The run ends back in draft whatever the verdict (DM-10.I10); it never activates. A verdict of pass needs every required check answered, and an over-privilege or read-sufficiency question that could not be answered is could_not_verify, never a pass. The run is synchronous: the answer is the completed run, and a run that did not complete (the connector stream ended without its completion message) is answered 503, is recorded as a failed run (DM-10.I10) and can be repeated with a new Idempotency-Key. A connection that is not a draft answers 409 wrong_state. Reasons and messages never carry a DN, object name, account name, directory result text or secret; the objects behind a finding are read through the findings view, which needs connections.verify and is not part of this answer. The Idempotency-Key is the request ID of the audit events: a retry with the same key answers the run already recorded and does not start another.",
         "operationId": "verifyConnection",
         "parameters": [
           {
@@ -11470,9 +11814,6 @@
           "500": {
             "$ref": "#/components/responses/Internal"
           },
-          "501": {
-            "$ref": "#/components/responses/NotImplemented"
-          },
           "503": {
             "$ref": "#/components/responses/ExplorerUnavailable"
           }
@@ -11579,7 +11920,7 @@
     },
     "/directory/objects/{kind}/{objectGuid}/history": {
       "get": {
-        "description": "One keyset page of the object's observed changes, newest first (observedAt, then changeId), for the History tab and the Overview's recent changes. Rows are the changes the sync observed (source change); source audit is reserved for a later slice and is never returned today. The time is when activeDIQ observed the change, never a domain controller's clock.\nTrimming (decisions 1 and 3). History is trimmed by the object's current row under the caller's directory.read scope, by the same renderer as search and reports; an object that moved out of scope hides all its history. Member counts are in-scope only; members outside scope are counted (membersAddedOutOfScope, membersRemovedOutOfScope) and never named. A missing, hidden, other-tenant or wrong-kind object answers the same 404 as getDirectoryObject.\nactor is never blank (decision 4): kind notRecorded for a change made outside activeDIQ, kind activediq with the requesting principal for a change linked to an activeDIQ operation. Credential and permission changes list attribute names only; no value is ever returned. dn is the distinguished name after a moved or renamed change, as text; no previous DN exists (decision 10).\nchangeKind (repeatable) is the type facet and q the filter box; q is typed text matched against attribute names and the DN, never a filter expression. A cursor is opaque, signed, and bound to the tenant, the object and the caller's scope; any mismatch is 400 cursor_invalid and reads nothing. limit is 50 when absent, at most 100. Reads are not audited.",
+        "description": "One keyset page of the object's observed changes, newest first (observedAt, then changeId), for the History tab and the Overview's recent changes. Rows are the changes the sync observed (source change); source audit is reserved for a later slice and is never returned today. The time is when activeDIQ observed the change, never a domain controller's clock.\nTrimming (decisions 1 and 3). History is trimmed by the object's current row under the caller's directory.read scope, by the same renderer as search and reports; an object that moved out of scope hides all its history. Member counts are in-scope only; members outside scope are counted (membersAddedOutOfScope, membersRemovedOutOfScope) and never named. A missing, hidden, other-tenant or wrong-kind object answers the same 404 as getDirectoryObject.\nactor is never blank (decision 4): kind notRecorded for a change made outside activeDIQ, kind activediq with the requesting principal for a change linked to an activeDIQ operation. Credential and permission changes list attribute names only; no value is ever returned. dn is the distinguished name after a moved or renamed change, as text; no previous DN exists (decision 10). It can name folders the caller cannot read, so it is given only to a caller who holds the object's whole domain (naming context) with no exclude in every scope layer (assignments, automation policy, API token). Every other caller gets the row with dn null, and q does not match the distinguished name. The header dn is the current one.\nchangeKind (repeatable) is the type facet and q the filter box; q is typed text matched against attribute names and the DN, never a filter expression. A cursor is opaque, signed, and bound to the tenant, the object and the caller's scope; any mismatch is 400 cursor_invalid and reads nothing. limit is 50 when absent, at most 100. Reads are not audited.",
         "operationId": "listDirectoryObjectHistory",
         "parameters": [
           {
@@ -11627,7 +11968,7 @@
             }
           },
           {
-            "description": "The filter box. Typed text matched, as a bound pattern, against attribute names and the distinguished name.",
+            "description": "The filter box. Typed text matched, as a bound pattern, against attribute names and, only for a caller who is given dn on the rows, the distinguished name.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -12696,6 +13037,82 @@
         "x-activediq-limits": {
           "class": "write",
           "maxBodyBytes": 16384
+        },
+        "x-activediq-parity": [
+          "ADM-205"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "notify.settings.update"
+      }
+    },
+    "/notify/settings/credentials": {
+      "put": {
+        "description": "Sets the SMTP relay's user name and password, as the Action notify.settings.credentials.set. The password is write-only: it is sealed under the tenant data key and appears in no response, log or audit event; reads report only passwordSet. Needs a configured relay with security starttls or tls (a plaintext relay is refused with 400), so the password is never sent unencrypted. The login belongs to one relay endpoint: a change of host, port or security, or removing the relay, clears it, as does clearCredentials on updateNotifySettings. The previous password is not kept. Needs a fresh multi-factor check: 401 StepUpRequired otherwise. The permission is held by the tenant owner and by no built-in role, and an API token is refused.",
+        "operationId": "setNotifyCredentials",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotifyRelayCredentials"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifySettingsResult"
+                }
+              }
+            },
+            "description": "The login is stored",
+            "headers": {
+              "ActiveDIQ-Operation-Id": {
+                "description": "The operation that made this change.",
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "maxLength": 36,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/StepUpRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "Set the relay login",
+        "tags": [
+          "notify"
+        ],
+        "x-activediq-limits": {
+          "class": "secret",
+          "maxBodyBytes": 4096
         },
         "x-activediq-parity": [
           "ADM-205"

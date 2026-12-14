@@ -4,16 +4,24 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	"io"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/skenzeriq/activediq/internal/modules/reports/export"
+	"github.com/skenzeriq/activediq/internal/modules/reports/run"
 	"github.com/skenzeriq/activediq/internal/modules/reports/schedule"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/authz/authztest"
+	"github.com/skenzeriq/activediq/internal/platform/blob"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
+	"github.com/skenzeriq/activediq/internal/platform/report"
 	"github.com/skenzeriq/activediq/internal/platform/store"
+	"github.com/skenzeriq/activediq/internal/platform/store/reportsql"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
@@ -211,5 +219,165 @@ func TestDeliverRevalidatesEveryRecipient(t *testing.T) {
 	})
 }
 
-var _ = authztest.ReadScope
-var _ = time.Now
+// A fire's file reaches recipients nobody scope-checks, so the change history's DN column is empty in it even
+// for a domain-wide owner, also when the run expired before the export and was run again. The attachment and
+// the link serve this one file.
+func Test_fire_export_blanks_the_change_dn(t *testing.T) {
+	const oldOU = "Secret-Ward"
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		for _, expired := range []bool{false, true} {
+			t.Run(map[bool]string{false: "live run", true: "rerun of an expired run"}[expired], func(t *testing.T) {
+				ctx := context.Background()
+				g := newRig(t, srv)
+				conn, nc := oid(1), oid(0x10)
+				// A run of the change dataset freezes a row detail, so the table has every column the detail reads.
+				if err := g.d.ExecOwner(ctx, `ALTER TABLE public.rpt_objects ADD COLUMN dn text, ADD COLUMN object_kind text NOT NULL DEFAULT 'user',
+					ADD COLUMN change_kind text NOT NULL DEFAULT 'moved', ADD COLUMN attributes_changed text[] NOT NULL DEFAULT '{}',
+					ADD COLUMN observed_at timestamptz NOT NULL DEFAULT now(), ADD COLUMN operation_id uuid, ADD COLUMN operation_principal text,
+					ADD COLUMN members bigint NOT NULL DEFAULT 0`); err != nil {
+					t.Fatal(err)
+				}
+				if err := g.d.ExecOwner(ctx, `INSERT INTO public.rpt_objects (tenant_id, connection_id, object_guid, nc_guid, sam, dn)
+					VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'alice', $5)`, g.tn.String(), report.GUIDString(conn), report.GUIDString(oid(0x30)),
+					report.GUIDString(nc), "CN=alice,OU="+oldOU+",DC=example,DC=test"); err != nil {
+					t.Fatal(err)
+				}
+				g.env.Scopes.(scopes)[owner] = authztest.ReadScope(authz.ScopeGrant{Include: []authz.ScopeTerm{{Kind: authz.TermNamingContext, Connection: conn, Root: nc}}})
+
+				src := dataset()
+				src.ID = run.ChangeDataset
+				col := func(id report.ColumnID, typ report.ValueType, from report.Ident) report.Column {
+					return report.Column{ID: id, Label: string(id), Type: typ, Source: report.Attr{Col: from}, Default: true}
+				}
+				src.Columns = []report.Column{src.Columns[0], col("dn", report.TypeText, "dn"), col("object_guid", report.TypeGUID, "object_guid"),
+					col("object_kind", report.TypeText, "object_kind"), col("change_kind", report.TypeText, "change_kind"), col("name", report.TypeText, "sam"),
+					col("sam_account_name", report.TypeText, "sam"), col("attributes_changed", report.TypeTextList, "attributes_changed"),
+					col("observed_at", report.TypeTime, "observed_at"), col("operation_id", report.TypeGUID, "operation_id"),
+					col("operation_principal", report.TypeText, "operation_principal"), col("members_added", report.TypeInt, "members"),
+					col("members_removed", report.TypeInt, "members"), col("members_added_out_of_scope", report.TypeInt, "members"),
+					col("members_removed_out_of_scope", report.TypeInt, "members")}
+				var reg *reportsql.Registry
+				if err := g.db.WithTenant(ctx, g.tn, func(ctx context.Context, tx store.Tx) error {
+					sc, err := reportsql.CatalogSchema(ctx, tx)
+					if err != nil {
+						return err
+					}
+					reg, err = reportsql.NewRegistry(reportsql.Options{Schema: sc, SecretKey: func(string) bool { return false }}, src)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				sqlDS, _ := reg.Dataset(src.ID)
+				def := report.Definition{ID: "usr-06", Version: 1, Category: report.CategoryUsers, Title: "Changes", Dataset: src.ID,
+					Columns: []report.ColumnID{"sam", "dn"}, Sort: []report.SortKey{{Column: "sam", Dir: report.Asc}}, Presets: []report.Preset{{ID: "all"}}}
+				cat := catalog{map[string]run.Definition{"usr-06": {Def: def, SHA256: [32]byte{1}, Dataset: src, SQL: sqlDS}}}
+				g.env.Catalog = cat
+
+				reg2 := jobs.NewRegistry()
+				now := time.Now().UTC().Truncate(time.Second)
+				// The run and export services have their own clock: moving it expires the run without timing the fire out.
+				clock := func() time.Time { return now }
+				runs := &run.Service{DB: g.db, Jobs: reg2, Scopes: g.env.Scopes, Audit: g.ch, Catalog: cat, Codec: codec{}, Fresh: fixedFresh{now.Add(-time.Minute)}, Now: clock}
+				bs, err := blob.NewFS(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				exps := &export.Service{DB: g.db, Jobs: reg2, Runs: runs, Blob: bs, Audit: g.ch, Authz: g.env.Authz, Now: clock}
+				dl, err := delivery.New(g.ch)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f := &schedule.Fire{Env: g.env, DB: g.db, Jobs: reg2, Runs: runs, Exports: exps, Deliveries: dl, Audit: g.ch}
+				for _, k := range append(f.Kinds(), runs.Kind(), exps.Kind()) {
+					if err := reg2.Register(k); err != nil {
+						t.Fatal(err)
+					}
+				}
+				// work runs the claimable exports before the runs, so an export of a queued rerun has to poll.
+				work := func() {
+					t.Helper()
+					cl, err := jobs.Claim(ctx, g.db, reg2.TenantLeases(), 20)
+					if err != nil {
+						t.Fatal(err)
+					}
+					slices.SortStableFunc(cl, func(a, b jobs.Claimed) int { return strings.Compare(a.Kind, b.Kind) })
+					for _, c := range cl {
+						if c.Kind == run.JobKind || c.Kind == export.JobKind {
+							if _, err := jobs.NewRunner(g.db, reg2).Execute(ctx, c); err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
+				}
+
+				w := daily("usr-06", mailTo("auditor@ext.example"))
+				w.ConfirmedExternal = []string{"auditor@ext.example"}
+				id := g.create(w)
+				var fid string
+				if err := g.db.WithTenant(ctx, g.tn, func(ctx context.Context, tx store.Tx) (err error) {
+					fid, err = f.QueueNow(ctx, tx, g.tn, id)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				step := func() {
+					t.Helper()
+					if err := g.runKind(f, 1, map[string]string{"fireId": fid}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				step() // makes the run
+				work()
+				if expired {
+					now = now.Add(run.ResultRetention + time.Hour)
+				}
+				deadline := time.After(4 * export.PollEvery)
+				for g.str(`SELECT state FROM public.report_schedule_fires WHERE id = $1::uuid`, fid) != "sent" {
+					step()
+					work()
+					select {
+					case <-deadline:
+						t.Fatalf("fire is %s", g.str(`SELECT state || '/' || COALESCE(reason, '') FROM public.report_schedule_fires WHERE id = $1::uuid`, fid))
+					case <-time.After(200 * time.Millisecond):
+					}
+				}
+				if n := g.count(`SELECT count(*) FROM public.report_exports WHERE rerun`); (n == 1) != expired {
+					t.Fatalf("rerun exports = %d", n)
+				}
+				read := func(eid export.ID) string {
+					t.Helper()
+					d, err := exps.Download(ctx, g.tn, human(owner), eid)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer d.Reader.Close()
+					b, err := io.ReadAll(d.Reader)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return string(b)
+				}
+				eid, err := export.ParseID(g.str(`SELECT exports->>'csv' FROM public.report_schedule_fires WHERE id = $1::uuid`, fid))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := read(eid); !strings.Contains(got, "alice") || strings.Contains(got, oldOU) || strings.Contains(got, "DC=example") {
+					t.Errorf("the fire's file must have the row and no DN:\n%s", got)
+				}
+				// The control: the owner's own export of the same run has the DN.
+				rid, err := run.ParseID(g.str(`SELECT run_id::text FROM public.report_exports WHERE id = $1::uuid`, eid.String()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				own, err := exps.Create(ctx, g.tn, human(owner), rid, export.CSV)
+				if err != nil {
+					t.Fatal(err)
+				}
+				work()
+				if got := read(own.ID); !strings.Contains(got, oldOU) {
+					t.Errorf("the owner's export does not show the DN: the probe proves nothing\n%s", got)
+				}
+			})
+		}
+	})
+}

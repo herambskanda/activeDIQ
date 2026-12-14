@@ -102,6 +102,62 @@ func (b *builder) planScope(s authz.ReadScope) (*scopePlan, error) {
 	return p, nil
 }
 
+// domainWide keeps of the plan only what admits a whole naming context: in every layer (grants, policy and
+// token) the naming-context terms of the grants that have no exclude. It gates text that can name places
+// outside an object's current position, such as the DN of an earlier move. A layer left with nothing makes
+// the plan empty, never absent, and a subtree or one-level term never counts whatever its root, because the
+// plan cannot know that the root is the domain head: any doubt renders FALSE.
+func (p *scopePlan) domainWide() *scopePlan {
+	whole := func(layers []layer) []layer {
+		var out []layer
+		for _, l := range layers {
+			if len(l.exclude) > 0 {
+				continue
+			}
+			var w layer
+			for _, t := range l.include {
+				if t.kind == authz.TermNamingContext {
+					w.include = append(w.include, t)
+				}
+			}
+			if len(w.include) > 0 {
+				out = append(out, w)
+			}
+		}
+		return out
+	}
+	d := &scopePlan{empty: true}
+	if p.empty {
+		return d
+	}
+	if d.grants = whole(p.grants); len(d.grants) == 0 {
+		return d
+	}
+	if len(p.policy) > 0 {
+		if d.policy = whole(p.policy); len(d.policy) == 0 {
+			return d
+		}
+	}
+	if p.token != nil {
+		t := whole([]layer{*p.token})
+		if len(t) == 0 {
+			return d
+		}
+		d.token = &t[0]
+	}
+	d.empty = false
+	return d
+}
+
+// domainWideSQL is the predicate "the caller holds the whole naming context of the row at alias, in every
+// scope layer" (domainWide): the gate on a stored DN of an earlier position.
+func (b *builder) domainWideSQL(a *anchor, alias string) string {
+	full := b.plan
+	b.plan = full.domainWide()
+	defer func() { b.plan = full }()
+	return b.scopeSQL(a, alias)
+}
+
 // planGrants keeps the grants that can admit something. A grant with a zero term, or an exclude of
 // an unknown kind, is dropped whole (an exclude that cannot be bound never widens); an include of an
 // unknown kind matches nothing; a grant left with no include admits nothing.

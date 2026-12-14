@@ -168,10 +168,18 @@ describe("where a row links", () => {
       expect(hitHref(hit({ objectId }))).toBeUndefined();
     }
   });
-  it("has no link for groups, computers, contacts or a type it does not know", () => {
-    for (const type of ["groups", "computers", "contacts", "something"]) {
-      expect(hitHref(hit({ type }))).toBeUndefined();
+  it("sends groups, computers and contacts to their object pages", () => {
+    for (const type of ["groups", "computers", "contacts"] as const) {
+      expect(hitHref(hit({ type }))).toBe(
+        `/directory/${type}/00000000-0000-4000-8000-000000000001`,
+      );
     }
+  });
+  it("has no link for a gMSA listed under computers", () => {
+    expect(hitHref(hit({ type: "computers", managedServiceAccount: true }))).toBeUndefined();
+  });
+  it("has no link for a type it does not know", () => {
+    expect(hitHref(hit({ type: "something" as never }))).toBeUndefined();
   });
   it("links only to routes the directory module registers", () => {
     const routes = collectContributions([directoryModule]).routes.map((r) => r.path);

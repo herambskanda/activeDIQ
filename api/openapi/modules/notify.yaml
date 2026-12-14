@@ -1,5 +1,5 @@
-# The tenant's mail settings (T-1003; Action notify.settings.update, T-0950; modules/notify.md). One operation: replace the
-# allowed recipient domains and the SMTP relay. Widening the domains turns external addresses internal and a new relay
+# The tenant's mail settings (T-1003; Actions notify.settings.update, T-0950, and notify.settings.credentials.set, T-1002;
+# modules/notify.md). Writes: replace the allowed recipient domains and the SMTP relay; set the relay login. Widening the domains turns external addresses internal and a new relay
 # re-points every outbound mail, so the permission is control_plane (personal to an account, never carried by a group,
 # token or automation policy) and the operation needs a fresh step-up (policy.yaml stepUp, TM-D30 SX-7, TM-TB15-T10).
 # A request without a fresh multi-factor check is refused with 401 /problems/step-up-required before the Action runs.
@@ -92,8 +92,76 @@ paths:
           $ref: shared/problems.yaml#/components/responses/RateLimited
         "500":
           $ref: shared/problems.yaml#/components/responses/Internal
+  /notify/settings/credentials:
+    put:
+      tags: [notify]
+      operationId: setNotifyCredentials
+      summary: Set the relay login
+      description: >-
+        Sets the SMTP relay's user name and password, as the Action notify.settings.credentials.set. The password is write-only: it is
+        sealed under the tenant data key and appears in no response, log or audit event; reads report only passwordSet. Needs a
+        configured relay with security starttls or tls (a plaintext relay is refused with 400), so the password is never sent
+        unencrypted. The login belongs to one relay endpoint: a change of host, port or security, or removing the relay, clears it,
+        as does clearCredentials on updateNotifySettings. The previous password is not kept. Needs a fresh multi-factor check: 401
+        StepUpRequired otherwise. The permission is held by the tenant owner and by no built-in role, and an API token is refused.
+      x-permission: notify.settings.update
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: secret
+        maxBodyBytes: 4096
+      x-activediq-parity: [ADM-205]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: modules/notify.yaml#/components/schemas/NotifyRelayCredentials
+      responses:
+        "200":
+          description: The login is stored
+          headers:
+            ActiveDIQ-Operation-Id:
+              required: true
+              description: The operation that made this change.
+              schema:
+                type: string
+                format: uuid
+                maxLength: 36
+          content:
+            application/json:
+              schema:
+                $ref: modules/notify.yaml#/components/schemas/NotifySettingsResult
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/StepUpRequired
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "415":
+          $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
 components:
   schemas:
+    NotifyRelayCredentials:
+      description: The relay login (input of notify.settings.credentials.set; the password travels apart from the Action input).
+      type: object
+      required: [username, password]
+      additionalProperties: false
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: The login name, without control characters. At most 255 bytes.
+        password:
+          $ref: shared/secret.yaml#/components/schemas/SecretInput
     NotifySettingsUpdate:
       description: >-
         The whole new mail settings (input of notify.settings.update). The field names are the JSON the Action decodes
@@ -112,6 +180,11 @@ components:
             maxLength: 253
         relay:
           $ref: modules/notify.yaml#/components/schemas/NotifyRelay
+        clearCredentials:
+          type: boolean
+          description: >-
+            Removes the stored relay login. It is also removed whenever the relay's host, port or security changes or the relay is
+            removed. Setting a login is setNotifyCredentials.
     NotifyRelaySecurity:
       description: starttls upgrades a plaintext connection and refuses to continue without it; tls is implicit TLS; none is plaintext and needs the opt-in.
       type: string

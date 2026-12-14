@@ -38,13 +38,14 @@ const (
 	SlotRoll                        // {roll.<rollup>.<count>}: the row's count from a Rollup, 0 when it has none
 	SlotArg                         // {arg.<name>}: a run input bound as $n (F-1)
 	SlotSvcPatterns                 // {svc_patterns}: the run's bound text[] of LIKE patterns
+	SlotDomainWide                  // {domain_wide.<anchor>}: the caller holds the row's whole naming context in every scope layer
 )
 
 // Part is one piece of a parsed fragment: literal SQL, or a slot with its anchor/relation ID.
 type Part struct {
 	Kind SlotKind
 	Text string   // SlotLiteral only
-	ID   AnchorID // SlotRel, SlotInScope and SlotRoll (the rollup)
+	ID   AnchorID // SlotRel, SlotInScope, SlotDomainWide and SlotRoll (the rollup)
 	Name Ident    // SlotRoll: the count
 	Arg  string   // SlotArg
 }
@@ -131,6 +132,9 @@ func parseSlot(name string) (Part, error) {
 	}
 	if id, ok := strings.CutPrefix(name, "in_scope."); ok && AnchorID(id).Valid() {
 		return Part{Kind: SlotInScope, ID: AnchorID(id)}, nil
+	}
+	if id, ok := strings.CutPrefix(name, "domain_wide."); ok && AnchorID(id).Valid() {
+		return Part{Kind: SlotDomainWide, ID: AnchorID(id)}, nil
 	}
 	if n, ok := strings.CutPrefix(name, "arg."); ok && paramNamePattern.MatchString(n) {
 		return Part{Kind: SlotArg, Arg: n}, nil
