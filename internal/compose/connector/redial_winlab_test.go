@@ -26,11 +26,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-krb5/krb5/keytab"
-
 	"github.com/skenzeriq/activediq/internal/compose/config"
 	"github.com/skenzeriq/activediq/internal/compose/connector"
 	"github.com/skenzeriq/activediq/internal/connector/ad"
+	"github.com/skenzeriq/activediq/internal/connector/ad/adtest"
 	"github.com/skenzeriq/activediq/internal/connector/provider"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
@@ -161,18 +160,9 @@ func newWinProd(t *testing.T) *winProd {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kt := keytab.New()
-	if err := kt.Unmarshal(good); err != nil {
-		t.Fatal("the service keytab does not parse")
-	}
-	for i := range kt.Entries {
-		for j := range kt.Entries[i].Key.KeyValue {
-			kt.Entries[i].Key.KeyValue[j] ^= 0xA5
-		}
-	}
-	bad, err := kt.Marshal()
+	bad, err := adtest.FlipKeyBytes(good)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("the service keytab does not parse")
 	}
 
 	dir := t.TempDir()
