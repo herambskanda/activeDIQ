@@ -18,6 +18,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
@@ -39,7 +40,10 @@ type fakeFeed struct {
 	requests []*connectorv1.ChangeFeedRequest
 }
 
-func (f *fakeFeed) Connector(context.Context, string) (connectorv1.ConnectorClient, error) {
+func (f *fakeFeed) Connector(ctx context.Context, _ string) (connectorv1.ConnectorClient, error) {
+	if _, ok := authority.TenantFrom(ctx); !ok {
+		return nil, client.ErrReadTenant // as TunnelSource answers
+	}
 	return f, nil
 }
 
