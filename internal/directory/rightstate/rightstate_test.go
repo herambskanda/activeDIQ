@@ -120,6 +120,13 @@ func TestReportsState(t *testing.T) {
 		"no root":          {func(in *rightstate.Input) { in.Roots = nil }, rightstate.NotChecked},
 		"reads unanswered": {func(in *rightstate.Input) { in.Run.ReadsAnswered = false }, rightstate.NotChecked},
 		"root unread":      {func(in *rightstate.Input) { in.Run.Roots[ouA] = false }, rightstate.NotChecked},
+		"never run":        {func(in *rightstate.Input) { in.Run = nil }, rightstate.NotChecked},
+		"stale":            {func(in *rightstate.Input) { in.Stale = true }, rightstate.NotChecked},
+		"run failed":       {func(in *rightstate.Input) { in.Run.Failed = true }, rightstate.NotChecked},
+		"older roots": {func(in *rightstate.Input) {
+			later := started.Add(time.Second)
+			in.RootsChangedAt = &later
+		}, rightstate.NotChecked},
 	} {
 		in := good()
 		tc.edit(&in)

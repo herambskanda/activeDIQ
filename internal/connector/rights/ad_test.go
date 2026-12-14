@@ -660,7 +660,7 @@ func TestV9ExcessAndMissing(t *testing.T) {
 	spn := w.f.attrs["serviceprincipalname"].ID
 	ouE, ouG := w.f.obj("OU=Managed,DC=lab,DC=test", "", nil, nil)
 	w.putRaw(ouE, "nTSecurityDescriptor", [][]byte{sdBytes(daSID,
-		tace{mask: dsFullControl, flags: 0x02 | aceFlagInheritOnly, trustee: dusSID},  // GenericAll inherited to children
+		tace{mask: dsFullControl, flags: 0x02, trustee: dusSID},                       // GenericAll here and below: delete-child needs the OU itself
 		tace{mask: dsWriteProp, objType: &spn, flags: 0x02, trustee: idSIDt},          // never-delegate WP
 		tace{mask: dsWriteProp, objType: &w.attrMem, flags: 0x02, trustee: idSIDt},    // benign WP, no finding
 		tace{mask: dsCreateChild, objType: &classUserG, flags: 0x02, trustee: idSIDt}, // R3 expectation met

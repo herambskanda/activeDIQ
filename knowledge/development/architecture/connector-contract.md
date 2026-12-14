@@ -1497,6 +1497,14 @@ domain NC head, with no tier0 skip and no managed root needed: its entry names t
 written only when both the Reanimate-Tombstones check on the head DACL and the Deleted Objects List
 Contents check were answered. R9 is judged only when it is in `enabled_families`.
 
+**Proof of a family right (M2b-F11 S3 review).** A right counts as held only if the root's DACL grants it on
+the objects concerned: create and delete child on the root itself (not inherit-only); writes, Reset-Password and
+confidential reads inherited by every level below (container inherit, no no-propagate, `inheritedObjectType`
+absent or the target class). A deny of the attribute or its property set takes from an untyped allow. Excess
+findings stay as wide as before. A managed root must be an organizationalUnit or container, and a suspended,
+decommissioning, removed or discarded connection reads every family `not_checked`. The F1 S4 write gate must
+still check that the connection is active.
+
 **V7e, the identity outside every managed root (M2b-F11, built).** With managed roots, the
 connector reads its own object by SID and matches it and each ancestor up to the domain head with
 the roots by `objectGUID`. Inside one: V7 `EXCESSIVE_RIGHT`, block, `v7e.identity_in_root`, object

@@ -27,7 +27,9 @@ const MaxManagedRoots = 64
 var (
 	ErrRootNotFound = errors.New("connection: managed root does not exist")
 	ErrRootTier0    = errors.New("connection: managed root is a tier0 object")
-	ErrTooManyRoots = errors.New("connection: too many managed roots")
+	// ErrRootNotContainer: rights verified on a leaf object would say nothing about an OU's objects.
+	ErrRootNotContainer = errors.New("connection: managed root is not an organizational unit or container")
+	ErrTooManyRoots     = errors.New("connection: too many managed roots")
 	// ErrNoRootProbe: nothing can check a root, so none is accepted.
 	ErrNoRootProbe = errors.New("connection: no root probe wired")
 	// ErrRootsNotVerified: the new set is stored, but the verification that follows it did not run. The
@@ -39,14 +41,16 @@ var (
 const (
 	reasonRootNotFound = "root_not_found"
 	reasonRootTier0    = "root_tier0"
+	reasonRootClass    = "root_not_container"
 )
 
 // nilGUID names no object.
 const nilGUID = "00000000-0000-0000-0000-000000000000"
 
 // RootState is what the directory says about a candidate root. Tier0 is membership of the connector's
-// Tier-0 set, which includes the naming-context heads.
-type RootState struct{ Exists, Tier0 bool }
+// Tier-0 set, which includes the naming-context heads. Container: the object's class is
+// organizationalUnit or container.
+type RootState struct{ Exists, Tier0, Container bool }
 
 // RootProbe reads a candidate root live from the connection's directory. An error means unknown, and
 // the root is not accepted. directory/client implements it.
@@ -64,8 +68,8 @@ type ManagedRoots struct {
 	ChangedAt *time.Time
 }
 
-// SetManagedRoots replaces the connection's managed roots. Every root is probed first; one missing or
-// Tier-0 root refuses the whole set. The change and its audit event commit together, then one
+// SetManagedRoots replaces the connection's managed roots. Every root is probed first; one missing,
+// Tier-0 or non-container root refuses the whole set. The change and its audit event commit together, then one
 // verification runs. The route that calls it checks connections.manage and step-up.
 func (s *Service) SetManagedRoots(ctx context.Context, tid tenant.ID, id ID, roots []string, actor authority.Chain) (ManagedRoots, error) {
 	if err := actor.Validate(); err != nil {
@@ -95,6 +99,8 @@ func (s *Service) SetManagedRoots(ctx context.Context, tid tenant.ID, id ID, roo
 			return ManagedRoots{}, s.refuseRoots(ctx, tid, conn, actor, reasonRootNotFound, ErrRootNotFound)
 		case st.Tier0:
 			return ManagedRoots{}, s.refuseRoots(ctx, tid, conn, actor, reasonRootTier0, ErrRootTier0)
+		case !st.Container:
+			return ManagedRoots{}, s.refuseRoots(ctx, tid, conn, actor, reasonRootClass, ErrRootNotContainer)
 		}
 	}
 

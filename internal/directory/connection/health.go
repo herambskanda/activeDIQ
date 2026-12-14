@@ -73,7 +73,10 @@ const codeReportsMissing = "missing.read_reports"
 func rightsInput(c Connection, v *Verification, roots ManagedRoots, gateOpen, stale bool) rightstate.Input {
 	in := rightstate.Input{Roots: roots.Roots, RootsChangedAt: roots.ChangedAt,
 		DomainHead: string(c.DirectoryIdentity), GateOpen: gateOpen, Stale: stale}
-	if v == nil {
+	// A connection taken out of service proves nothing, whatever its last run found: no run, so every
+	// state is not_checked. A draft keeps its states: they are what activation is decided on.
+	outOfService := c.State != StateDraft && c.State != StateVerifying && c.State != StateActive
+	if v == nil || outOfService {
 		return in
 	}
 	reads := v.Outcomes[CheckV8ReadSufficient]

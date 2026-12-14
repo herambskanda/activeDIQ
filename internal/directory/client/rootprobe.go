@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -31,5 +32,6 @@ func (p *RootProbe) ProbeRoot(ctx context.Context, tid tenant.ID, conn connectio
 	if err != nil {
 		return connection.RootState{}, err
 	}
-	return connection.RootState{Exists: obj.Exists, Tier0: obj.Tier0}, nil
+	container := strings.EqualFold(obj.Class, "organizationalUnit") || strings.EqualFold(obj.Class, "container")
+	return connection.RootState{Exists: obj.Exists, Tier0: obj.Tier0, Container: container}, nil
 }

@@ -36,3 +36,25 @@ func TestEveryAccountKindHasItsFamilies(t *testing.T) {
 		t.Errorf("unknown key was given %v", got)
 	}
 }
+
+func TestObjectAndMemberKindsHaveTheirFamily(t *testing.T) {
+	type class = connectorv1.DirectoryObjectClass
+	for c, want := range map[class]connectorv1.RightsFamily{
+		connectorv1.DirectoryObjectClass_DIRECTORY_OBJECT_CLASS_USER:                connectorv1.RightsFamily_RIGHTS_FAMILY_AD_R3_USER_LIFECYCLE,
+		connectorv1.DirectoryObjectClass_DIRECTORY_OBJECT_CLASS_GROUP:               connectorv1.RightsFamily_RIGHTS_FAMILY_AD_R6_GROUPS,
+		connectorv1.DirectoryObjectClass_DIRECTORY_OBJECT_CLASS_COMPUTER:            connectorv1.RightsFamily_RIGHTS_FAMILY_AD_R7_COMPUTERS,
+		connectorv1.DirectoryObjectClass_DIRECTORY_OBJECT_CLASS_CONTACT:             connectorv1.RightsFamily_RIGHTS_FAMILY_AD_R8_CONTACTS_OUS_MOVE,
+		connectorv1.DirectoryObjectClass_DIRECTORY_OBJECT_CLASS_ORGANIZATIONAL_UNIT: connectorv1.RightsFamily_RIGHTS_FAMILY_AD_R8_CONTACTS_OUS_MOVE,
+	} {
+		for _, key := range []string{writechange.KeyObjectCreate, writechange.KeyObjectUpdate, writechange.KeyObjectDelete} {
+			if got := writechange.Families(key, c); !slices.Equal(got, []connectorv1.RightsFamily{want}) {
+				t.Errorf("%s of %s: %v, want %s", key, c, got, want)
+			}
+		}
+	}
+	for _, key := range []string{writechange.KeyGroupMemberAdd, writechange.KeyGroupMemberRemove} {
+		if got := writechange.Families(key, 0); !slices.Equal(got, []connectorv1.RightsFamily{connectorv1.RightsFamily_RIGHTS_FAMILY_AD_R6_GROUPS}) {
+			t.Errorf("%s: %v", key, got)
+		}
+	}
+}

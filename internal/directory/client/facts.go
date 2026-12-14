@@ -25,6 +25,8 @@ type ObjectRead struct {
 	Exists bool
 	// Tier0 is the connector's computed Tier-0 verdict for the object (the tier0 package).
 	Tier0 bool
+	// Class is the most specific class (the last objectClass value), empty if the read returned none.
+	Class string
 	// Parent is the objectGUID of the parent container; empty when the object is the head of its
 	// naming context (it has no parent in the connection).
 	Parent string

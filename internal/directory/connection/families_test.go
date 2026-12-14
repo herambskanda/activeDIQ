@@ -302,6 +302,35 @@ func TestRootsChangedInvalidatesEvidence(t *testing.T) {
 	})
 }
 
+// A connection taken out of service reads every family not_checked, although its last run verified them.
+func TestOutOfServiceConnectionNotVerified(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := newRootSvc(t, s, &fakeProbe{})
+		ctx := context.Background()
+		c := e.draft(t)
+		e.cl.set(judged(rootOU1), nil)
+		if _, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, []string{rootOU1}, human("alice")); err != nil {
+			t.Fatal(err)
+		}
+		allFamilies(t, health(t, e.env, e.a, c.ID), rightstate.Verified) // control: the draft's run
+		old, err := e.reg.Health(ctx, e.a, c.ID, false, time.Now().Add(connection.RightsStaleAfter+time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		allFamilies(t, old, rightstate.NotChecked) // stale rights
+		for _, step := range [][2]connection.State{{connection.StateDraft, connection.StateActive}, {connection.StateActive, connection.StateSuspended}} {
+			if _, err := e.reg.Transition(ctx, e.a, c.ID, step[0], step[1]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h := health(t, e.env, e.a, c.ID)
+		allFamilies(t, h, rightstate.NotChecked)
+		if h.ReportsRead != rightstate.NotChecked {
+			t.Fatalf("reports = %s", h.ReportsRead)
+		}
+	})
+}
+
 // The evidence and root-outcome rows of one tenant are invisible to, and unwritable by, another.
 func TestVerificationEvidenceTenantIsolation(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
@@ -340,6 +369,17 @@ func TestVerificationEvidenceTenantIsolation(t *testing.T) {
 				if _, err := e.raw(e.b, ins, as.String(), string(h.LastVerificationID), rootOU2); err == nil {
 					t.Fatalf("tenant B wrote a row as %s: %s", as, ins)
 				}
+			}
+		}
+		// Control: the same statements succeed for the owning tenant, so the refusals above were isolation.
+		for _, ins := range []string{
+			`INSERT INTO public.connection_verification_evidence (tenant_id, verification_id, family, root_guid, checked_at)
+				VALUES ($1::uuid, $2::uuid, 3, $3, now())`,
+			`INSERT INTO public.connection_verification_roots (tenant_id, verification_id, root_guid, outcome)
+				VALUES ($1::uuid, $2::uuid, $3, 'evaluated')`,
+		} {
+			if _, err := e.raw(e.a, ins, e.a.String(), string(h.LastVerificationID), rootOU2); err != nil {
+				t.Fatalf("control insert: %v", err)
 			}
 		}
 		allFamilies(t, health(t, e.env, e.a, c.ID), rightstate.Verified)

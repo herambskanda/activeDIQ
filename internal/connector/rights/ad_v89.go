@@ -336,27 +336,53 @@ func (c *adCheck) ouExcess(g grant, never map[adguid.GUID]string, dsa *provider.
 	return out
 }
 
-// covers reports whether the identity's grants include the expected right.
-func covers(gs []grant, e expectation, typ adguid.GUID) bool {
-	for _, g := range gs {
-		if g.genericAll() {
-			return true
-		}
-		if !g.has(e.bit) {
+// proves reports whether the DACL shows that the token can exercise e: on the judged object itself
+// (e.target empty), or on the objects of class e.target anywhere below it. It is the access check for one
+// right (MS-ADTS 5.1.3.3): ACEs in stored order, and the first one that reaches those objects and names
+// the right decides. It is stricter than grants, which looks for excess rights and widens: here an allow
+// must reach all the objects (inherited by every level, and no other inheritedObjectType), a deny needs to
+// reach only some of them, and a typed deny (the attribute or its property set) takes from an untyped
+// allow. class is the target class, nil if the schema has none. Descendants' own explicit ACEs and
+// blocked inheritance are not read.
+func proves(d *descriptor, tokens map[string]bool, e expectation, typ adguid.GUID, propSet, class *adguid.GUID) bool {
+	for _, a := range d.aces {
+		if !tokens[a.trustee.String()] {
 			continue
 		}
-		if !g.ace.hasType || g.ace.objType == typ {
-			return true
+		// A property set counts against the right only: an allow on one is not taken as proof.
+		if a.hasType && a.objType != typ && (!a.deny || propSet == nil || a.objType != *propSet) {
+			continue
+		}
+		ofTarget := !a.hasInh || (class != nil && a.inhType == *class)
+		var reaches bool
+		switch {
+		case e.target == "":
+			reaches = !a.inheritOnly()
+		case a.flags&aceFlagContainerInherit == 0:
+			reaches = false
+		case a.deny:
+			reaches = ofTarget || class == nil
+		default:
+			reaches = ofTarget && a.flags&aceFlagNoPropagate == 0
+		}
+		mask := a.mask
+		if mask&maskGenericAll != 0 {
+			mask |= dsFullControl
+		}
+		if a.deny && mask&maskGenericWr != 0 {
+			mask |= dsGenericWrite
+		}
+		if reaches && mask&e.bit != 0 {
+			return !a.deny
 		}
 	}
 	return false
 }
 
-// missing reports, per enabled family, each expected right the identity does not hold on the object.
+// missing reports, per enabled family, each expected right the object's DACL does not prove.
 // The token (baseline SIDs included) decides: what the identity effectively has. It returns the
 // families it judged here: at least one expectation compared and none left unanswered.
 func (c *adCheck) missing(obj adguid.GUID, d *descriptor, domain bool) (judged []v1.RightsFamily) {
-	gs := d.grants(c.tokens, true)
 	var fams []int
 	for f := range c.famSet {
 		fams = append(fams, int(f))
@@ -370,7 +396,19 @@ func (c *adCheck) missing(obj adguid.GUID, d *descriptor, domain bool) (judged [
 				continue
 			}
 			var typ adguid.GUID
+			var propSet, class *adguid.GUID
 			name := ""
+			if e.target != "" {
+				o, err := c.classByName(e.target)
+				if err != nil {
+					c.cannot(v9, &obj, err)
+					unanswered = true
+					continue
+				}
+				if o != nil {
+					class = &o.ID
+				}
+			}
 			switch {
 			case e.ext != nil:
 				typ = *e.ext
@@ -390,10 +428,10 @@ func (c *adCheck) missing(obj adguid.GUID, d *descriptor, domain bool) (judged [
 				if o == nil {
 					continue // the forest's schema has no such object: nothing to expect
 				}
-				typ, name = o.ID, o.Name
+				typ, name, propSet = o.ID, o.Name, o.PropSet
 			}
 			compared = true
-			if covers(gs, e, typ) {
+			if proves(d, c.tokens, e, typ, propSet, class) {
 				continue
 			}
 			c.add(&v1.RightsFinding{Check: v9, Kind: v1.FindingKind_FINDING_KIND_MISSING_RIGHT, Severity: v1.FindingSeverity_FINDING_SEVERITY_WARN,

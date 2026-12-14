@@ -41,9 +41,13 @@ func TestRootProbe(t *testing.T) {
 		obj  ObjectRead
 		want connection.RootState
 	}{
-		"ordinary": {ObjectRead{Exists: true}, connection.RootState{Exists: true}},
-		"tier0":    {ObjectRead{Exists: true, Tier0: true}, connection.RootState{Exists: true, Tier0: true}},
-		"missing":  {ObjectRead{}, connection.RootState{}},
+		"ou":        {ObjectRead{Exists: true, Class: "organizationalUnit"}, connection.RootState{Exists: true, Container: true}},
+		"container": {ObjectRead{Exists: true, Class: "container"}, connection.RootState{Exists: true, Container: true}},
+		"tier0":     {ObjectRead{Exists: true, Tier0: true, Class: "container"}, connection.RootState{Exists: true, Tier0: true, Container: true}},
+		"user":      {ObjectRead{Exists: true, Class: "user"}, connection.RootState{Exists: true}},
+		"group":     {ObjectRead{Exists: true, Class: "group"}, connection.RootState{Exists: true}},
+		"no class":  {ObjectRead{Exists: true}, connection.RootState{Exists: true}},
+		"missing":   {ObjectRead{}, connection.RootState{}},
 	} {
 		r := &probeReads{obj: tc.obj}
 		p, err := NewRootProbe(r)

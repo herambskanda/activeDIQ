@@ -23,6 +23,7 @@ const (
 	rootOU2  = "11111111-aaaa-4bbb-8ccc-000000000002"
 	rootHead = "11111111-aaaa-4bbb-8ccc-0000000000ff" // a Tier-0 object (a naming-context head)
 	rootGone = "11111111-aaaa-4bbb-8ccc-00000000dead"
+	rootLeaf = "11111111-aaaa-4bbb-8ccc-0000000000ee" // a user or group
 )
 
 type fakeProbe struct {
@@ -35,7 +36,7 @@ func (p *fakeProbe) ProbeRoot(_ context.Context, _ tenant.ID, _ connection.Conne
 	if p.err != nil {
 		return connection.RootState{}, p.err
 	}
-	return connection.RootState{Exists: guid != rootGone, Tier0: guid == rootHead}, nil
+	return connection.RootState{Exists: guid != rootGone, Tier0: guid == rootHead, Container: guid != rootLeaf}, nil
 }
 
 func newRootSvc(t *testing.T, s *storetest.Server, probe connection.RootProbe) *svcEnv {
@@ -162,6 +163,10 @@ func TestSetManagedRootsRefusesTier0(t *testing.T) {
 
 func TestSetManagedRootsRefusesMissing(t *testing.T) {
 	refusedRoot(t, rootGone, connection.ErrRootNotFound)
+}
+
+func TestSetManagedRootsRefusesLeaf(t *testing.T) {
+	refusedRoot(t, rootLeaf, connection.ErrRootNotContainer)
 }
 
 func TestSetManagedRootsFailsClosed(t *testing.T) {

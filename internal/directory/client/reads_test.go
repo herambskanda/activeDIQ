@@ -365,3 +365,22 @@ func TestChildCountOfMissingObjectIsAnError(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The managed-root probe needs the object's most specific class, the last objectClass value.
+func TestReadReturnsTheMostSpecificClass(t *testing.T) {
+	f := &fakeConnector{mutate: func(g string) []*connectorv1.ReadResponse {
+		text := func(s string) *connectorv1.AttributeValue {
+			return &connectorv1.AttributeValue{Value: &connectorv1.AttributeValue_Text{Text: s}}
+		}
+		e := &connectorv1.DirectoryEntry{ObjectGuid: guidOf(g), Attributes: []*connectorv1.Attribute{{
+			Name: "objectclass", Complete: true, Values: []*connectorv1.AttributeValue{text("top"), text("container"), text("groupPolicyContainer")}}}}
+		return []*connectorv1.ReadResponse{
+			{Event: &connectorv1.ReadResponse_Header{Header: &connectorv1.ReadHeader{Entry: e}}},
+			{Event: &connectorv1.ReadResponse_Completed{Completed: &connectorv1.ReadCompleted{}}},
+		}
+	}}
+	got, err := setup(t, f).Object(ctxFor(tTenant, nil), nil, tgt, tUser, false)
+	if err != nil || got.Class != "groupPolicyContainer" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
