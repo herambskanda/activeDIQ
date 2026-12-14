@@ -25,7 +25,7 @@ CREATE INDEX operations_idempotency_fp ON public.operations (created_at)
 
 -- write-class: operation_directory_refs system
 CREATE TABLE public.operation_directory_refs (
-  tenant_id uuid NOT NULL,
+  tenant_id uuid NOT NULL REFERENCES public.tenants (id),
   operation_id uuid NOT NULL,
   item_no integer NOT NULL CHECK (item_no >= 0),
   step_no integer NOT NULL CHECK (step_no >= 0),
