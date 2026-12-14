@@ -737,11 +737,9 @@ func TestBadDSAPinFailsPlanAndIsNotPersisted(t *testing.T) {
 			if !errors.Is(err, ErrInvalid) {
 				t.Fatalf("%s: err = %v, want ErrInvalid", name, err)
 			}
-			if st := p.opState(sub.Operation); st != "plan_failed" {
-				t.Fatalf("%s: state = %s, want plan_failed", name, st)
-			}
-			if n := p.owner(`SELECT count(*)::text FROM public.operation_steps WHERE operation_id = $1::uuid`, string(sub.Operation))[0]; n != "0" {
-				t.Fatalf("%s: %s steps persisted for a bad pin", name, n)
+			// The DC is pinned before the row is inserted (ADR-0005 amendment M2b-F4K P4): nothing is persisted.
+			if n := p.owner(`SELECT count(*)::text FROM public.operations`)[0]; sub.Operation != "" || n != "0" {
+				t.Fatalf("%s: operation %q, %s rows persisted for a bad pin", name, sub.Operation, n)
 			}
 		})
 	}
