@@ -39,6 +39,27 @@ func createCases() []createCase {
 	}
 }
 
+// Every create Action has a row above (O-F4K.create-verify): a new one without a row fails here.
+func TestCreateCasesCoverEveryCreateAction(t *testing.T) {
+	rows := map[operation.ActionID]bool{}
+	for _, c := range createCases() {
+		rows[operation.ActionID(c.id)] = true
+	}
+	creates := 0
+	for id := range lifeActions(t, newDir(), defsFake{userTemplate()}) {
+		if !strings.HasSuffix(string(id), ".create") {
+			continue
+		}
+		creates++
+		if !rows[id] {
+			t.Errorf("%s has no row in createCases", id)
+		}
+	}
+	if creates != 5 || len(rows) != 5 {
+		t.Fatalf("%d create actions, %d rows, want five of each", creates, len(rows))
+	}
+}
+
 // verifyCreate plans c, seeds the directory with held (GUID to planned RDN) under the planned parent and
 // verifies an Apply that reported reportedGUID.
 func verifyCreate(t *testing.T, c createCase, held ...string) (operation.Verdict, *dirFake) {

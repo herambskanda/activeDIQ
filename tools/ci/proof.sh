@@ -307,6 +307,18 @@ must_fail_with "fitness-operation O2 on Apply in a non-test file carrying a //li
 rm -rf "$opt/internal/compose"
 rm -rf "$opt/internal/directory"
 rm -rf "$opt/internal/modules"
+# O-F4K.create-verify and O-F4K.verdict (ADR-0005 amendment M2b-F4K). The per-case proofs are TestOpin*.
+mkdir -p "$opt/internal/platform/operation" "$opt/internal/modules/m"
+opk="$opt/internal/platform/operation/typed.go"; opm="$opt/internal/modules/m/m.go"
+printf 'package operation\n\nimport "context"\n\ntype Out struct{ Object string }\n\ntype Typed struct {\n\tVerify  func(ctx context.Context, o Out)\n\tCreated func(o Out) string\n}\n' >"$opk"
+m='package m\n\nimport (\n\t"context"\n\n\t"op.test/internal/platform/operation"\n)\n\nfunc read(context.Context, string) {}\n\nvar T = operation.Typed{\n\tVerify:  func(ctx context.Context, o operation.Out) { read(ctx, %s) },\n\tCreated: func(o operation.Out) string { return o.Object },\n}\n'
+printf "$m" 'o.Object' >"$opm"
+must_fail_with "fitness-operation O-F4K.create-verify on a create whose Verify reads the GUID Apply reported" 'internal/modules/m/m.go:12: O-F4K.create-verify' "$opbin" -root "$opt"
+printf "$m" '"parent"' >"$opm"
+must_pass "fitness-operation O-F4K.create-verify on a create that locates the object itself" "$opbin" -root "$opt"
+printf 'package operation\n\ntype recordSpec struct {\n\tverified bool\n\tobject   string\n}\n\nfunc recordRef(string) {}\n\nfunc record(s recordSpec) { recordRef(s.object) }\n' >"$opt/internal/platform/operation/record.go"
+must_fail_with "fitness-operation O-F4K.verdict on a ref written outside case s.verified" 'record.go:10: O-F4K.verdict' "$opbin" -root "$opt"
+rm -rf "$opt/internal/modules" "$opk" "$opt/internal/platform/operation/record.go"
 must_pass "fitness-operation O9 on the repository itself" "$opbin" -root "$root"
 
 # --- pinscan (ADR-0005 amendment M2b-F4K O-F4K.pin): the real CLI on a throw-away tree ----------
