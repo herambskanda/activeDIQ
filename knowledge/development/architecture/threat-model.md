@@ -2591,7 +2591,8 @@ operation of the document (`x-permission: anonymous`, ADR-0004 rule 5) or a non-
    **AN-10** may keep `429` for its pending-handle bucket: the handle is a 256-bit random value,
    not an account name, and an unknown, expired and live handle all consume the same bucket keyed
    on the hash of the submitted handle, so the status leaks nothing about accounts.
-3. **Break-glass is throttled, never locked.** A hard lockout of a break-glass account would let
+3. **Break-glass is throttled, never locked.** Its session lives 60 minutes at most, without extension
+   (E2.13 FR-31; a password first factor is break-glass). A hard lockout of a break-glass account would let
    anyone on L1 disable the emergency path, which is a denial of service on recovery. Instead, after
    5 failures in 15 minutes from one source the account is delayed for that source exponentially (1 s doubling to a 15-minute cap,
    enforced server-side and shared by all nodes through PostgreSQL). After 10 failures in an hour,

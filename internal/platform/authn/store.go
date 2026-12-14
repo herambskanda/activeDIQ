@@ -420,12 +420,13 @@ func (s *Store) createTx(ctx context.Context, tx store.Tx, in CreateInput, pol P
 		res.Evicted = n
 	}
 	idle := now.Add(pol.Idle)
-	abs := now.Add(pol.Absolute)
+	limit := pol.absoluteFor(in.Methods)
+	abs := now.Add(limit)
 	created := now
 	if in.inherit != nil {
 		// A rotated session keeps the original sign-in's window; only a full sign-in starts a new one.
 		created = in.inherit.CreatedAt
-		if a := created.Add(pol.Absolute); a.Before(abs) {
+		if a := created.Add(limit); a.Before(abs) {
 			abs = a
 		}
 		if in.inherit.AbsoluteExpiry.Before(abs) {
@@ -505,7 +506,7 @@ func (s *Store) Lookup(ctx context.Context, tok Token) (Session, error) {
 			return nil
 		}
 		idleDeadline := minTime(sess.IdleExpiry, sess.LastSeenAt.Add(pol.Idle))
-		absDeadline := minTime(sess.AbsoluteExpiry, sess.CreatedAt.Add(pol.Absolute))
+		absDeadline := minTime(sess.AbsoluteExpiry, sess.CreatedAt.Add(pol.absoluteFor(sess.Methods)))
 		if !now.Before(idleDeadline) || !now.Before(absDeadline) {
 			reason := "idle_timeout"
 			if !now.Before(absDeadline) {

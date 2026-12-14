@@ -3,6 +3,7 @@ package authn
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -44,6 +45,18 @@ var DefaultBounds = Bounds{
 // DefaultPolicy is used for a tenant that has configured nothing: idle 30 minutes, absolute 8 hours,
 // 3 concurrent sessions, oldest created evicted.
 var DefaultPolicy = Policy{Idle: 30 * time.Minute, Absolute: 8 * time.Hour, MaxConcurrent: 3, Eviction: EvictOldestCreated}
+
+// BreakGlassSessionCap is the longest a break-glass session (first factor AN-8, the password step) lives,
+// whatever the tenant's policy says and without extension (E2.13 FR-31).
+const BreakGlassSessionCap = time.Hour
+
+// absoluteFor is the absolute lifetime of a session signed in with methods under p.
+func (p Policy) absoluteFor(methods []string) time.Duration {
+	if slices.Contains(methods, string(FirstPassword)) {
+		return min(p.Absolute, BreakGlassSessionCap)
+	}
+	return p.Absolute
+}
 
 // ErrPolicy is returned when a Policy is outside the Bounds or malformed. Nothing is clamped: a
 // session is never created under a policy the operator did not set.
