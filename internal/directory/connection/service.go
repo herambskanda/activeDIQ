@@ -299,15 +299,21 @@ func (s *Service) runCandidate(ctx context.Context, tid tenant.ID, id ID, kind V
 	// TM-D26 rule 10: the run is told the connection's pins, so a renamed pinned group stays tier0.
 	// A pin store that cannot be read fails the run closed: an unknown pin set is not an empty one.
 	var pins []string
+	// The managed roots the run is asked about. A change after this read is later than `started`, so
+	// the run's evidence does not speak for the new set.
+	var roots ManagedRoots
 	if conn.Kind == KindADForest {
 		if perr := s.reg.with(ctx, tid, func(ctx context.Context, tx store.Tx) (e error) {
-			pins, e = Store{}.PinnedC13(ctx, tx, conn.ID)
+			if pins, e = (Store{}).PinnedC13(ctx, tx, conn.ID); e != nil {
+				return
+			}
+			roots, e = getManagedRoots(ctx, tx, conn.ID)
 			return
 		}); perr != nil {
 			return s.interrupted(ctx, tid, conn, kind, vid, started, actor, perr)
 		}
 	}
-	res, verr := s.client.VerifyConnection(ctx, VerifyRequest{Connection: conn, Kind: kind, VerificationID: vid, PinnedC13: pins})
+	res, verr := s.client.VerifyConnection(ctx, VerifyRequest{Connection: conn, Kind: kind, VerificationID: vid, PinnedC13: pins, ManagedRoots: roots.Roots})
 	if verr == nil {
 		verr = checkResult(conn.Kind, res)
 	}
@@ -445,6 +451,7 @@ func (s *Service) record(ctx context.Context, tx store.Tx, tid tenant.ID, conn C
 		ID: vid, ConnectionID: conn.ID, CredentialID: conn.CredentialID, Kind: kind, RequestedBy: requestedBy,
 		StartedAt: started, ObservedIdentity: r.DirectoryIdentity, CheckListVersion: r.CheckListVersion,
 		Outcomes: r.Outcomes, Verdict: r.Verdict, Findings: r.Findings,
+		EnabledFamilies: r.EnabledFamilies, Evidence: r.Evidence, Roots: r.Roots,
 	})
 	if err != nil {
 		return err

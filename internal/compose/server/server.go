@@ -121,6 +121,11 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
+	// SetManagedRoots checks each candidate root with a live read; a missing probe fails startup.
+	rootProbe, err := client.NewRootProbe(reads)
+	if err != nil {
+		return fmt.Errorf("server: root probe: %w", err)
+	}
 	// The Tier0Context builder every write Plan and Apply carries; a missing source fails startup.
 	t0, err := buildTier0(db, reads)
 	if err != nil {
@@ -295,7 +300,8 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 		return err
 	}
 	connKernel, err := buildConnections(db, ok.Chainer, dirClient, jreg,
-		connection.WithActivationHook(connection.ActivationHooks{grant, syncKernel.Jobs}))
+		connection.WithActivationHook(connection.ActivationHooks{grant, syncKernel.Jobs}),
+		connection.WithRootProbe(rootProbe))
 	if err != nil {
 		return err
 	}

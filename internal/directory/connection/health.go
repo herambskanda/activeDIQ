@@ -4,8 +4,11 @@ import (
 	"context"
 	"time"
 
+	"github.com/skenzeriq/activediq/internal/directory/rightstate"
+	"github.com/skenzeriq/activediq/internal/directory/writechange"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
+	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
 
 // HealthStatus is the one-word rights health of a connection (spec §8.1).
@@ -49,6 +52,57 @@ type Health struct {
 	MissingCount       int
 	Excessive          []Finding // rights held that should not be (V7 block, V9 warn, Entra EV3/EV5)
 	Missing            []Finding // rights an enabled family needs and the identity lacks (V8, EV4)
+	// Families and ReportsRead are the write-family states of an AD forest (M2b-F11), for every reader:
+	// states only, no finding. Read a family with Family.
+	Families    map[connectorv1.RightsFamily]rightstate.State
+	ReportsRead rightstate.State
+}
+
+// Family answers one family's state. A family with no state is not_checked.
+func (h Health) Family(f connectorv1.RightsFamily) rightstate.State {
+	if s, ok := h.Families[f]; ok {
+		return s
+	}
+	return rightstate.NotChecked
+}
+
+// codeReportsMissing is the connector's V8 finding: no Read on directReports or manager.
+const codeReportsMissing = "missing.read_reports"
+
+// rightsInput renders a connection's newest run (nil if none) and current managed roots for rightstate.
+func rightsInput(c Connection, v *Verification, roots ManagedRoots, gateOpen, stale bool) rightstate.Input {
+	in := rightstate.Input{Roots: roots.Roots, RootsChangedAt: roots.ChangedAt,
+		DomainHead: string(c.DirectoryIdentity), GateOpen: gateOpen, Stale: stale}
+	if v == nil {
+		return in
+	}
+	reads := v.Outcomes[CheckV8ReadSufficient]
+	r := &rightstate.Run{StartedAt: v.StartedAt, Failed: v.Verdict == VerdictFailed, Asked: v.EnabledFamilies,
+		Roots: make(map[string]bool, len(v.Roots)), ReadsAnswered: reads == OutcomePass || reads == OutcomeWarn}
+	for _, e := range v.Evidence {
+		r.Evidence = append(r.Evidence, rightstate.Evidence{Family: e.Family, Root: e.Root})
+	}
+	for _, e := range v.Roots {
+		r.Roots[e.Root] = e.Outcome == RootEvaluated
+	}
+	for _, f := range v.Findings {
+		if isMissing(f) && f.Family != 0 {
+			r.MissingFamilies = append(r.MissingFamilies, f.Family)
+		}
+		r.ReportsMissing = r.ReportsMissing || f.Code == codeReportsMissing
+	}
+	in.Run = r
+	return in
+}
+
+// setRights fills the write-family states of an AD forest: every family a write needs, and restore.
+func (h *Health) setRights(c Connection, v *Verification, roots ManagedRoots) {
+	if c.Kind != KindADForest {
+		return
+	}
+	in := rightsInput(c, v, roots, h.WriteGateOpen, h.RightsStale)
+	want := append(writechange.WriteFamilies(), connectorv1.RightsFamily_RIGHTS_FAMILY_AD_R9_RECYCLE_BIN_RESTORE)
+	h.Families, h.ReportsRead = rightstate.Families(in, want), rightstate.Reports(in)
 }
 
 // isMissing splits a run's findings into the two halves the health check reports every run
@@ -76,7 +130,12 @@ func (Store) Health(ctx context.Context, tx store.Tx, id ID, withFindings bool, 
 		h.Tier0Installation, h.Status = true, HealthTier0
 		h.Override = &OverrideSummary{ID: ov.ID, AcknowledgedBy: ov.AcknowledgedBy, AcknowledgedAt: ov.AcknowledgedAt}
 	}
+	roots, err := getManagedRoots(ctx, tx, c.ID)
+	if err != nil {
+		return Health{}, err
+	}
 	if c.LastVerificationID == "" {
+		h.setRights(c, nil, roots)
 		return h, nil
 	}
 	v, err := getVerification(ctx, tx, c.ID, VerificationID(c.LastVerificationID), true)
@@ -87,6 +146,7 @@ func (Store) Health(ctx context.Context, tx store.Tx, id ID, withFindings bool, 
 	at := v.CompletedAt
 	h.RightsCheckedAt, h.RightsStale = &at, now.Sub(at) > RightsStaleAfter
 	h.WriteGateOpen = WriteGateOpen(c.Kind, &v, ov)
+	h.setRights(c, &v, roots)
 	for _, f := range v.Findings {
 		switch {
 		case isMissing(f):

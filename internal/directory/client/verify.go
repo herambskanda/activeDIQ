@@ -92,7 +92,12 @@ func (c *Client) VerifyConnection(ctx context.Context, req connection.VerifyRequ
 	if err != nil {
 		return connection.VerifyResult{}, sanitize(err)
 	}
-	return foldVerify(st, req)
+	res, err := foldVerify(st, req)
+	if err != nil {
+		return connection.VerifyResult{}, err
+	}
+	res.EnabledFamilies = wreq.GetEnabledFamilies() // what the run was asked, never inferred from it
+	return res, nil
 }
 
 func buildVerifyRequest(req connection.VerifyRequest, sc VerifyScope) (*connectorv1.VerifyConnectionRequest, error) {
@@ -119,6 +124,13 @@ func buildVerifyRequest(req connection.VerifyRequest, sc VerifyScope) (*connecto
 			return nil, fmt.Errorf("%w: managed domain", ErrVerifyInput)
 		}
 		out.ManagedDomains = append(out.ManagedDomains, &connectorv1.Guid{Value: b})
+	}
+	for _, r := range req.ManagedRoots {
+		b, err := parseUUID(r)
+		if err != nil {
+			return nil, fmt.Errorf("%w: managed root", ErrVerifyInput)
+		}
+		out.ManagedRoots = append(out.ManagedRoots, &connectorv1.Guid{Value: b})
 	}
 	for _, p := range req.PinnedC13 {
 		b, err := parseUUID(p)
@@ -243,6 +255,12 @@ func foldVerify(st VerifyStream, req connection.VerifyRequest) (connection.Verif
 			if res.DirectoryIdentity, err = mapDirectoryIdentity(cm.GetDirectoryIdentity(), req.Connection.Kind, res.Verdict); err != nil {
 				return connection.VerifyResult{}, err
 			}
+			if res.Evidence, err = mapEvidence(cm.GetFamilyEvidence()); err != nil {
+				return connection.VerifyResult{}, err
+			}
+			if res.Roots, err = mapRoots(cm.GetRootEvaluations()); err != nil {
+				return connection.VerifyResult{}, err
+			}
 		default:
 			return connection.VerifyResult{}, protocolErr("unknown message")
 		}
@@ -346,6 +364,46 @@ func mapChecks(cs []*connectorv1.CheckResult) (map[connection.Check]connection.O
 	return out, nil
 }
 
+// mapEvidence reads completed.family_evidence: known families, GUID roots, no repeats.
+func mapEvidence(es []*connectorv1.FamilyEvidence) ([]connection.FamilyEvidence, error) {
+	var out []connection.FamilyEvidence
+	seen := map[connection.FamilyEvidence]bool{}
+	for _, e := range es {
+		root, err := guidText(e.GetRoot().GetValue())
+		ev := connection.FamilyEvidence{Family: e.GetFamily(), Root: root}
+		_, known := connectorv1.RightsFamily_name[int32(ev.Family)]
+		if err != nil || !known || ev.Family == connectorv1.RightsFamily_RIGHTS_FAMILY_UNSPECIFIED || seen[ev] {
+			return nil, protocolErr("family evidence")
+		}
+		seen[ev] = true
+		out = append(out, ev)
+	}
+	return out, nil
+}
+
+var rootOutcomes = map[connectorv1.RootOutcome]connection.RootOutcome{
+	connectorv1.RootOutcome_ROOT_OUTCOME_EVALUATED:     connection.RootEvaluated,
+	connectorv1.RootOutcome_ROOT_OUTCOME_TIER0_SKIPPED: connection.RootTier0Skipped,
+	connectorv1.RootOutcome_ROOT_OUTCOME_UNREADABLE:    connection.RootUnreadable,
+	connectorv1.RootOutcome_ROOT_OUTCOME_NOT_FOUND:     connection.RootNotFound,
+}
+
+// mapRoots reads completed.root_evaluations: GUID roots with a known outcome, no repeats.
+func mapRoots(rs []*connectorv1.RootEvaluation) ([]connection.RootEvaluation, error) {
+	var out []connection.RootEvaluation
+	seen := map[string]bool{}
+	for _, r := range rs {
+		root, err := guidText(r.GetRoot().GetValue())
+		o, ok := rootOutcomes[r.GetOutcome()]
+		if err != nil || !ok || seen[root] {
+			return nil, protocolErr("root evaluation")
+		}
+		seen[root] = true
+		out = append(out, connection.RootEvaluation{Root: root, Outcome: o})
+	}
+	return out, nil
+}
+
 var severities = map[connectorv1.FindingSeverity]connection.Severity{
 	connectorv1.FindingSeverity_FINDING_SEVERITY_BLOCK: connection.SeverityBlock,
 	connectorv1.FindingSeverity_FINDING_SEVERITY_WARN:  connection.SeverityWarn,
@@ -363,6 +421,14 @@ func mapFinding(f *connectorv1.RightsFinding) (connection.Finding, error) {
 	}
 	out := connection.Finding{Check: chk, Code: f.GetCode(), Kind: kind, Severity: sev, Fingerprint: hex.EncodeToString(f.GetFingerprint())}
 	var err error
+	// Only a missing right carries its family: an excess finding is tagged with the lowest family
+	// asked, which says nothing about that family.
+	if kind == connection.FindingMissingRight {
+		out.Family = f.GetFamily()
+		if _, known := connectorv1.RightsFamily_name[int32(out.Family)]; !known {
+			return connection.Finding{}, protocolErr("finding family")
+		}
+	}
 	if o := f.GetObject(); o != nil {
 		if out.ObjectGUID, err = guidText(o.GetValue()); err != nil {
 			return connection.Finding{}, protocolErr("finding object")
