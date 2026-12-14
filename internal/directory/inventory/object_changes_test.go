@@ -223,6 +223,92 @@ func TestListObjectChanges_MovedOutOfScope(t *testing.T) {
 	})
 }
 
+// An object moved into a caller's scope brings its earlier rows with it, but not the folders they name (D3):
+// only a caller who holds the whole naming context in every scope layer sees the DN of a moved or renamed row,
+// or finds the row with the filter box by it.
+func TestListObjectChanges_HistoricalDNHiddenFromScopedCallers(t *testing.T) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e, r := historyFixture(t, s)
+		u := hUser{guid: hGUID(1, 1), sam: "pexample", rid: 2001, read: 15}
+		away := u
+		away.parent = hSys
+		if _, err := e.populate(t, e.adA, hBase.Add(time.Hour), away.obs()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.populate(t, e.adA, hBase.Add(2*time.Hour), u.obs()); err != nil {
+			t.Fatal(err)
+		}
+		movedDN := "CN=pexample,OU=HiddenVault,DC=example,DC=test"
+		renamedDN := "CN=pexample-old,OU=HiddenVault,DC=example,DC=test"
+		e.addChange(t, e.adA, hGUID(1, 1), 1, "moved", hBase.Add(10*time.Minute), nil, movedDN, "")
+		e.addChange(t, e.adA, hGUID(1, 1), 2, "renamed", hBase.Add(20*time.Minute), nil, renamedDN, "")
+
+		term := func(k authz.TermKind, c inventory.ConnectionID, root string) authz.ScopeTerm {
+			return authz.ScopeTerm{Kind: k, Connection: rpID(string(c)), Root: rpID(root)}
+		}
+		domain := term(authz.TermNamingContext, e.adA, hDom)
+		ou := term(authz.TermSubtree, e.adA, hOU)
+		sys := term(authz.TermSubtree, e.adA, hSys)
+		wide := authz.ScopeGrant{Include: []authz.ScopeTerm{domain}}
+		narrow := authz.ScopeGrant{Include: []authz.ScopeTerm{ou}}
+		holed := authz.ScopeGrant{Include: []authz.ScopeTerm{domain}, Exclude: []authz.ScopeTerm{sys}}
+		otherDomain := authz.ScopeGrant{Include: []authz.ScopeTerm{term(authz.TermNamingContext, e.adB, hDom)}}
+
+		find, err := store.LikePattern{}.Contains("hiddenvault")
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := func(t *testing.T, sc authz.ReadScope, text *store.LikePattern) []reportsql.ObjectHistoryItem {
+			t.Helper()
+			req := chReq("users", hGUID(1, 1))
+			req.Text = text
+			got, err := e.listChanges(t, r, e.a, sc, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got.Items
+		}
+		for name, sc := range map[string]authz.ReadScope{
+			"ou_grant":              authztest.ReadScope(narrow),
+			"domain_with_exclude":   authztest.ReadScope(holed),
+			"other_domain_plus_ou":  authztest.ReadScope(otherDomain, narrow),
+			"policy_restricted":     authztest.ReadScopeWithPolicy(authz.PolicyLayer{Grants: []authz.ScopeGrant{narrow}}, wide),
+			"token_restricted":      authztest.ReadScopeWithToken(authz.TokenLayer{Include: []authz.ScopeTerm{ou}}, wide),
+			"token_with_an_exclude": authztest.ReadScopeWithToken(authz.TokenLayer{Include: []authz.ScopeTerm{domain}, Exclude: []authz.ScopeTerm{sys}}, wide),
+		} {
+			seen := map[string]bool{}
+			for _, it := range read(t, sc, nil) {
+				seen[it.Change] = true
+				if it.DN != "" {
+					t.Errorf("%s: %s row shows the DN %q", name, it.Kind, it.DN)
+				}
+			}
+			if !seen[chID(1)] || !seen[chID(2)] {
+				t.Errorf("%s: the moved and renamed rows themselves must stay: %v", name, seen)
+			}
+			if got := read(t, sc, &find); len(got) != 0 {
+				t.Errorf("%s: the filter box matched the hidden folder: %d rows", name, len(got))
+			}
+		}
+		for name, sc := range map[string]authz.ReadScope{
+			"domain":                  authztest.ReadScope(wide),
+			"domain_among_others":     authztest.ReadScope(holed, wide),
+			"domain_policy_and_token": authztest.ReadScopeWith([]authz.ScopeGrant{wide}, &authz.TokenLayer{Include: []authz.ScopeTerm{domain}}, &authz.PolicyLayer{Grants: []authz.ScopeGrant{wide}}),
+		} {
+			by := map[string]string{}
+			for _, it := range read(t, sc, nil) {
+				by[it.Change] = it.DN
+			}
+			if by[chID(1)] != movedDN || by[chID(2)] != renamedDN {
+				t.Errorf("%s: DNs %q and %q", name, by[chID(1)], by[chID(2)])
+			}
+			if got := read(t, sc, &find); len(got) != 2 {
+				t.Errorf("%s: the filter box found %d rows, want 2", name, len(got))
+			}
+		}
+	})
+}
+
 // Acceptance 9: a deleted object still in scope lists its changes ending in deleted; the header says deleted.
 func TestListObjectChanges_Deleted(t *testing.T) {
 	eachVersion(t, func(t *testing.T, s *storetest.Server) {

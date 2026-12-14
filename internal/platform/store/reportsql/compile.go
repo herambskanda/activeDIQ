@@ -345,6 +345,12 @@ func (b *builder) expand(f *frag) (string, error) {
 			sb.WriteString(b.svcParam())
 		case report.SlotInScope:
 			sb.WriteString(`"` + string(p.ID) + `".in_scope`)
+		case report.SlotDomainWide:
+			a, ok := b.d.anchors[p.ID]
+			if !ok {
+				return "", ErrInvalidQuery
+			}
+			sb.WriteString("(" + b.domainWideSQL(a, `"`+string(p.ID)+`"`) + ")")
 		case report.SlotRoll:
 			if _, ok := b.d.rolls[p.ID]; !ok {
 				return "", ErrInvalidQuery

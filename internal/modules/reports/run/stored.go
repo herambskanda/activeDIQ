@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/skenzeriq/activediq/internal/platform/export"
 	"github.com/skenzeriq/activediq/internal/platform/report"
@@ -27,6 +28,7 @@ type StoredSource struct {
 	header []export.Column
 	total  int64
 	pager  RowPager
+	blank  int // the column written empty, -1 for none
 	batch  int
 
 	buf  []StoredRow
@@ -55,7 +57,13 @@ func NewStoredSource(r Run, cols []report.Column, pager RowPager) (*StoredSource
 			return nil, errors.New("run: the columns are not the run's columns")
 		}
 	}
-	return &StoredSource{cols: cols, header: hdr, total: *r.RowCount, pager: pager, batch: BatchSize, last: -1, dig: export.NewDigester(ids)}, nil
+	return &StoredSource{cols: cols, header: hdr, total: *r.RowCount, pager: pager, batch: BatchSize, blank: -1, last: -1, dig: export.NewDigester(ids)}, nil
+}
+
+// Blank writes column id empty in every row served. The digest still covers the stored cell, so the file is
+// still proven to come from the run's rows.
+func (s *StoredSource) Blank(id report.ColumnID) {
+	s.blank = slices.IndexFunc(s.cols, func(c report.Column) bool { return c.ID == id })
 }
 
 // Columns implements export.Source.
@@ -92,6 +100,10 @@ func (s *StoredSource) Next(ctx context.Context) ([]export.Cell, error) {
 	s.dig.Row(typed(row.Cells))
 	out := make([]export.Cell, len(row.Cells))
 	for i, c := range row.Cells {
+		if i == s.blank {
+			out[i] = export.Empty()
+			continue
+		}
 		out[i] = ExportCell(c, s.cols[i])
 	}
 	return out, nil

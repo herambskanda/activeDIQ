@@ -5,7 +5,8 @@ import { type ApiClient, type Definition, failureOf, type Run, undoScheduleOpera
 import { ExportControl } from "./export-control";
 import { t } from "./messages";
 import type { View } from "./model";
-import { mayDo, PERM_EXPORT, PERM_SCHEDULE, usePermissions } from "./permissions";
+import { mayDo, usePermissions } from "../../app/access";
+import { PERM_EXPORT, PERM_SCHEDULE } from "./permissions";
 import { type SavedSchedule, ScheduleSheet } from "./schedule-sheet";
 import { useShortcut } from "./shortcut";
 import { formatTime } from "./model";

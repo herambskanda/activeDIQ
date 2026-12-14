@@ -137,6 +137,9 @@ test("the whole screen works from the keyboard", async ({ page }) => {
   await expect(
     page.getByRole("button", { name: /^Search people, groups, computers and pages/ }),
   ).toBeFocused();
+  // The side navigation's "Users" link comes before the page.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Users", exact: true })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("searchbox", { name: "Search users" })).toBeFocused();
   await page.keyboard.type("ada");

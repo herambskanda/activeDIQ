@@ -14,9 +14,6 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/store"
 )
 
-// installationAuditTimeout bounds one installation-key record, which runs detached from its caller.
-const installationAuditTimeout = 10 * time.Second
-
 // installationAuditor records installation-key events on the platform audit chain (keys.InstallationAuditor).
 // Every record is its own platform transaction, so it survives the caller rolling back. That takes a second
 // main-pool connection while the caller's transaction is open: the pool needs at least two.

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 export interface Column<Row> {
   readonly key: string;
@@ -21,12 +21,18 @@ export interface TableProps<Row> {
   readonly rowKey: (row: Row) => string;
 }
 
-/** A read-only data table: sticky header, density from --diq-row, truncation with the full text in a title. */
+/**
+ * A read-only data table: sticky header, density from --diq-row, truncation with the full text in a title.
+ * The wrapper scrolls, so it is a focusable region named by the caption (keyboard users can scroll it).
+ */
 export function Table<Row>({ caption, columns, rows, rowKey }: TableProps<Row>) {
+  const captionId = useId();
   return (
-    <div className="diq-table-wrap">
+    <div className="diq-table-wrap" role="region" tabIndex={0} aria-labelledby={captionId}>
       <table className="diq-table">
-        <caption className="diq-sr-only">{caption}</caption>
+        <caption id={captionId} className="diq-sr-only">
+          {caption}
+        </caption>
         <thead>
           <tr>
             {columns.map((c) => (

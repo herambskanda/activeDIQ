@@ -25,7 +25,8 @@ import {
 import { ReportsFrame } from "./frame";
 import { t } from "./messages";
 import { formatTime } from "./model";
-import { mayDo, PERM_MANAGE_ALL, usePermissions } from "./permissions";
+import { mayDo, usePermissions } from "../../app/access";
+import { PERM_MANAGE_ALL } from "./permissions";
 import { type Verb, ScheduleActions } from "./schedule-actions";
 import {
   attentionOf,

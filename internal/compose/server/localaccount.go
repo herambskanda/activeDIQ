@@ -208,21 +208,27 @@ func grantConsoleRole(ctx context.Context, d localAccountDeps, t tenant.ID, acco
 		// The tenant-store root reaches activeDIQ's own store and contributes nothing to directory reads
 		// (rbac.ReadScopes), so the account also reads each AD connection that is active now: one
 		// naming_context assignment on the connection's directory identity (T-0987). A connection
-		// activated later is granted by an administrator through the role API; nothing here widens
-		// to a connection the account was not created beside.
+		// activated later is granted to whoever activates it (activationgrant.go) or by an
+		// administrator through the role API.
 		for _, c := range conns {
 			if err := tx.QueryRow(ctx, `SELECT gen_random_uuid()::text`).Scan(&aid); err != nil {
 				return err
 			}
 			if err := g.GrantBootstrap(ctx, tx, cliActor, rbac.GrantInput{
 				ID: aid, RoleID: rid, Subject: rbac.SubjectRef{Kind: rbac.SubjectAccount, Account: account},
-				Roots: []rbac.Root{{Kind: rbac.NamingContext, Connection: string(c.ID), GUID: string(c.DirectoryIdentity)}},
+				Roots: []rbac.Root{namingContextRoot(c)},
 			}); err != nil {
 				return fmt.Errorf("server: granting the console role %q on connection %s failed: %w", role.Name, c.ID, err)
 			}
 		}
 		return nil
 	})
+}
+
+// namingContextRoot is the scope of a console role on one AD connection: the forest root naming context,
+// whose head is the connection's directory identity.
+func namingContextRoot(c connection.Connection) rbac.Root {
+	return rbac.Root{Kind: rbac.NamingContext, Connection: string(c.ID), GUID: string(c.DirectoryIdentity)}
 }
 
 // activeADConnections lists the tenant's active AD connections: the ones a naming_context assignment can

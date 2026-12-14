@@ -860,6 +860,19 @@ func TestCheckPlanEnforcesTargetClass(t *testing.T) {
 	}
 }
 
+// A KindOnly step plans no attributes: the marker must not hide a step that has a diff.
+func TestCheckPlanRefusesKindOnlyWithDiff(t *testing.T) {
+	u := &run{r: &Runner{cfg: Config{SecretAttr: testSecretAttr}}, d: Descriptor{ID: "x.user.set", Reversibility: Reversible}}
+	step := StepPlan{Kind: "k", Reversibility: Reversible, KindOnly: true}
+	if err := u.checkPlan([]StepPlan{step}); err != nil {
+		t.Fatalf("KindOnly step with no diff: %v", err)
+	}
+	step.Diff = []Change{{Attribute: "mail", After: []string{"a@b.test"}}}
+	if err := u.checkPlan([]StepPlan{step}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("KindOnly step with a diff: %v", err)
+	}
+}
+
 // A known secret attribute planned without Secret is refused, not silently redacted (AG-9, DM-80.I4):
 // the Action author must find out, and no value may reach the plan hash, a diff or an event (T-1287).
 func TestCheckPlanRefusesStaticSecretAttributeWithoutSecretFlag(t *testing.T) {

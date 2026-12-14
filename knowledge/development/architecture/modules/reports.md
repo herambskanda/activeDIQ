@@ -882,6 +882,13 @@ addressed inside the detail by `object.objectGuid`. A client never derives anyth
 passing it back. The member dataset `inventory.object_change_members` (rows are `(change, member, side)`) is
 not a run dataset of its own: a run reads it, under its scope, to freeze member references (below).
 
+**Earlier DNs (M2a-RDN).** A change row keeps the DN of that observation, which can name an OU the caller
+may not see. `dn` is read only by a domain-wide caller, or when it equals the object's current DN; otherwise it
+is empty in cells, filters, sort, groups and the frozen detail, where DN, OU path and domain read unknown. A
+scheduled e-mail attachment or link file has the `dn` column empty for every owner and recipient, because
+recipients are not scope-checked. Historical names are shown. So a scoped caller's "deleted" and moved-OU rows
+may not say where the object was, although the shipped descriptions promise a last known path.
+
 **What a run freezes (ADR-0010 rule 3).** The detail of every kind except the names of a membership change
 is served from the stored row cells alone, so it never re-queries a dataset: `change_kind`, `observed_at`,
 `object_guid`, `name`/`sam_account_name`/`dn` (snapshots at the change), `attributes_changed` (names only),
@@ -2189,7 +2196,8 @@ landed prints `pending`; the owning build ticket flips `Landed` in `tools/fitnes
   - flips runs past `expires_at` to `expired`;
   - deletes their rows in batches of 10,000;
   - marks their exports `expired`.
-- `blob.Sweep` removes the expired artefact blobs.
+- `reports.retention` also deletes the files of failed, expired and deleted exports, before their records go;
+  `blob.Sweep` removes the expired artefact blobs.
 - **The setting (T-0969, row B15).** `report_settings` (migration 0105, one row per tenant, `retention_days`
   CHECK 1–30, `version`; no row = 7) is written only by the configuration Action `reports.retention.set`
   (`modules/reports/retention_action.go`, reversible, permission `reports.retention.set`, held by no built-in

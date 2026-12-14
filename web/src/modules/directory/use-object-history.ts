@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { ApiError, problemOf } from "../../api/client";
-import { type ObjectFailure, objectFailureOf } from "./object-model";
+import { type ObjectFailure, objectFailureOf, type ObjectUrlKind } from "./object-model";
 import { type ObjectChange, type ObjectHistory, readHistory } from "./object-history-model";
 import type { ApiClient } from "./use-directory-search";
 
 export interface HistoryTarget {
-  readonly kind: "users";
+  readonly kind: ObjectUrlKind;
   readonly guid: string;
   readonly connection: string | undefined;
   readonly q: string;

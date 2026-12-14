@@ -19,6 +19,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/operationtest"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
+	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -245,20 +246,20 @@ func TestResetPlanIsIrreversibleAndHoldsNoSecret(t *testing.T) {
 // them), and each is the class the connector contract (§8.10.1) names.
 func TestPlansStateTheBeforeState(t *testing.T) {
 	a := newAccounts()
-	a.dir.Seed(obj, "userAccountControl", uacDisabled)
 	for id, want := range map[operation.ActionID]struct {
-		class operation.Reversibility
-		pre   string
+		class      operation.Reversibility
+		uac, state string
 	}{
-		ad.UnlockID:  {operation.Irreversible, "lockoutTime: set → 0"},
-		ad.EnableID:  {operation.Reversible, "ACCOUNTDISABLE: set → cleared"},
-		ad.DisableID: {operation.Reversible, "already disabled"},
+		ad.UnlockID:  {operation.Irreversible, uacEnabled, "lockoutTime: set → 0"},
+		ad.EnableID:  {operation.Reversible, uacDisabled, "ACCOUNTDISABLE: set → cleared"},
+		ad.DisableID: {operation.Reversible, uacEnabled, "ACCOUNTDISABLE: cleared → set"},
 	} {
+		a.dir.Seed(obj, "userAccountControl", want.uac)
 		sp := planOf(t, a, id)[0]
 		if sp.Reversibility != want.class || actions(t, a)[id].Describe().Reversibility != want.class {
 			t.Errorf("%s: class %s", id, sp.Reversibility)
 		}
-		if len(sp.Diff) != 0 || len(sp.Preconditions) != 1 || !strings.Contains(sp.Preconditions[0], want.pre) {
+		if len(sp.Diff) != 0 || len(sp.Preconditions) != 1 || !strings.Contains(sp.Preconditions[0], want.state) {
 			t.Errorf("%s: diff %+v preconditions %q", id, sp.Diff, sp.Preconditions)
 		}
 	}
@@ -298,12 +299,6 @@ func TestEnableDisableInverseRestoresUAC(t *testing.T) {
 		if _, err := act.Inverse(sp[0], operation.Outcome{Payload: []byte(`{"noOp":true}`)}); !errors.Is(err, ad.ErrNothingToUndo) || !errors.Is(err, operation.ErrIrreversible) {
 			t.Fatalf("%s no-op inverse: %v", tc.id, err)
 		}
-	}
-	// A step whose before-state already was the after-state has nothing to undo.
-	a.dir.Seed(obj, "userAccountControl", uacEnabled)
-	sp := planOf(t, a, ad.EnableID)
-	if _, err := acts[ad.EnableID].Inverse(sp[0], operation.Outcome{Payload: []byte(`{}`)}); !errors.Is(err, ad.ErrNothingToUndo) {
-		t.Fatalf("enable of an enabled account: %v", err)
 	}
 }
 
@@ -534,8 +529,14 @@ func run(t *testing.T, a *accounts, id operation.ActionID, az operation.Authoriz
 	if err != nil {
 		t.Fatal(err)
 	}
+	var secrets map[int]secret.Secret
+	if actions(t, a)[id].Describe().SecretInput {
+		var none secret.Secret
+		secrets = map[int]secret.Secret{0: none}
+	}
 	return r.RunStore(context.Background(), operation.Request{
-		Tenant: tenanttest.NewID(t), Action: id, Input: inputs(t)[id], Pins: pins(), Operation: "op-ad-1",
+		Secrets: secrets,
+		Tenant:  tenanttest.NewID(t), Action: id, Input: inputs(t)[id], Pins: pins(), Operation: "op-ad-1",
 		Actor: authority.Chain{Requester: authority.Principal{ID: "tech", Kind: authority.Human}}, FreshStepUp: true,
 	})
 }
@@ -549,7 +550,9 @@ func applyWith(t *testing.T, a *accounts, id operation.ActionID) (operation.Resu
 func TestTargetLeavesScopeBetweenPlanAndApply(t *testing.T) {
 	for _, id := range []operation.ActionID{ad.ResetPasswordID, ad.UnlockID, ad.EnableID, ad.DisableID} {
 		a := newAccounts()
-		a.dir.Seed(obj, "userAccountControl", uacDisabled)
+		if id != ad.DisableID { // each Action on a state it changes
+			a.dir.Seed(obj, "userAccountControl", uacDisabled)
+		}
 		sk := &sink{}
 		_, err := run(t, a, id, &scopeAuthz{refuseFrom: 2}, sk) // call 1: Plan; call 2: Apply re-check
 		if !errors.Is(err, operation.ErrDenied) {

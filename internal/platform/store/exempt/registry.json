@@ -75,6 +75,8 @@
     }
   ],
   "platformPaths": [
+    {"package": "internal/compose/server", "function": "installationAudit.record", "reason": "Installation-scope records of the fleet gateway (installation DEK access and server certificates) belong to no tenant and go on the registered-global platform audit chain, each in its own transaction so a failure record survives the caller's rollback. Reached only from startup and the certificate renewal timer; no request value is read (ADR-0008 item 7, ADR-0009 section 6, M2a-F3 S4).", "withPlatform": true},
+    {"package": "internal/compose/server", "function": "startFleet", "reason": "Reads the public pin of the installation server CA (registered-global) once at startup, for the log line operators copy into enrolment material. No tenant, no request value (ADR-0008 item 3, M2a-F3 S4).", "withPlatform": true},
     {
       "package": "internal/directory/inventory/invtest",
       "function": "Setup",

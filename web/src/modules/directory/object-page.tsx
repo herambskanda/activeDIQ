@@ -7,13 +7,18 @@ import { Banner, Breadcrumb, Button, Chip, Skeleton, StatePanel, Tabs } from "..
 import "./object-page.css";
 import { t } from "./messages";
 import {
+  attributeRows,
+  defaultTabOf,
   type DirectoryObject,
+  identityLine,
   objectRouteOf,
   type ObjectTab,
   objectTabOf,
+  type ObjectUrlKind,
   overviewRows,
 } from "./object-model";
-import { ObjectHistoryTab, RecentChanges } from "./object-history";
+import { GroupMembersTab } from "./group-members";
+import { ObjectHistoryTab, RecentChanges, type Subject } from "./object-history";
 import { SEARCH_PATH, USERS_PATH } from "./search-results-model";
 import { useDirectoryObject } from "./use-directory-object";
 import type { ApiClient } from "./use-directory-search";
@@ -24,15 +29,17 @@ export const OBJECT_LOADING_DELAY_MS = 300;
 const COPIED_MS = 2000;
 
 /**
- * The object page for a user (`/directory/users/{guid}`, IA section 6): identity header, Overview and
- * Attributes. The tab and the connection live in the address bar. Every value shown is a field of the
+ * The object page (`/directory/{kind}/{guid}`, IA section 6) for users, groups, computers and contacts:
+ * identity header, Overview (Members for a group), Attributes and History. The tab and the connection live in the address bar. Every value shown is a field of the
  * API's DirectoryObject; an object the caller may not read, or that does not exist, is one message (D2).
  */
 export function ObjectPage({ client = api }: { readonly client?: ApiClient }) {
   const { pathname, search } = useLocation();
   const route = objectRouteOf(pathname);
   const connection = search.get("connection") ?? undefined;
-  const tab = objectTabOf(search.get("tab"));
+  // An address that names no object fails before any tab is drawn, so the kind used for it is never seen.
+  const kind = route?.kind ?? "users";
+  const tab = objectTabOf(kind, search.get("tab"));
   const { state, retry } = useDirectoryObject(
     client,
     route === undefined ? undefined : { ...route, connection },
@@ -49,7 +56,7 @@ export function ObjectPage({ client = api }: { readonly client?: ApiClient }) {
 
   const setTab = (next: string) => {
     const params = new URLSearchParams(window.location.search);
-    if (next === "overview") params.delete("tab");
+    if (next === defaultTabOf(kind)) params.delete("tab");
     else params.set("tab", next);
     const q = params.toString();
     navigate(window.location.pathname + (q === "" ? "" : `?${q}`), { replace: true });
@@ -100,6 +107,7 @@ export function ObjectPage({ client = api }: { readonly client?: ApiClient }) {
   }
   return (
     <Loaded
+      kind={kind}
       object={state.object}
       tab={tab}
       setTab={setTab}
@@ -111,6 +119,7 @@ export function ObjectPage({ client = api }: { readonly client?: ApiClient }) {
 }
 
 function Loaded({
+  kind,
   object: o,
   tab,
   setTab,
@@ -118,6 +127,7 @@ function Loaded({
   search,
   connection,
 }: {
+  readonly kind: ObjectUrlKind;
   readonly object: DirectoryObject;
   readonly tab: ObjectTab;
   readonly setTab: (id: string) => void;
@@ -126,24 +136,43 @@ function Loaded({
   readonly connection: string | undefined;
 }) {
   // The history is read for the connection the object page was opened on, else for the one the object read chose.
-  const subject = { guid: o.objectGuid, connection: connection ?? o.connection.id };
+  const subject = { kind, guid: o.objectGuid, connection: connection ?? o.connection.id };
   const deleted = o.state === "deleted";
-  const identity = [t("objTypeUser"), o.samAccountName, o.upn ?? o.mail].filter(
-    (x): x is string => x !== undefined && x !== "",
-  );
+  // Only users have a list page to go back to; the other kinds name their kind without a link.
+  const crumb: Record<ObjectUrlKind, { label: string; to?: string }> = {
+    users: { label: t("objKindUsers"), to: USERS_PATH },
+    groups: { label: t("objKindGroups") },
+    computers: { label: t("objKindComputers") },
+    contacts: { label: t("objKindContacts") },
+  };
+  const first =
+    kind === "groups"
+      ? {
+          id: "members",
+          label: t("objTabMembers"),
+          panel: <GroupMembersTab client={client} subject={subject} search={search} object={o} />,
+        }
+      : {
+          id: "overview",
+          label: t("objTabOverview"),
+          panel: (
+            <Overview
+              object={o}
+              client={client}
+              subject={subject}
+              onViewAll={() => setTab("history")}
+            />
+          ),
+        };
   return (
     <main className="diq-page">
       <Breadcrumb
         label={t("objBreadcrumb")}
-        items={[
-          { label: t("objDirectory") },
-          { label: t("objKindUsers"), to: USERS_PATH },
-          { label: o.connection.name },
-        ]}
+        items={[{ label: t("objDirectory") }, crumb[kind], { label: o.connection.name }]}
       />
       <header className="obj-head">
         <h1 className="diq-page__title obj-head__title">{o.displayName}</h1>
-        <p className="obj-head__line">{identity.join(" · ")}</p>
+        <p className="obj-head__line">{identityLine(kind, o)}</p>
         <div className="obj-chips">
           {o.enabled === true && <Chip tone="ok">{t("objEnabled")}</Chip>}
           {o.enabled === false && <Chip tone="muted">{t("objDisabled")}</Chip>}
@@ -154,6 +183,9 @@ function Loaded({
         <details className="obj-more">
           <summary>{t("objMoreIds")}</summary>
           <Identifier label={t("objGuid")} value={o.objectGuid} what={t("objWhatGuid")} />
+          {o.sid !== undefined && (
+            <Identifier label={t("objSid")} value={o.sid} what={t("objWhatSid")} />
+          )}
         </details>
         {o.ambiguous === true && <p className="diq-hint">{t("objAmbiguous")}</p>}
       </header>
@@ -163,22 +195,11 @@ function Loaded({
         value={tab}
         onChange={setTab}
         tabs={[
-          {
-            id: "overview",
-            label: t("objTabOverview"),
-            panel: (
-              <Overview
-                object={o}
-                client={client}
-                subject={subject}
-                onViewAll={() => setTab("history")}
-              />
-            ),
-          },
+          first,
           {
             id: "attributes",
             label: t("objTabAttributes"),
-            panel: <Attributes object={o} deleted={deleted} />,
+            panel: <Attributes kind={kind} object={o} deleted={deleted} />,
           },
           {
             id: "history",
@@ -223,12 +244,12 @@ function Overview({
 }: {
   readonly object: DirectoryObject;
   readonly client: ApiClient;
-  readonly subject: { readonly guid: string; readonly connection: string | undefined };
+  readonly subject: Subject;
   readonly onViewAll: () => void;
 }) {
   return (
     <div className="obj-cards">
-      {overviewRows(o).map((card) => (
+      {overviewRows(subject.kind, o).map((card) => (
         <section key={card.title} className="obj-card" aria-label={card.title}>
           <h2 className="obj-card__title">{card.title}</h2>
           <dl className="obj-facts">
@@ -246,30 +267,31 @@ function Overview({
 }
 
 function Attributes({
+  kind,
   object: o,
   deleted,
 }: {
+  readonly kind: ObjectUrlKind;
   readonly object: DirectoryObject;
   readonly deleted: boolean;
 }) {
   if (deleted) return <StatePanel>{t("objAttributesGone")}</StatePanel>;
-  const set = (v: string | undefined) => (v === undefined || v === "" ? t("objNotSet") : v);
   return (
     <section aria-label={t("objAttributesCaption")}>
       <dl className="obj-facts">
-        <Fact label={t("objLblDisplayName")}>{o.displayName}</Fact>
-        <Fact label={t("objLblName")}>{o.name}</Fact>
-        <Fact label={t("objLblLogon")}>{set(o.samAccountName)}</Fact>
-        <Fact label={t("objLblUpn")}>{set(o.upn)}</Fact>
-        <Fact label={t("objLblMail")}>{set(o.mail)}</Fact>
-        <Fact label={t("objLblTitle")}>{set(o.title)}</Fact>
-        <Fact label={t("objLblDepartment")}>{set(o.department)}</Fact>
-        <Fact label={t("objLblCompany")}>{set(o.company)}</Fact>
-        <Fact label={t("objLblManager")}>{set(o.manager)}</Fact>
-        <Fact label={t("objLblContainer")}>{set(o.parentName)}</Fact>
+        {attributeRows(kind, o).map((r) => (
+          <Fact key={r.label} label={r.label}>
+            {r.value}
+          </Fact>
+        ))}
         <Fact label={t("objGuid")}>
           <Identifier value={o.objectGuid} what={t("objWhatGuid")} />
         </Fact>
+        {o.sid !== undefined && (
+          <Fact label={t("objSid")}>
+            <Identifier value={o.sid} what={t("objWhatSid")} />
+          </Fact>
+        )}
         <Fact label={t("objDn")}>
           <Identifier value={o.dn} what={t("objWhatDn")} />
         </Fact>

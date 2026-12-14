@@ -7,3 +7,6 @@
 # empty; the neighbouring ids are all-zero test UUIDs). Not a credential.
 # The file exists only in history (it is no longer in the tree), so a commit-bound fingerprint is exact.
 74132aab4f10d97102add10b4e67c1fc8e538d6d:factory/demos/evidence/T-0537/linux-tests-main-376c7eebc.txt:generic-api-key:42
+# M2a-F3 S3: a made-up row UUID under the map key "token_id" in a test fixture; generic-api-key reads
+# it as a key. The line is fixed in the next commit; this fingerprint covers the history scan.
+75f9f5f0c8765a728727ce9421d036636f27a6aa:internal/compose/server/connectionactions_pg_test.go:generic-api-key:80
