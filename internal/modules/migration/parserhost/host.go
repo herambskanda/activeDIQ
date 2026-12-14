@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -162,9 +163,23 @@ type child interface {
 	finish() (clean bool, limit, diagnostic string, err error)
 }
 
+// Admit says whether the importer may be enabled on goos (ADR-0002 parser-process amendment item 4): only
+// on Linux and only when probe (Host.Probe) succeeds. The Windows sandbox is refused whatever its calls
+// answer, until it has been proven on a Windows host. The error is the stated reason.
+func Admit(ctx context.Context, goos string, probe func(context.Context) error) error {
+	if goos != "linux" {
+		return fmt.Errorf("%w: the sandbox on %s has not been proven", ErrUnavailable, goos)
+	}
+	return probe(ctx)
+}
+
 // Probe starts a sandboxed parser, waits for its greeting and ends it. A nil error means every limit and
 // isolation step could be applied now; the error says which one could not.
 func (h *Host) Probe(ctx context.Context) error {
+	// Asked first: the launcher stage is this program again, so nothing is started for a parser that is not there.
+	if _, err := os.Stat(h.binary); err != nil {
+		return fmt.Errorf("%w: the parser binary: %w", ErrUnavailable, err)
+	}
 	c, err := h.start(ctx)
 	if err != nil {
 		return err

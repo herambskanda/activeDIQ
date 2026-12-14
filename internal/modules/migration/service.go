@@ -45,6 +45,10 @@ type Service struct {
 	// without the sweep an expired job would keep its quota slot and its object (fail closed). Every gated
 	// operation asks importerOn, never importerEnabled alone.
 	SweepScheduled bool
+	// ParserAdmitted is set only by the composition root, after parserhost.Admit passed on this host. While
+	// it is false the importer is off for every tenant (ADR-0002 parser-process amendment item 4). The sweep
+	// and AbortJob do not ask it, so jobs that already exist are still ended and cleaned up.
+	ParserAdmitted bool
 
 	// running holds the cancel function of each parse in this process, by runKey.
 	running sync.Map
@@ -52,9 +56,9 @@ type Service struct {
 	swept sync.Map
 }
 
-// importerOn is the importer's gate: the tenant's switch AND a scheduled TTL sweep.
+// importerOn is the importer's gate: the tenant's switch, a scheduled TTL sweep and an admitted parser.
 func (s *Service) importerOn(ctx context.Context, tx store.Tx, tenantID string) (bool, error) {
-	if !s.SweepScheduled {
+	if !s.SweepScheduled || !s.ParserAdmitted {
 		return false, nil
 	}
 	return importerEnabled(ctx, tx, tenantID)

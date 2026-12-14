@@ -291,3 +291,24 @@ func TestEveryParserCodeIsInTheVocabulary(t *testing.T) {
 		t.Fatal("no refusal found: the parser sources moved")
 	}
 }
+
+// ADR-0002 item 4: no sandbox, no importer; Windows is refused even when its probe would pass.
+func TestAdmit(t *testing.T) {
+	failed := errors.New("no delegation")
+	for _, c := range []struct {
+		goos   string
+		probe  error
+		want   error
+		probed bool
+	}{
+		{"linux", nil, nil, true},
+		{"linux", failed, failed, true},
+		{"windows", nil, ErrUnavailable, false},
+	} {
+		probed := false
+		err := Admit(t.Context(), c.goos, func(context.Context) error { probed = true; return c.probe })
+		if !errors.Is(err, c.want) || probed != c.probed {
+			t.Errorf("Admit(%s, probe %v) = %v, probed %v", c.goos, c.probe, err, probed)
+		}
+	}
+}

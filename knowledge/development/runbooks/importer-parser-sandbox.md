@@ -11,8 +11,10 @@ owner: backend-engineer
 
 The importer parses every uploaded file in `activediq-migration-parser`, a separate process that
 must sit next to the server binary (the OCI image ships both). The sandbox is all or nothing: when
-any step cannot be applied, the parse is refused (`parserhost: the parser sandbox is not available
-on this host`) and nothing of the file is read. The rest of the product is unaffected.
+any step cannot be applied, nothing of a file is read. The server tries the sandbox once when it starts:
+when that fails, and always on Windows, it logs `migration: the importer is off on this host` with the
+reason and refuses every upload as "importer not enabled". Existing jobs are still swept and can be
+aborted. Restart the server after changing a setting below. The rest of the product is unaffected.
 
 ## What Linux must allow
 

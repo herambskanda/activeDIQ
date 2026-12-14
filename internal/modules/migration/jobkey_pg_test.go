@@ -499,18 +499,21 @@ func TestJobKey(t *testing.T) {
 			}
 		})
 
-		// The importer is off while the composition root has not scheduled the TTL sweep, even with the
-		// tenant's switch row on (security review C2: fail closed).
-		t.Run("importer_refuses_without_ttl_sweep", func(t *testing.T) {
+		// The importer is off while the composition root has not scheduled the TTL sweep or admitted the parser,
+		// even with the tenant's switch row on (security review C2: fail closed).
+		t.Run("importer_refuses_without_ttl_sweep_or_admitted_parser", func(t *testing.T) {
 			e := setup(t, s)
 			p := e.project(t)
-			e.svc.SweepScheduled = false
-			src := &countingReader{r: strings.NewReader("Name\r\nPC1\r\n")}
-			_, err := e.svc.Upload(ctx, e.tid, chain("ann"), e.blob, migration.UploadInput{ProjectID: p, SourceKind: migration.SourceCSV, ADMPBuild: "1", DeclaredSize: -1, Body: src})
-			if !errors.Is(err, migration.ErrImporterDisabled) || src.n != 0 || e.blob.begun != 0 || e.count(t, "migration_jobs") != 0 {
-				t.Fatalf("err=%v read=%d begun=%d", err, src.n, e.blob.begun)
+			for _, off := range []*bool{&e.svc.SweepScheduled, &e.svc.ParserAdmitted} {
+				*off = false
+				src := &countingReader{r: strings.NewReader("Name\r\nPC1\r\n")}
+				_, err := e.svc.Upload(ctx, e.tid, chain("ann"), e.blob, migration.UploadInput{ProjectID: p, SourceKind: migration.SourceCSV, ADMPBuild: "1", DeclaredSize: -1, Body: src})
+				if !errors.Is(err, migration.ErrImporterDisabled) || src.n != 0 || e.blob.begun != 0 ||
+					e.count(t, "migration_jobs") != 0 || e.count(t, "migration_job_keys") != 0 {
+					t.Fatalf("err=%v read=%d begun=%d", err, src.n, e.blob.begun)
+				}
+				*off = true
 			}
-			e.svc.SweepScheduled = true
 			e.upload(t, "ann", migration.SourceCSV, p, "Name\r\nPC1\r\n") // the same switch row now admits it
 		})
 

@@ -9,8 +9,12 @@
 package migration
 
 import (
+	"context"
+	"runtime"
+
 	"github.com/skenzeriq/activediq/internal/directory"
 	"github.com/skenzeriq/activediq/internal/modules/migration/api"
+	"github.com/skenzeriq/activediq/internal/modules/migration/parserhost"
 	"github.com/skenzeriq/activediq/internal/platform"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/module"
@@ -23,6 +27,9 @@ const ModuleID module.ID = "migration"
 // Module is the migration module.
 type Module struct {
 	deps platform.Deps
+	// goos and probe decide whether this host may run the parser (wiring.go); tests replace them.
+	goos  string
+	probe func(context.Context, *parserhost.Host) error
 	// service is nil when the importer is not configured (wiring.go).
 	service *Service
 }
@@ -30,7 +37,8 @@ type Module struct {
 // New builds the module. Every module constructor receives the same two values (ADR-0003 rule 4).
 func New(deps platform.Deps, dir directory.Services) *Module {
 	_ = dir
-	return &Module{deps: deps}
+	probe := func(ctx context.Context, h *parserhost.Host) error { return h.Probe(ctx) }
+	return &Module{deps: deps, goos: runtime.GOOS, probe: probe}
 }
 
 // ID implements module.Module.

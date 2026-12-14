@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -44,7 +45,8 @@ func newParser() (*parserhost.Host, error) {
 
 // build makes the importer's service from the kernel ports and refuses to start on a bad configuration.
 // It returns nil, nil when there is no database or no blob store: no sweep is scheduled then, so the
-// importer is off.
+// importer is off. On a host that does not admit the parser the service is built, so that its jobs are
+// still swept, but the importer is off and the reason is logged.
 func (m *Module) build() (*Service, error) {
 	d := m.deps
 	if d.DB == nil || d.BlobDir == "" {
@@ -68,6 +70,12 @@ func (m *Module) build() (*Service, error) {
 	}
 	if err := s.Validate(); err != nil {
 		return nil, err
+	}
+	probe := func(ctx context.Context) error { return m.probe(ctx, parser) }
+	if err := parserhost.Admit(context.Background(), m.goos, probe); err != nil {
+		slog.Warn("migration: the importer is off on this host", "reason", err)
+	} else {
+		s.ParserAdmitted = true
 	}
 	return s, nil
 }
