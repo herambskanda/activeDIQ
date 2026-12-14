@@ -36,8 +36,13 @@ func (r *auditRec) Append(_ context.Context, _ store.Tx, e audit.Event) error {
 
 func hardeningDB(t *testing.T, s *storetest.Server, maxConns int32) (*store.DB, tenant.ID, *keys.Store) {
 	t.Helper()
+	return hardeningOn(t, s.NewMigratedDatabase(t), maxConns)
+}
+
+// hardeningOn is hardeningDB on a database the caller also uses as its owner (to seed a second tenant).
+func hardeningOn(t *testing.T, d *storetest.Database, maxConns int32) (*store.DB, tenant.ID, *keys.Store) {
+	t.Helper()
 	ctx := context.Background()
-	d := s.NewMigratedDatabase(t)
 	db, err := store.Open(ctx, store.Config{DSN: d.AppDSN(), MaxConns: maxConns})
 	if err != nil {
 		t.Fatal(err)

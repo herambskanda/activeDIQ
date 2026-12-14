@@ -43,6 +43,49 @@ func (o GetNotifySettings200) ResponseBody() any                { return o.Body 
 func (GetNotifySettings200) ResponseHeaders() map[string]string { return nil }
 func (GetNotifySettings200) isGetNotifySettingsOutput()         {}
 
+// SetNotifyCredentialsInput is the decoded input of setNotifyCredentials: path, query and header parameters, then the body.
+type SetNotifyCredentialsInput struct {
+	Body NotifyRelayCredentials
+}
+
+func (in *SetNotifyCredentialsInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+}
+
+func (in *SetNotifyCredentialsInput) BodyTarget() any { return &in.Body }
+
+func (in *SetNotifyCredentialsInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+	in.Body.Validate(jsontext.Pointer(""), errs)
+}
+
+func (in *SetNotifyCredentialsInput) DestroySecrets() {
+	in.Body.DestroySecrets()
+}
+
+// SetNotifyCredentialsOutput is one of the responses setNotifyCredentials declares. Errors are returned as the error value.
+type SetNotifyCredentialsOutput interface {
+	apihost.Response
+	isSetNotifyCredentialsOutput()
+}
+
+// SetNotifyCredentials200 is the 200 response.
+type SetNotifyCredentials200 struct {
+	Body                 NotifySettingsResult
+	ActiveDiqOperationID string // header ActiveDIQ-Operation-Id
+}
+
+func (SetNotifyCredentials200) StatusCode() int     { return 200 }
+func (o SetNotifyCredentials200) ResponseBody() any { return o.Body }
+func (o SetNotifyCredentials200) ResponseHeaders() map[string]string {
+	h := map[string]string{}
+	if o.ActiveDiqOperationID != "" {
+		h["ActiveDIQ-Operation-Id"] = o.ActiveDiqOperationID
+	}
+	return h
+}
+func (SetNotifyCredentials200) isSetNotifyCredentialsOutput() {}
+
 // UpdateNotifySettingsInput is the decoded input of updateNotifySettings: path, query and header parameters, then the body.
 type UpdateNotifySettingsInput struct {
 	Body NotifySettingsUpdate
@@ -88,6 +131,7 @@ func (UpdateNotifySettings200) isUpdateNotifySettingsOutput() {}
 // *http.Request, http.ResponseWriter or the raw body (ADR-0004 rule 5).
 type Handlers interface {
 	GetNotifySettings(ctx context.Context, in GetNotifySettingsInput) (GetNotifySettingsOutput, error)
+	SetNotifyCredentials(ctx context.Context, in SetNotifyCredentialsInput) (SetNotifyCredentialsOutput, error)
 	UpdateNotifySettings(ctx context.Context, in UpdateNotifySettingsInput) (UpdateNotifySettingsOutput, error)
 }
 
@@ -108,6 +152,22 @@ func Bind(h Handlers) apihost.TagHandlers {
 				}
 				if out == nil {
 					return nil, fmt.Errorf("GetNotifySettings returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "setNotifyCredentials", Tag: "notify", Method: "PUT", Path: "/notify/settings/credentials",
+			Permission: "notify.settings.update", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "secret", MaxBody: 4096, Body: apihost.BodyJSON, MediaType: "application/json", Secret: true,
+		},
+			func() apihost.Input { return new(SetNotifyCredentialsInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.SetNotifyCredentials(ctx, *in.(*SetNotifyCredentialsInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("SetNotifyCredentials returned no output and no error")
 				}
 				return out, nil
 			}),

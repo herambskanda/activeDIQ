@@ -41,7 +41,7 @@ type fleetEnrollService struct {
 
 // NewFleetService builds the Fleet service the gateway mounts: Enroll over enroll and Tunnel over the
 // multiplexer. Both are required; a missing one is a composition error, not a service that answers
-// UNIMPLEMENTED. The gateway listener in server.Run registers the result (follow-up).
+// UNIMPLEMENTED. The fleet listener (startFleet) registers the result.
 func NewFleetService(enroll *fleetsql.Enroller, tunnel TunnelDeps) (fleetv1.FleetServer, error) {
 	if enroll == nil || tunnel.Hub == nil || tunnel.Reporter == nil || len(tunnel.Bindings) == 0 {
 		return nil, errors.New("server: fleet service needs an enroller, a hub, bindings and a reporter")

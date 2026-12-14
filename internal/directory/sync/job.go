@@ -14,6 +14,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -160,7 +161,7 @@ func (j *Jobs) Enqueue(ctx context.Context, tx store.Tx, tid tenant.ID, id conne
 
 // ConnectionActivated implements connection.ActivationHook: an AD connection that just became active gets
 // its first full read, queued in the activation's transaction.
-func (j *Jobs) ConnectionActivated(ctx context.Context, tx store.Tx, tid tenant.ID, c connection.Connection) error {
+func (j *Jobs) ConnectionActivated(ctx context.Context, tx store.Tx, tid tenant.ID, c connection.Connection, _ authority.Chain) error {
 	if c.Kind != connection.KindADForest {
 		return nil
 	}

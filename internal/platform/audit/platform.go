@@ -109,16 +109,34 @@ func platformKeyContext(keyID string, version uint32) keys.Context {
 	return keys.Context{Tenant: platformTenantID(), Table: platformKeyTable, Row: keyID, Column: platformKeyColumn, Version: version}
 }
 
-// InitPlatform creates the genesis head, the first checkpoint key and appends audit.checkpoint_key.created
-// and audit.platform.initialised. Idempotent: an installation that has a head is left alone. Run it in a
-// platform transaction (store.DB.WithPlatform) at first-run setup.
-func (c *PlatformCheckpointer) InitPlatform(ctx context.Context, tx store.Tx) error {
+// InitHead creates the genesis head and nothing else; an existing head is left alone. An installation
+// key source that records on the platform chain needs the head committed before its first use, so the
+// composition root commits this first and then runs InitPlatform.
+func (c *PlatformCheckpointer) InitHead(ctx context.Context, tx store.Tx) error {
 	g := chain.Genesis(platformScope())
-	tag, err := tx.Exec(ctx, `INSERT INTO platform_audit_head (scope_id, seq, hash, at) VALUES ($1::uuid, 0, $2, now()) ON CONFLICT (scope_id) DO NOTHING`, PlatformScopeID, g[:])
-	if err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO platform_audit_head (scope_id, seq, hash, at) VALUES ($1::uuid, 0, $2, now()) ON CONFLICT (scope_id) DO NOTHING`, PlatformScopeID, g[:]); err != nil {
 		return fmt.Errorf("audit: create platform chain head: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
+	return nil
+}
+
+// InitPlatform creates the genesis head, the first checkpoint key and appends audit.checkpoint_key.created
+// and audit.platform.initialised. Idempotent: an installation that has a checkpoint key is left alone. Run it in a
+// platform transaction (store.DB.WithPlatform) at first-run setup.
+func (c *PlatformCheckpointer) InitPlatform(ctx context.Context, tx store.Tx) error {
+	if err := c.InitHead(ctx, tx); err != nil {
+		return err
+	}
+	// Two nodes starting at once make one checkpoint key. An advisory lock, not the head's row lock: the
+	// installation key source records on this chain, in its own transaction, while this one is open.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "audit.platform.init"); err != nil {
+		return fmt.Errorf("audit: lock platform chain initialisation: %w", err)
+	}
+	var done bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM platform_audit_checkpoint_key WHERE scope_id = $1::uuid)`, PlatformScopeID).Scan(&done); err != nil {
+		return fmt.Errorf("audit: read platform checkpoint key: %w", err)
+	}
+	if done {
 		return nil
 	}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)

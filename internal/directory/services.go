@@ -17,6 +17,11 @@ import (
 type Services struct {
 	// Connection is the connection registry (DM-10), the only writer of connections.
 	Connection *connection.Registry
+	// Lifecycle is the verify and activate service, bound after Boot (it needs the sync kernel).
+	Lifecycle *connection.LateService
+	// Credentials binds a new connection to its credential row; the composition root implements it over
+	// the sealed store, which modules cannot import. Nil refuses a create.
+	Credentials connection.CredentialRefs
 	// Inventory is the read API over the collected store (sync watermarks, freshness). Nil until wired.
 	Inventory *inventory.Reader
 	// AccountReader and AccountWriter are the connector's account read and write halves (ad module).

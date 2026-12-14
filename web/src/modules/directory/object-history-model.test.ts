@@ -39,6 +39,8 @@ describe("changeHeadline", () => {
       "Moved to OU=Sales,DC=x",
     );
     expect(changeHeadline(change({ changeKind: "renamed", dn: null }))).toBe("Renamed");
+    // The server withholds the DN from a caller who does not hold the whole domain.
+    expect(changeHeadline(change({ changeKind: "moved", dn: null }))).toBe("Moved");
   });
   it("says Changed for a kind it does not know", () => {
     expect(changeHeadline(change({ changeKind: "future-kind" }))).toBe("Changed");
@@ -64,7 +66,7 @@ describe("memberCountsLine", () => {
   it("totals what was added and removed and says how many are not shown", () => {
     expect(
       memberCountsLine(change({ membersAdded: 2, membersAddedOutOfScope: 1, membersRemoved: 1 })),
-    ).toBe("3 members added, 1 removed (1 not shown)");
+    ).toBe("Group changed: 3 members added, 1 removed (1 not shown)");
     expect(
       memberCountsLine(
         change({
@@ -74,7 +76,7 @@ describe("memberCountsLine", () => {
           membersRemovedOutOfScope: 1,
         }),
       ),
-    ).toBe("3 members added, 1 removed (2 not shown)");
+    ).toBe("Group changed: 3 members added, 1 removed (2 not shown)");
   });
 });
 

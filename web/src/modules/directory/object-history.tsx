@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 
 import { navigate } from "../../app/location";
 import { Button, Select, Skeleton, StatePanel, TextInput } from "../../ds/components";
@@ -21,16 +21,17 @@ import {
   RECENT_CHANGES_LIMIT,
   retentionLine,
 } from "./object-history-model";
-import type { ObjectFailure } from "./object-model";
+import type { ObjectFailure, ObjectUrlKind } from "./object-model";
 import { type HistoryTarget, useObjectHistory } from "./use-object-history";
 import type { ApiClient } from "./use-directory-search";
 
-interface Subject {
+export interface Subject {
+  readonly kind: ObjectUrlKind;
   readonly guid: string;
   readonly connection: string | undefined;
 }
 
-function FailurePanel({
+export function FailurePanel({
   failure,
   onRetry,
 }: {
@@ -76,12 +77,14 @@ function Entry({ change: c }: { readonly change: ObjectChange }) {
 function Timeline({
   items,
   label,
+  listRef,
 }: {
   readonly items: readonly ObjectChange[];
   readonly label: string;
+  readonly listRef?: Ref<HTMLOListElement>;
 }) {
   return (
-    <ol className="hist-list" aria-label={label}>
+    <ol className="hist-list" aria-label={label} ref={listRef} tabIndex={-1}>
       {items.map((c) => (
         <Entry key={c.changeId} change={c} />
       ))}
@@ -112,7 +115,7 @@ export function ObjectHistoryTab({
   const q = historyQueryOf(search.get(HISTORY_Q_PARAM));
   const type = historyTypeOf(search.get(HISTORY_TYPE_PARAM));
   const target: HistoryTarget = {
-    kind: "users",
+    kind: subject.kind,
     guid: subject.guid,
     connection: subject.connection,
     q,
@@ -144,13 +147,31 @@ export function ObjectHistoryTab({
   }, [typed]);
 
   const filtered = q !== "" || type !== undefined;
+  const filterBox = useRef<HTMLInputElement>(null);
   const clearFilters = () => {
+    // The Clear button goes with the filters: the focus moves to the filter box, not to the page.
+    filterBox.current?.focus();
     lastUrlQ.current = "";
     setTyped("");
     setHistoryParams((p) => {
       p.delete(HISTORY_Q_PARAM);
       p.delete(HISTORY_TYPE_PARAM);
     });
+  };
+
+  // When the last page lands the "Load older changes" button goes; the focus moves to the timeline.
+  const timeline = useRef<HTMLOListElement>(null);
+  const askedOlder = useRef(false);
+  const ended = state.status === "done" && state.nextCursor === null;
+  useEffect(() => {
+    if (ended && askedOlder.current) {
+      askedOlder.current = false;
+      timeline.current?.focus();
+    }
+  }, [ended]);
+  const loadOlder = () => {
+    askedOlder.current = true;
+    more();
   };
 
   let body: ReactNode;
@@ -174,7 +195,7 @@ export function ObjectHistoryTab({
   } else {
     body = (
       <>
-        <Timeline items={state.items} label={t("histTimeline")} />
+        <Timeline items={state.items} label={t("histTimeline")} listRef={timeline} />
         {state.moreFailure !== undefined && (
           <p className="hist-error" role="alert">
             {state.moreFailure.title} {state.moreFailure.detail}
@@ -187,7 +208,7 @@ export function ObjectHistoryTab({
           </p>
         )}
         {state.nextCursor !== null && (
-          <Button onClick={more} disabled={state.loadingMore}>
+          <Button onClick={loadOlder} loading={state.loadingMore}>
             {state.loadingMore ? t("histLoadingMore") : t("histLoadOlder")}
           </Button>
         )}
@@ -200,6 +221,7 @@ export function ObjectHistoryTab({
     <section aria-label={t("objTabHistory")} aria-busy={state.status === "loading"}>
       <div className="hist-filters">
         <TextInput
+          inputRef={filterBox}
           label={t("histFilterLabel")}
           type="search"
           value={typed}
@@ -248,7 +270,7 @@ export function RecentChanges({
   readonly onViewAll: () => void;
 }) {
   const { state, retry } = useObjectHistory(client, {
-    kind: "users",
+    kind: subject.kind,
     guid: subject.guid,
     connection: subject.connection,
     q: "",

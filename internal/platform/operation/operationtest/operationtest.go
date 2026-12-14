@@ -75,6 +75,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
+	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/tenant/tenanttest"
 )
 
@@ -382,8 +383,15 @@ func (h *harness) run(act operation.Action, az operation.Authorizer, in operatio
 		h.op = step.OperationID(id)
 	}
 	h.mu.Unlock()
+	// The runner refuses a secret-input action run without one; the harness carries an empty secret.
+	var secrets map[int]secret.Secret
+	if h.d.SecretInput {
+		var none secret.Secret
+		secrets = map[int]secret.Secret{0: none}
+	}
 	res, runErr := r.RunStore(context.Background(), operation.Request{
-		Tenant: tenanttest.NewID(h.t), Actor: h.actor, Action: act.Describe().ID, Input: in, Pins: h.fx.Pins, FreshStepUp: h.fx.FreshStepUp,
+		Secrets: secrets,
+		Tenant:  tenanttest.NewID(h.t), Actor: h.actor, Action: act.Describe().ID, Input: in, Pins: h.fx.Pins, FreshStepUp: h.fx.FreshStepUp,
 		Operation: step.OperationID(id),
 	})
 	return runOut{res: res, err: runErr, db: db, sink: rs}, nil

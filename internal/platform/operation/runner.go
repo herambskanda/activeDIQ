@@ -288,6 +288,11 @@ func (r *Runner) RunStore(ctx context.Context, req Request) (Result, error) {
 	if err := storePathTarget(d); err != nil {
 		return Result{}, err
 	}
+	// A Store Action's secret input (rule 9) never leaves memory: it is handed to the minted Step of its
+	// item and nowhere else, so nothing is sealed or stored for it here. The caller destroys it.
+	if (len(req.Secrets) > 0) != d.SecretInput {
+		return Result{}, fmt.Errorf("%w: secrets supplied do not match the action's SecretInput", ErrInvalid)
+	}
 	run := &run{r: r, req: req, act: act, d: d, eventID: r.cfg.NewID()}
 	res, err := run.exec(ctx)
 	if err == nil {
@@ -473,7 +478,7 @@ func (u *run) applyOne(ctx context.Context, tx store.Tx, idx int, sp StepPlan) (
 	q := r.cfg.Authz.FactsQuery(u.req.Actor, u.d.Permission, sp.Target)
 	st, revoke, err := minter.Mint(step.Spec{
 		Key: key, Attempt: 1, Actor: u.req.Actor, NC: sp.Target.NC, Pins: u.req.Pins, DSAs: u.req.DSAs, Tx: tx, Query: q,
-		Digest: stepDigest(sp),
+		Digest: stepDigest(sp), Secret: u.req.Secrets[idx],
 		Recheck: func(ctx context.Context, f authority.Facts) error {
 			return r.recheck(ctx, u.req.Tenant, u.req.Actor, u.d.Permission, sp.Target, f)
 		},
