@@ -109,7 +109,7 @@ func TestLabObjectHistoryShowsEditMoveRename(t *testing.T) {
 			}
 		}
 		newest := func(c inventory.ObjectChanges, change string) (string, bool) {
-			if len(c.Items) == 0 || c.Items[0].Change != change {
+			if len(c.Items) == 0 || string(c.Items[0].Kind) != change {
 				return "", false
 			}
 			return c.Items[0].DN, true
