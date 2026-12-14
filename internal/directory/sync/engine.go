@@ -528,6 +528,10 @@ func errClass(err error) (phase, class string) {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return phase, "context"
 	}
+	// The SQLSTATE is a fixed code, never the message: it tells a statement timeout (57014) from a deadlock.
+	if state := store.SQLState(err); state != "" {
+		return phase, "database:" + state
+	}
 	return phase, "other"
 }
 
