@@ -46,12 +46,17 @@ type refAN8 struct {
 	keyHMAC []byte
 	table   map[string]*refKeyState
 	cap     int
-	perIP   map[string]int
+	perIP   map[string]int // requests per source inside the current refSourceWindow
+	ipSince time.Time      // start of that window
 	pending int
 	hashes  int
 }
 
-const refTableCap = 50
+const (
+	refTableCap     = 50
+	refSourceBurst  = 30          // requests one source gets per refSourceWindow
+	refSourceWindow = time.Minute // the source limit is a rate: it refills, it is not a lifetime budget
+)
 
 func newRefAN8(seed an8Seed, m an8Mutation) *refAN8 {
 	return &refAN8{m: m, seed: seed, now: time.Date(2026, 10, 28, 0, 0, 0, 0, time.UTC),
@@ -91,7 +96,7 @@ func (r *refAN8) fail() an8Resp {
 
 func (r *refAN8) Do(name, password, ip string) an8Resp {
 	r.perIP[ip]++
-	if r.perIP[ip] > 30 { // source-IP 429 only, decided before the name is known
+	if r.perIP[ip] > refSourceBurst { // source-IP 429 only, decided before the name is known
 		return an8Resp{Status: 429, Body: `{"status":429}`, Headers: map[string][]string{"Retry-After": {"60"}}}
 	}
 	k := r.key(name, ip)
@@ -184,9 +189,15 @@ func (r *refAN8) delay(fails int) time.Duration {
 	return d
 }
 
-func (r *refAN8) Advance(d time.Duration) { r.now = r.now.Add(d) }
-func (r *refAN8) Pending() int            { return r.pending }
-func (r *refAN8) HashVerifications() int  { return r.hashes }
+func (r *refAN8) Advance(d time.Duration) {
+	r.now = r.now.Add(d)
+	if r.now.Sub(r.ipSince) >= refSourceWindow {
+		r.ipSince = r.now
+		clear(r.perIP)
+	}
+}
+func (r *refAN8) Pending() int           { return r.pending }
+func (r *refAN8) HashVerifications() int { return r.hashes }
 func (r *refAN8) Keys() []string {
 	out := make([]string, 0, len(r.table))
 	for k := range r.table {
@@ -233,6 +244,7 @@ func TestAN8AssertionsBiteOnMutants(t *testing.T) {
 		caught string // assertion that must fail
 	}{
 		{"ladder keyed on the name only", an8Mutation{NameOnlyKey: true, CountThrottled: true}, "OtherSourceCannotLockOwner"},
+		{"ladder keyed on the name only, throttled tries not counted", an8Mutation{NameOnlyKey: true}, "OtherSourceCannotLockOwner"},
 		{"throttled tries counted", an8Mutation{CountThrottled: true}, "ThrottledTryNotCounted"},
 		{"per-account 429", an8Mutation{PerAccount429: true}, "NeverAnswersPerAccount429"},
 		{"per-account 429 (known != unknown)", an8Mutation{PerAccount429: true}, "ThrottledKnownEqualsUnknown"},

@@ -99,6 +99,7 @@ func TestEnablingSSOCapsOpenPasswordSessions(t *testing.T) {
 
 func TestBreakGlassCap60m(t *testing.T) {
 	each(t, func(t *testing.T, e *sessEnv) {
+		e.skewClock(t) // the fake clock runs an hour ahead of the database clock
 		long := Policy{Idle: 30 * time.Minute, Absolute: 8 * time.Hour, MaxConcurrent: 3, Eviction: EvictOldestCreated}
 		s := e.node(t, long)
 		acct := e.account(t)
@@ -117,6 +118,9 @@ func TestBreakGlassCap60m(t *testing.T) {
 			t.Fatalf("sso absolute lifetime = %s, want the policy's %s", got, long.Absolute)
 		}
 		e.clk.advance(25 * time.Minute)
+		if _, err := s.Lookup(context.Background(), sso.Token); err != nil { // busy, inside the 30 m idle limit
+			t.Fatalf("the sso session at 25 minutes: %v", err)
+		}
 		rotated, err := s.Rotate(context.Background(), bg.Token, ReasonRoleChanged)
 		if err != nil {
 			t.Fatalf("Rotate: %v", err)
