@@ -10,8 +10,10 @@ export const REASON_MAX = 1000;
 /** What a refused decision tells the page to show above the request. */
 export type DecisionNote =
   | { readonly kind: "plan_changed" }
-  | { readonly kind: "decided_elsewhere"; readonly by?: string }
+  | { readonly kind: "decided_elsewhere" }
   | { readonly kind: "not_approver" }
+  | { readonly kind: "self_approval" }
+  | { readonly kind: "assignee_changed" }
   | { readonly kind: "workflows_off" }
   | { readonly kind: "failed" };
 
@@ -26,15 +28,25 @@ export function noteBanner(note: DecisionNote) {
     case "decided_elsewhere":
       return (
         <Banner tone="crit" title={t("decidedElsewhereTitle")}>
-          {note.by === undefined
-            ? t("decidedElsewhereAnon")
-            : t("decidedElsewhereBody", { by: note.by })}
+          {t("decidedElsewhereAnon")}
         </Banner>
       );
     case "not_approver":
       return (
         <Banner tone="warn" title={t("notApproverTitle")}>
           {t("notApproverBody")}
+        </Banner>
+      );
+    case "self_approval":
+      return (
+        <Banner tone="warn" title={t("selfApprovalTitle")}>
+          {t("selfApprovalBody")}
+        </Banner>
+      );
+    case "assignee_changed":
+      return (
+        <Banner tone="warn" title={t("assigneeChangedTitle")}>
+          {t("assigneeChangedBody")}
         </Banner>
       );
     case "workflows_off":
@@ -52,18 +64,19 @@ export function noteBanner(note: DecisionNote) {
   }
 }
 
-const noteOf = (e: WorkflowError): DecisionNote =>
-  e.kind === "plan_changed"
-    ? { kind: "plan_changed" }
-    : e.kind === "decided_elsewhere"
-      ? e.detail === undefined
-        ? { kind: "decided_elsewhere" }
-        : { kind: "decided_elsewhere", by: e.detail }
-      : e.kind === "not_approver"
-        ? { kind: "not_approver" }
-        : e.kind === "workflows_off"
-          ? { kind: "workflows_off" }
-          : { kind: "failed" };
+const noteOf = (e: WorkflowError): DecisionNote => {
+  switch (e.kind) {
+    case "plan_changed":
+    case "decided_elsewhere":
+    case "not_approver":
+    case "self_approval":
+    case "assignee_changed":
+    case "workflows_off":
+      return { kind: e.kind };
+    default:
+      return { kind: "failed" };
+  }
+};
 
 /**
  * Approve or Reject. Offered only when the server said the viewer can decide. A reason is required
@@ -104,11 +117,9 @@ export function DecisionPanel({
     setBusy(true);
     try {
       if (withCode) await api.confirmStepUp(code.trim());
-      await api.decide(detail.id, {
-        decision,
-        reason: reason.trim(),
-        planVersion: detail.planVersion,
-      });
+      if (decision === "approve")
+        await api.approve(detail.request.requestId, detail.planHash, reason.trim());
+      else await api.reject(detail.request.requestId, detail.planHash, reason.trim());
       setPending(null);
       setCode("");
       onDecided();
@@ -129,7 +140,6 @@ export function DecisionPanel({
     }
   }
 
-  const n = detail.viewer.approveCount;
   return (
     <section className="wf-card" aria-labelledby={`${reasonId}-h`}>
       <h2 id={`${reasonId}-h`}>{t("decisionTitle")}</h2>
@@ -189,7 +199,7 @@ export function DecisionPanel({
       {pending === null && (
         <div className="wf-actions">
           <Button variant="primary" loading={busy} onClick={() => void submit("approve", false)}>
-            {t("approveButton", { n })}
+            {t("approveButton")}
           </Button>
           <Button loading={busy} onClick={() => void submit("reject", false)}>
             {t("rejectButton")}

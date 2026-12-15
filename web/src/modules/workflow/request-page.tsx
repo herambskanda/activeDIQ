@@ -16,10 +16,9 @@ import { useWorkflowApi } from "./api-context";
 import { DecisionPanel, type DecisionNote, noteBanner } from "./decision-panel";
 import { FailurePanel } from "./failure-panel";
 import { t } from "./messages";
-import { REQUESTS_PATH } from "./paths";
-import { StateChip } from "./status";
-import type { RequestDetail, RequestItem } from "./types";
-import { WorkflowError } from "./types";
+import { requestPath, REQUESTS_PATH } from "./paths";
+import { effectText, isOpen, isRunning, StateChip } from "./status";
+import { type RequestDecision, type RequestDetail, type RequestItem, WorkflowError } from "./types";
 import { useAsync } from "./use-async";
 
 /** A running request re-reads itself so the page follows the result. */
@@ -74,15 +73,16 @@ export function RequestPage() {
     );
   }
   const d = detail.state.value;
-  if ((d.state === "running") !== running) setRunning(d.state === "running");
+  const live = isRunning(d.request.state);
+  if (live !== running) setRunning(live);
   return (
     <RequestView
-      key={d.id}
+      key={d.request.requestId}
       detail={d}
       note={note}
       setNote={setNote}
       reload={detail.reload}
-      crumbs={crumbs(d.number)}
+      crumbs={crumbs(d.request.actionName)}
     />
   );
 }
@@ -100,37 +100,29 @@ function RequestView({
   readonly reload: () => void;
   readonly crumbs: { label: string; to?: string }[];
 }) {
-  const open = d.state === "waiting";
-  const decided = d.viewer.canDecide;
+  const r = d.request;
+  const decided = r.canDecide;
   return (
     <div className="diq-page">
       <Breadcrumb label={t("crumbsLabel")} items={crumbs} />
       <header className="wf-head">
         <div>
-          <h1 className="diq-page__title">{d.title}</h1>
+          <h1 className="diq-page__title">{r.actionName}</h1>
           <p className="wf-sub">
-            <span className="diq-mono">{d.number}</span>
-            {" - "}
-            {t("raisedBy", { at: formatDateTime(d.raisedAt), by: d.requestedBy })}
+            {t("raisedBy", { at: formatDateTime(r.submittedAt), by: r.requester.displayName })}
           </p>
         </div>
         <Actions detail={d} reload={reload} />
       </header>
       <div className="wf-chips">
-        <StateChip state={d.state} />
-        {open && d.planValidUntil !== undefined && (
-          <Chip tone="muted">{t("validUntil", { at: formatDateTime(d.planValidUntil) })}</Chip>
+        <StateChip state={r.state} outcome={d.outcome} />
+        {isOpen(r.state) && r.planValidUntil !== null && (
+          <Chip tone="muted">{t("validUntil", { at: formatDateTime(r.planValidUntil) })}</Chip>
         )}
       </div>
       {note !== null && <div className="wf-gap">{noteBanner(note)}</div>}
-      {d.outcome !== undefined && (
-        <div className="wf-gap">
-          <Banner tone={d.outcome.tone === "ok" ? "info" : d.outcome.tone} title={d.outcome.title}>
-            {d.outcome.text}
-          </Banner>
-        </div>
-      )}
-      {d.state === "running" && (
+      {d.outcome !== undefined && <OutcomeBanner outcome={d.outcome} />}
+      {isRunning(r.state) && (
         <p className="wf-sub" role="status">
           {t("runningNote")}
         </p>
@@ -142,7 +134,7 @@ function RequestView({
         </div>
         <div className="wf-stack wf-stack--side">
           {decided && <DecisionPanel detail={d} onNote={setNote} onDecided={reload} />}
-          {!decided && d.state === "waiting" && d.viewer.canWithdraw && (
+          {!decided && isOpen(r.state) && r.canWithdraw && (
             <section className="wf-card">
               <h2>{t("waitingTitle")}</h2>
               <p>{t("waitingBody")}</p>
@@ -152,25 +144,58 @@ function RequestView({
           <section className="wf-card">
             <h2>{t("timelineTitle")}</h2>
             <ol className="wf-timeline">
-              {d.timeline.map((e) => (
-                <li key={e.id}>
-                  <strong>{e.title}</strong>
-                  <span className="diq-mono wf-sub-line">{formatDateTime(e.at)}</span>
-                  {e.text !== undefined && <span>{e.text}</span>}
+              <li>
+                <strong>{t("timelineSubmitted", { by: r.requester.displayName })}</strong>
+                <span className="diq-mono wf-sub-line">{formatDateTime(r.submittedAt)}</span>
+              </li>
+              {d.decisions.map((e, i) => (
+                <li key={`${e.decidedAt}-${i}`}>
+                  <strong>{decisionTitle(e)}</strong>
+                  <span className="diq-mono wf-sub-line">{formatDateTime(e.decidedAt)}</span>
+                  {e.comment !== null && <span>{e.comment}</span>}
                 </li>
               ))}
             </ol>
           </section>
-          {d.operationId !== undefined && (
-            <section className="wf-card">
-              <h2>{t("auditTitle")}</h2>
-              <p>
-                {t("operation")} <span className="diq-mono">{d.operationId}</span>
-              </p>
-            </section>
-          )}
+          <section className="wf-card">
+            <h2>{t("auditTitle")}</h2>
+            <p>
+              {t("operation")} <span className="diq-mono">{r.linkedOperationId}</span>
+            </p>
+          </section>
         </div>
       </div>
+    </div>
+  );
+}
+
+function decisionTitle(e: RequestDecision): string {
+  const by = e.decider.displayName;
+  return e.decision === "approve"
+    ? t("timelineApproved", { by })
+    : e.decision === "reject"
+      ? t("timelineRejected", { by })
+      : e.decision === "pass"
+        ? t("timelinePassed", { by })
+        : by;
+}
+
+/** The result line of a closed request. The counts of failed items are not in the contract, so none are shown. */
+function OutcomeBanner({ outcome }: { readonly outcome: NonNullable<RequestDetail["outcome"]> }) {
+  const tone = outcome === "completed" ? "info" : outcome === "partial" ? "warn" : "crit";
+  const [title, body] =
+    outcome === "completed"
+      ? [t("outcomeCompleted"), t("outcomeCompletedBody")]
+      : outcome === "partial"
+        ? [t("outcomePartial"), t("outcomePartialBody")]
+        : outcome === "failed"
+          ? [t("outcomeFailed"), t("outcomeFailedBody")]
+          : [outcome, ""];
+  return (
+    <div className="wf-gap">
+      <Banner tone={tone} title={title}>
+        {body}
+      </Banner>
     </div>
   );
 }
@@ -183,18 +208,16 @@ function Actions({
   readonly reload: () => void;
 }) {
   const api = useWorkflowApi();
+  const id = d.request.requestId;
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<WorkflowError | null>(null);
-  const [retried, setRetried] = useState(false);
 
-  async function run(call: () => Promise<void>, done: () => void) {
+  async function run(call: () => Promise<RequestDetail>, done: (result: RequestDetail) => void) {
     setBusy(true);
     setFailed(null);
     try {
-      await call();
-      done();
-      reload();
+      done(await call());
     } catch (e) {
       setFailed(e instanceof WorkflowError ? e : new WorkflowError("failed"));
     } finally {
@@ -205,30 +228,25 @@ function Actions({
   return (
     <div>
       <div className="wf-actions">
-        {d.viewer.canWithdraw && !confirming && (
+        {d.request.canWithdraw && !confirming && (
           <Button onClick={() => setConfirming(true)}>{t("withdraw")}</Button>
         )}
-        {d.viewer.canRetry && (
+        {d.request.canRetryFailedItems && (
           <Button
             variant="primary"
             loading={busy}
-            disabled={retried}
+            // The retry opens a new request linked to this one; the page follows it.
             onClick={() =>
               void run(
-                () => api.retryFailed(d.id),
-                () => setRetried(true),
+                () => api.retryFailed(id),
+                (n) => navigate(requestPath(n.request.requestId)),
               )
             }
           >
-            {t("retryButton", { n: d.viewer.retryCount })}
+            {t("retryButton")}
           </Button>
         )}
       </div>
-      {retried && (
-        <p className="wf-sub" role="status">
-          {t("retryStarted")}
-        </p>
-      )}
       {confirming && (
         <div className="wf-gap">
           <Banner
@@ -241,8 +259,11 @@ function Actions({
                   autoFocus
                   onClick={() =>
                     void run(
-                      () => api.withdraw(d.id),
-                      () => setConfirming(false),
+                      () => api.withdraw(id),
+                      () => {
+                        setConfirming(false);
+                        reload();
+                      },
                     )
                   }
                 >
@@ -258,8 +279,11 @@ function Actions({
       )}
       {failed !== null && (
         <div className="wf-gap">
-          <Banner tone="crit" title={t("decisionFailed")}>
+          <Banner tone="crit" title={t("actionFailed")}>
             {t("decisionFailedBody")}
+            {failed.traceId !== undefined && (
+              <span className="diq-mono"> {t("traceId", { id: failed.traceId })}</span>
+            )}
           </Banner>
         </div>
       )}
@@ -268,18 +292,35 @@ function Actions({
 }
 
 function PlanCard({ detail: d }: { readonly detail: RequestDetail }) {
-  const open = d.state === "waiting";
+  const open = isOpen(d.request.state);
+  const until = d.request.planValidUntil;
   return (
     <section className="wf-card">
       <h2>{open ? t("planOpenTitle") : t("planDoneTitle")}</h2>
       {open && <p>{t("planOpenSub")}</p>}
       <dl className="wf-impact">
-        {d.effects.map((e) => (
-          <Fragment key={e.label}>
-            <dt className={e.tone === "warn" ? "wf-warn" : undefined}>{e.label}</dt>
-            <dd className={e.tone === "warn" ? "wf-warn" : undefined}>{e.summary}</dd>
+        {d.planCounts.map((p) => (
+          <Fragment key={p.effect}>
+            <dt>{effectText(p.effect)}</dt>
+            <dd className="diq-mono">{p.count}</dd>
           </Fragment>
         ))}
+        <dt className={d.irreversibleCount > 0 ? "wf-warn" : undefined}>
+          {t("effectIrreversible")}
+        </dt>
+        <dd className={d.irreversibleCount > 0 ? "wf-warn" : undefined}>
+          {t("irreversibleLine", { n: d.irreversibleCount })}
+        </dd>
+        <dt className={d.blockedCount > 0 ? "wf-warn" : undefined}>{t("effectBlocked")}</dt>
+        <dd className={d.blockedCount > 0 ? "wf-warn" : undefined}>
+          {t("blockedLine", { n: d.blockedCount })}
+        </dd>
+        {until !== null && (
+          <>
+            <dt>{t("validUntilLabel")}</dt>
+            <dd className="diq-mono">{formatDateTime(until)}</dd>
+          </>
+        )}
       </dl>
     </section>
   );
@@ -288,10 +329,11 @@ function PlanCard({ detail: d }: { readonly detail: RequestDetail }) {
 function ObjectsCard({ detail: d }: { readonly detail: RequestDetail }) {
   const api = useWorkflowApi();
   const loc = useLocation();
+  const id = d.request.requestId;
   const cursor = loc.search.get("items") ?? "";
   const items = useAsync(
-    useCallback((s: AbortSignal) => api.listItems(d.id, cursor, s), [api, d.id, cursor]),
-    d.state === "running" ? RUNNING_POLL_MS : undefined,
+    useCallback((s: AbortSignal) => api.listItems(id, cursor, s), [api, id, cursor]),
+    isRunning(d.request.state) ? RUNNING_POLL_MS : undefined,
   );
   const go = (next: string) =>
     navigate(`${loc.pathname}${next === "" ? "" : `?items=${encodeURIComponent(next)}`}`);
@@ -300,31 +342,31 @@ function ObjectsCard({ detail: d }: { readonly detail: RequestDetail }) {
       key: "name",
       header: t("colObject"),
       rowHeader: true,
-      cell: (r) => (
-        <>
-          {r.name}
-          <span className="wf-sub-line diq-mono">{r.identifier}</span>
-        </>
-      ),
-      title: (r) => r.name,
-    },
-    { key: "upn", header: t("colUpn"), mono: true, cell: (r) => r.upn, title: (r) => r.upn },
-    {
-      key: "container",
-      header: t("colContainer"),
-      mono: true,
-      cell: (r) => r.container,
-      title: (r) => r.container,
+      cell: (r) => r.targetName,
+      title: (r) => r.targetName,
     },
     {
       key: "effect",
       header: t("colEffect"),
-      cell: (r) => <Chip tone={r.effect.tone}>{r.effect.label}</Chip>,
+      cell: (r) => (
+        <>
+          <Chip tone={r.blocked ? "warn" : "muted"}>
+            {r.blocked ? t("effectBlocked") : effectText(r.effect)}
+          </Chip>
+          {r.irreversible && <Chip tone="warn">{t("effectIrreversible")}</Chip>}
+        </>
+      ),
+    },
+    {
+      key: "note",
+      header: t("colNote"),
+      cell: (r) => r.blockedReason ?? "",
+      title: (r) => r.blockedReason ?? "",
     },
   ];
   return (
     <section className="wf-card">
-      <h2>{t("objectsTitle", { noun: d.objectNoun, n: d.objectCount })}</h2>
+      <h2>{t("objectsTitle", { n: d.request.itemCount })}</h2>
       {items.state.status === "loading" && <Skeleton rows={6} label={t("loading")} />}
       {items.state.status === "failed" && (
         <FailurePanel
@@ -339,10 +381,10 @@ function ObjectsCard({ detail: d }: { readonly detail: RequestDetail }) {
             caption={t("objectsCaption")}
             columns={columns}
             rows={items.state.value.items}
-            rowKey={(r) => r.id}
+            rowKey={(r) => String(r.index)}
           />
           <nav className="wf-pager" aria-label={t("objectsCaption")}>
-            <span>{t("pageInfo", { total: items.state.value.total })}</span>
+            <span>{t("pageInfo", { n: items.state.value.items.length })}</span>
             <div className="wf-pager__btns">
               {cursor !== "" && <Button onClick={() => go("")}>{t("firstPage")}</Button>}
               {items.state.value.nextCursor !== null && (
@@ -363,22 +405,46 @@ function ObjectsCard({ detail: d }: { readonly detail: RequestDetail }) {
 }
 
 function WhyCard({ detail: d }: { readonly detail: RequestDetail }) {
+  const r = d.request;
   return (
     <section className="wf-card">
       <h2>{t("whyTitle")}</h2>
       <dl className="wf-impact">
         <dt>{t("factRequestedBy")}</dt>
-        <dd>{d.requestedBy}</dd>
+        <dd>{r.requester.displayName}</dd>
         <dt>{t("factRaised")}</dt>
-        <dd className="diq-mono">{formatDateTime(d.raisedAt)}</dd>
-        <dt>{t("factKind")}</dt>
-        <dd>{d.kind}</dd>
+        <dd className="diq-mono">{formatDateTime(r.submittedAt)}</dd>
         <dt>{t("factObjects")}</dt>
-        <dd className="diq-mono">{d.objectCount}</dd>
+        <dd className="diq-mono">{r.itemCount}</dd>
+        <dt>{t("factStage")}</dt>
+        <dd>{r.stage.name}</dd>
         <dt>{t("factApprovers")}</dt>
-        <dd>{d.approvers}</dd>
-        <dt>{t("factWhyYou")}</dt>
-        <dd>{d.whyYou}</dd>
+        <dd>{r.assignees.map((a) => a.displayName).join(", ")}</dd>
+        {r.stage.whyAssigned !== undefined && (
+          <>
+            <dt>{t("factWhyAssigned")}</dt>
+            <dd>{r.stage.whyAssigned}</dd>
+          </>
+        )}
+        {d.definitionName !== null && (
+          <>
+            <dt>{t("factDefinition")}</dt>
+            <dd>
+              {d.definitionVersion === null
+                ? d.definitionName
+                : t("definitionVersioned", {
+                    name: d.definitionName,
+                    version: d.definitionVersion,
+                  })}
+            </dd>
+          </>
+        )}
+        {d.externalTicket !== null && (
+          <>
+            <dt>{t("factTicket")}</dt>
+            <dd className="diq-mono">{d.externalTicket}</dd>
+          </>
+        )}
       </dl>
     </section>
   );

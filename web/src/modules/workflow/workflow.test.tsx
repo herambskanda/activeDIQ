@@ -11,9 +11,9 @@ import { NeedsYouCard } from "./needs-you";
 import { RequestPage } from "./request-page";
 import { RequestsPage } from "./requests-page";
 import {
-  type NeedsYou,
+  type RequestCounts,
   type RequestDetail,
-  type RequestList,
+  type RequestPage as RequestPageData,
   type RequestSummary,
   WorkflowError,
   type WorkflowApi,
@@ -23,55 +23,54 @@ import { formatQuery, parseQuery } from "./query";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// Fixtures live in tests only (CLAUDE.md rule 6).
+// Fixtures live in tests only (CLAUDE.md rule 6). They follow the generated contract.
 const summary = (n: number, over: Partial<RequestSummary> = {}): RequestSummary => ({
-  id: `id-${n}`,
-  number: `R-${String(n).padStart(4, "0")}`,
-  title: `Create ${n} users`,
-  kind: "Create users",
-  state: "waiting",
-  requestedBy: "Priya Raman",
-  raisedAt: "2026-12-10T03:44:00Z",
-  ...over,
-});
-const list = (items: RequestSummary[], over: Partial<RequestList> = {}): RequestList => ({
-  items,
-  total: items.length,
-  nextCursor: null,
-  facets: {
-    states: ["waiting", "completed"],
-    kinds: ["Create users"],
-    requesters: ["Priya Raman"],
-  },
-  counts: { approve: items.length, mine: 0 },
-  ...over,
-});
-const detail = (over: Partial<RequestDetail> = {}): RequestDetail => ({
-  id: "id-1",
-  number: "R-0112",
-  title: "Create 20 users: January Finance intake",
-  kind: "Create users",
-  state: "waiting",
-  requestedBy: "Priya Raman",
-  raisedAt: "2026-12-10T03:44:00Z",
-  objectCount: 20,
-  objectNoun: "Users",
-  planVersion: "v1",
+  requestId: `id-${n}`,
+  state: "in_approval",
+  priority: "normal",
+  linkedOperationId: `op-${n}`,
+  actionName: `Create ${n} users`,
+  itemCount: 20,
+  requester: { accountId: "acc-1", displayName: "Priya Raman" },
+  stage: { index: 1, name: "Finance approval", kind: "approval" },
+  assignees: [{ accountId: "acc-2", displayName: "Marcus Bell" }],
+  submittedAt: "2026-12-10T03:44:00Z",
+  dueAt: null,
   planValidUntil: "2026-12-14T03:44:00Z",
-  effects: [
-    { label: "Creates", summary: "18 users will be created.", count: 18, tone: "normal" },
-    { label: "Blocked", summary: "2 users cannot be created.", count: 2, tone: "warn" },
-  ],
-  approvers: "Stage 1 of 1, any one member of GG-Workflow-Approvers",
-  whyYou: "You are a member of that group.",
-  viewer: {
+  canDecide: false,
+  canWithdraw: false,
+  canResubmit: false,
+  canRetryFailedItems: false,
+  ...over,
+});
+const page = (items: RequestSummary[], over: Partial<RequestPageData> = {}): RequestPageData => ({
+  items,
+  nextCursor: null,
+  ...over,
+});
+const counts = (over: Partial<RequestCounts> = {}): RequestCounts => ({
+  toApprove: 2,
+  mine: 0,
+  ...over,
+});
+const detail = (
+  over: Partial<RequestDetail> = {},
+  request: Partial<RequestSummary> = {},
+): RequestDetail => ({
+  request: summary(1, {
+    actionName: "Create users (bulk)",
     canDecide: true,
-    canWithdraw: false,
-    canRetry: false,
-    approveCount: 18,
-    retryCount: 0,
-  },
-  timeline: [{ id: "t1", title: "Raised by Priya Raman", at: "2026-12-10T03:44:00Z" }],
+    ...request,
+  }),
+  planHash: "hash-1",
+  planCounts: [{ effect: "create", count: 18 }],
+  irreversibleCount: 0,
+  blockedCount: 2,
+  definitionName: "Finance approval",
+  definitionVersion: 3,
+  previousRequestId: null,
+  externalTicket: null,
+  decisions: [],
   ...over,
 });
 
@@ -80,27 +79,39 @@ type Fake = WorkflowApi & Record<keyof WorkflowApi, ReturnType<typeof vi.fn>>;
 function fakeApi(over: Partial<WorkflowApi> = {}): Fake {
   const base = {
     getSettings: vi.fn(async (): Promise<WorkflowSettings> => ({ enabled: true })),
-    listRequests: vi.fn(async () => list([summary(112), summary(111, { state: "completed" })])),
+    getCounts: vi.fn(async () => counts()),
+    listRequests: vi.fn(async () => page([summary(112), summary(111, { state: "closed" })])),
     getRequest: vi.fn(async () => detail()),
     listItems: vi.fn(async () => ({
       items: [
         {
-          id: "u1",
-          name: "Amara Nwosu",
-          identifier: "anwosu",
-          upn: "anwosu@example.test",
-          container: "OU=Accounts Payable,DC=example,DC=test",
-          effect: { label: "Will be created", tone: "muted" as const },
+          index: 0,
+          effect: "create" as const,
+          irreversible: false,
+          blocked: false,
+          blockedReason: null,
+          targetName: "Amara Nwosu",
+          targetObjectGuid: null,
+          connectionId: null,
+        },
+        {
+          index: 1,
+          effect: "create" as const,
+          irreversible: false,
+          blocked: true,
+          blockedReason: "The logon name is taken.",
+          targetName: "Bjorn Akesson",
+          targetObjectGuid: null,
+          connectionId: null,
         },
       ],
-      total: 20,
       nextCursor: "c2",
     })),
-    decide: vi.fn(async () => undefined),
+    approve: vi.fn(async () => detail()),
+    reject: vi.fn(async () => detail()),
     confirmStepUp: vi.fn(async () => undefined),
-    withdraw: vi.fn(async () => undefined),
-    retryFailed: vi.fn(async () => undefined),
-    getNeedsYou: vi.fn(async (): Promise<NeedsYou> => ({ count: 0, items: [] })),
+    withdraw: vi.fn(async () => detail()),
+    retryFailed: vi.fn(async () => detail({}, { requestId: "id-new" })),
     ...over,
   };
   return base as unknown as Fake;
@@ -151,23 +162,22 @@ afterEach(async () => {
 describe("query in the address bar", () => {
   it("round-trips and drops defaults", () => {
     const q = parseQuery(
-      new URLSearchParams("box=all&q=fin&sort=title&order=asc&size=50&cursor=abc"),
+      new URLSearchParams("box=all&state=in_approval&priority=high&size=50&cursor=abc"),
     );
     expect(q).toMatchObject({
       box: "all",
-      q: "fin",
-      sort: "title",
-      order: "asc",
+      state: "in_approval",
+      priority: "high",
       limit: 50,
       cursor: "abc",
     });
     expect(formatQuery(parseQuery(new URLSearchParams("")))).toBe("");
-    expect(formatQuery(q)).toBe("?box=all&q=fin&sort=title&order=asc&size=50&cursor=abc");
+    expect(formatQuery(q)).toBe("?box=all&state=in_approval&priority=high&size=50&cursor=abc");
   });
   it("falls back on unknown values", () => {
-    expect(parseQuery(new URLSearchParams("box=x&sort=y&size=7"))).toMatchObject({
-      box: "approve",
-      sort: "raisedAt",
+    expect(parseQuery(new URLSearchParams("box=x&state=y&size=7"))).toMatchObject({
+      box: "to-approve",
+      state: "",
       limit: 25,
     });
   });
@@ -177,21 +187,19 @@ describe("Requests list", () => {
   it("shows rows, counts and a link per request, and asks the server for the box", async () => {
     const api = fakeApi();
     await show(<RequestsPage />, api, "/requests");
-    expect(text()).toContain("R-0112");
+    expect(text()).toContain("Create 112 users");
     expect(text()).toContain("Waiting for approval");
-    expect(text()).toContain("Completed");
+    expect(text()).toContain("Closed");
+    expect(text()).toContain("Priya Raman");
     expect(text()).toContain("To approve (2)");
+    expect(text()).toContain("2 requests are waiting for you");
     expect(host.querySelector('a[href="/requests/id-112"]')).not.toBeNull();
-    expect(api.listRequests.mock.calls[0]?.[0]).toMatchObject({ box: "approve", limit: 25 });
+    expect(api.listRequests.mock.calls[0]?.[0]).toMatchObject({ box: "to-approve", limit: 25 });
     expect(text()).not.toContain("All (");
   });
 
   it("shows the All box only when the server sent its count", async () => {
-    const api = fakeApi({
-      listRequests: vi.fn(async () =>
-        list([summary(1)], { counts: { approve: 1, mine: 0, all: 5 } }),
-      ),
-    });
+    const api = fakeApi({ getCounts: vi.fn(async () => counts({ all: 5 })) });
     await show(<RequestsPage />, api, "/requests?box=all");
     expect(text()).toContain("All (5)");
     expect(api.listRequests).toHaveBeenCalledWith(
@@ -201,14 +209,17 @@ describe("Requests list", () => {
   });
 
   it("shows a loading skeleton while the list loads", async () => {
-    const api = fakeApi({ listRequests: vi.fn(() => new Promise<RequestList>(() => undefined)) });
+    const api = fakeApi({
+      listRequests: vi.fn(() => new Promise<RequestPageData>(() => undefined)),
+    });
     await show(<RequestsPage />, api, "/requests");
     expect(host.querySelector('[role="status"][aria-label="Loading requests"]')).not.toBeNull();
   });
 
   it("shows the empty state per box", async () => {
     const api = fakeApi({
-      listRequests: vi.fn(async () => list([], { counts: { approve: 0, mine: 0, all: 0 } })),
+      listRequests: vi.fn(async () => page([])),
+      getCounts: vi.fn(async () => counts({ toApprove: 0, all: 0 })),
     });
     await show(<RequestsPage />, api, "/requests");
     expect(text()).toContain("Nothing is waiting for you");
@@ -220,46 +231,81 @@ describe("Requests list", () => {
 
   it("explains an error and retries", async () => {
     const fail = vi.fn().mockRejectedValueOnce(new WorkflowError("failed", "4f1c9a2e"));
-    fail.mockResolvedValue(list([summary(1)]));
+    fail.mockResolvedValue(page([summary(1)]));
     await show(<RequestsPage />, fakeApi({ listRequests: fail }), "/requests");
     expect(text()).toContain("Couldn't load requests");
     expect(text()).toContain("Trace 4f1c9a2e");
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
     await click(button("Try again"));
-    expect(text()).toContain("R-0001");
+    expect(text()).toContain("Create 1 users");
   });
 
-  it("answers 'unavailable' honestly when no client is wired", async () => {
-    window.history.replaceState(null, "", "/requests");
-    await act(async () => root.render(<RequestsPage />));
-    await flush();
-    expect(text()).toContain("not available on this server yet");
-    expect(button("Try again")).toBeDefined();
+  it("shows a permission-denied panel when the server refuses the box", async () => {
+    const api = fakeApi({
+      listRequests: vi.fn().mockRejectedValue(new WorkflowError("forbidden")),
+    });
+    await show(<RequestsPage />, api, "/requests?box=all");
+    expect(text()).toContain("You cannot open this request");
   });
 
-  it("shows the off state and the settings-change banner instead of the boxes", async () => {
+  it("shows the off state when the server answers feature_disabled", async () => {
+    const api = fakeApi({
+      listRequests: vi.fn().mockRejectedValue(new WorkflowError("workflows_off")),
+      getCounts: vi.fn().mockRejectedValue(new WorkflowError("workflows_off")),
+      getSettings: vi.fn().mockRejectedValue(new WorkflowError("forbidden")),
+    });
+    await show(<RequestsPage />, api, "/requests");
+    expect(text()).toContain("Approval workflows are off");
+    expect(host.querySelector('[role="tablist"]')).toBeNull();
+  });
+
+  it("shows the off state and the settings-change banner for an administrator", async () => {
     const api = fakeApi({
       getSettings: vi.fn(async (): Promise<WorkflowSettings> => ({
         enabled: false,
-        change: { enabled: false, by: "Tomasz W", at: "2026-12-09T12:50:00Z", closedRequests: 3 },
+        lastChange: {
+          direction: "off",
+          at: new Date().toISOString(),
+          actorAccountId: "acc-9",
+          actorDisplayName: "Tomasz W",
+          drainedCount: 3,
+        },
       })),
     });
     await show(<RequestsPage />, api, "/requests");
     expect(text()).toContain("Approval workflows are off");
     expect(text()).toContain("Approval workflows were turned off");
+    expect(text()).toContain("Tomasz W");
     expect(text()).toContain("3 open requests were closed");
     expect(host.querySelector('[role="tablist"]')).toBeNull();
   });
 
-  it("puts filters, sort and page cursor in the URL and clears them", async () => {
+  it("drops the settings-change banner after 14 days", async () => {
+    const api = fakeApi({
+      getSettings: vi.fn(async (): Promise<WorkflowSettings> => ({
+        enabled: true,
+        lastChange: {
+          direction: "on",
+          at: "2020-01-01T00:00:00Z",
+          actorAccountId: "acc-9",
+          actorDisplayName: "Tomasz W",
+          drainedCount: 0,
+        },
+      })),
+    });
+    await show(<RequestsPage />, api, "/requests");
+    expect(text()).not.toContain("Approval workflows were turned on");
+  });
+
+  it("puts filters and the page cursor in the URL and clears them", async () => {
     const api = fakeApi({
       listRequests: vi.fn(async (q) =>
-        list([summary(1)], { nextCursor: q.cursor === "" ? "c2" : null }),
+        q.state === "rejected"
+          ? page([])
+          : page([summary(1)], { nextCursor: q.cursor === "" ? "c2" : null }),
       ),
     });
     await show(<RequestsPage />, api, "/requests");
-    const select = host.querySelector("select[aria-label], select") as HTMLSelectElement;
-    expect(select).not.toBeNull();
     await click(button("Next page"));
     expect(window.location.search).toBe("?cursor=c2");
     expect(api.listRequests).toHaveBeenLastCalledWith(
@@ -268,63 +314,68 @@ describe("Requests list", () => {
     );
     await click(button("First page"));
     expect(window.location.search).toBe("");
-    const header = [...host.querySelectorAll("th[data-sortable]")].find((b) =>
-      /Request number/.test(b.textContent ?? ""),
-    );
-    await click(header);
-    expect(window.location.search).toContain("sort=number");
-  });
-
-  it("filters server-side on Enter in the search box and offers Clear when nothing matches", async () => {
-    const api = fakeApi({
-      listRequests: vi.fn(async (q) => (q.q === "zzz" ? list([]) : list([summary(1)]))),
-    });
-    await show(<RequestsPage />, api, "/requests");
-    const input = host.querySelector('input[type="search"]') as HTMLInputElement;
-    await type(input, "zzz");
+    const state = [...host.querySelectorAll("select")].find((x) =>
+      (x.getAttribute("aria-label") ?? x.labels?.[0]?.textContent ?? "").includes("Status"),
+    ) as HTMLSelectElement;
+    expect(state).toBeDefined();
     await act(async () => {
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      state.value = "rejected";
+      state.dispatchEvent(new Event("change", { bubbles: true }));
     });
     await flush();
-    expect(window.location.search).toBe("?q=zzz");
+    expect(window.location.search).toBe("?state=rejected");
+    expect(api.listRequests).toHaveBeenLastCalledWith(
+      expect.objectContaining({ state: "rejected" }),
+      expect.anything(),
+    );
     expect(text()).toContain("No requests match");
     await click(button("Clear filters"));
     expect(window.location.search).toBe("");
-    expect(text()).toContain("R-0001");
+    expect(text()).toContain("Create 1 users");
   });
 });
 
 describe("Request page", () => {
   const at = "/requests/id-1";
 
-  it("shows the plan, objects, why and timeline from the API", async () => {
-    const api = fakeApi();
+  it("shows the plan, items, why and timeline from the API", async () => {
+    const api = fakeApi({
+      getRequest: vi.fn(async () =>
+        detail({
+          decisions: [
+            {
+              decision: "pass",
+              stageIndex: 1,
+              decider: { accountId: "acc-3", displayName: "Ines Ortega" },
+              decidedAt: "2026-12-10T04:00:00Z",
+              planHash: "hash-1",
+              comment: "Checked the list.",
+            },
+          ],
+        }),
+      ),
+    });
     await show(<RequestPage />, api, at);
     expect(api.getRequest).toHaveBeenCalledWith("id-1", expect.anything());
-    expect(text()).toContain("Create 20 users: January Finance intake");
-    expect(text()).toContain("18 users will be created.");
-    expect(text()).toContain("2 users cannot be created.");
+    expect(text()).toContain("Create users (bulk)");
+    expect(text()).toContain("Creates");
+    expect(text()).toContain("2 changes cannot run and will be skipped.");
     expect(text()).toContain("Amara Nwosu");
-    expect(text()).toContain("Users (20)");
+    expect(text()).toContain("The logon name is taken.");
+    expect(text()).toContain("Items (20)");
     expect(text()).toContain("Plan valid until");
-    expect(text()).toContain("GG-Workflow-Approvers");
-    expect(text()).toContain("Raised by Priya Raman");
-    expect(button("Approve 18 changes")).toBeDefined();
+    expect(text()).toContain("Marcus Bell");
+    expect(text()).toContain("Finance approval v3");
+    expect(text()).toContain("Submitted by Priya Raman");
+    expect(text()).toContain("Passed on by Ines Ortega");
+    expect(text()).toContain("Checked the list.");
+    expect(text()).toContain("op-1");
+    expect(button("Approve request")).toBeDefined();
   });
 
   it("offers no decision controls unless the server says the viewer can decide", async () => {
     const api = fakeApi({
-      getRequest: vi.fn(async () =>
-        detail({
-          viewer: {
-            canDecide: false,
-            canWithdraw: false,
-            canRetry: false,
-            approveCount: 0,
-            retryCount: 0,
-          },
-        }),
-      ),
+      getRequest: vi.fn(async () => detail({}, { canDecide: false })),
     });
     await show(<RequestPage />, api, at);
     expect(button(/Approve/)).toBeUndefined();
@@ -332,15 +383,11 @@ describe("Request page", () => {
     expect(button("Withdraw request")).toBeUndefined();
   });
 
-  it("approves without a reason and sends the plan version", async () => {
+  it("approves without a comment and sends the plan hash", async () => {
     const api = fakeApi();
     await show(<RequestPage />, api, at);
-    await click(button("Approve 18 changes"));
-    expect(api.decide).toHaveBeenCalledWith("id-1", {
-      decision: "approve",
-      reason: "",
-      planVersion: "v1",
-    });
+    await click(button("Approve request"));
+    expect(api.approve).toHaveBeenCalledWith("id-1", "hash-1", "");
     expect(api.getRequest.mock.calls.length).toBeGreaterThan(1);
   });
 
@@ -348,26 +395,22 @@ describe("Request page", () => {
     const api = fakeApi();
     await show(<RequestPage />, api, at);
     await click(button("Reject request"));
-    expect(api.decide).not.toHaveBeenCalled();
+    expect(api.reject).not.toHaveBeenCalled();
     expect(text()).toContain("Enter a reason before you reject.");
     const box = host.querySelector("textarea") as HTMLTextAreaElement;
     expect(box.getAttribute("aria-invalid")).toBe("true");
     expect(document.activeElement).toBe(box);
     await type(box, "Wrong OU");
     await click(button("Reject request"));
-    expect(api.decide).toHaveBeenCalledWith("id-1", {
-      decision: "reject",
-      reason: "Wrong OU",
-      planVersion: "v1",
-    });
+    expect(api.reject).toHaveBeenCalledWith("id-1", "hash-1", "Wrong OU");
   });
 
   it("asks for an authenticator code inline when the server wants step-up, then confirms", async () => {
-    const decide = vi.fn().mockRejectedValueOnce(new WorkflowError("step_up_required"));
-    decide.mockResolvedValue(undefined);
-    const api = fakeApi({ decide });
+    const approve = vi.fn().mockRejectedValueOnce(new WorkflowError("step_up_required"));
+    approve.mockResolvedValue(detail());
+    const api = fakeApi({ approve });
     await show(<RequestPage />, api, at);
-    await click(button("Approve 18 changes"));
+    await click(button("Approve request"));
     const code = host.querySelector('input[autocomplete="one-time-code"]') as HTMLInputElement;
     expect(code).not.toBeNull();
     expect(code.getAttribute("type")).not.toBe("password");
@@ -379,18 +422,18 @@ describe("Request page", () => {
     await type(code, "123456");
     await click(button("Confirm and approve"));
     expect(api.confirmStepUp).toHaveBeenCalledWith("123456");
-    expect(decide).toHaveBeenCalledTimes(2);
+    expect(approve).toHaveBeenCalledTimes(2);
     expect(host.querySelector('input[autocomplete="one-time-code"]')).toBeNull();
   });
 
   it("keeps the code field and says so when the code is wrong; Cancel returns", async () => {
-    const decide = vi.fn().mockRejectedValueOnce(new WorkflowError("step_up_required"));
+    const approve = vi.fn().mockRejectedValueOnce(new WorkflowError("step_up_required"));
     const api = fakeApi({
-      decide,
+      approve,
       confirmStepUp: vi.fn().mockRejectedValue(new WorkflowError("invalid_code")),
     });
     await show(<RequestPage />, api, at);
-    await click(button("Approve 18 changes"));
+    await click(button("Approve request"));
     await type(
       host.querySelector('input[autocomplete="one-time-code"]') as HTMLInputElement,
       "000000",
@@ -398,58 +441,44 @@ describe("Request page", () => {
     await click(button("Confirm and approve"));
     expect(text()).toContain("That code was not accepted");
     await click(button("Cancel"));
-    expect(button("Approve 18 changes")).toBeDefined();
+    expect(button("Approve request")).toBeDefined();
   });
 
   it("reloads the new plan and keeps the reason when the plan changed", async () => {
-    const decide = vi.fn().mockRejectedValue(new WorkflowError("plan_changed"));
-    const api = fakeApi({ decide });
+    const approve = vi.fn().mockRejectedValue(new WorkflowError("plan_changed"));
+    const api = fakeApi({ approve });
     await show(<RequestPage />, api, at);
     await type(host.querySelector("textarea") as HTMLTextAreaElement, "Looks right");
-    await click(button("Approve 18 changes"));
+    await click(button("Approve request"));
     expect(text()).toContain("The plan changed while you were reading it");
     expect((host.querySelector("textarea") as HTMLTextAreaElement).value).toBe("Looks right");
     expect(api.getRequest.mock.calls.length).toBeGreaterThan(1);
   });
 
-  it("says who decided first", async () => {
-    const decide = vi
-      .fn()
-      .mockRejectedValue(new WorkflowError("decided_elsewhere", undefined, "Marcus Lindqvist"));
-    await show(<RequestPage />, fakeApi({ decide }), at);
-    await click(button("Approve 18 changes"));
-    expect(text()).toContain("Someone else decided first");
-    expect(text()).toContain("Marcus Lindqvist decided this request a moment ago");
-  });
-
-  it("explains when the viewer is no longer an approver", async () => {
-    const decide = vi.fn().mockRejectedValue(new WorkflowError("not_approver"));
-    await show(<RequestPage />, fakeApi({ decide }), at);
-    await click(button("Approve 18 changes"));
-    expect(text()).toContain("You are no longer an approver");
+  it.each([
+    ["decided_elsewhere", "Someone else decided first"],
+    ["not_approver", "You are no longer an approver"],
+    ["self_approval", "You cannot approve your own request"],
+    ["assignee_changed", "The approvers of this request changed"],
+    ["workflows_off", "Approval workflows were turned off"],
+  ] as const)("explains a refused decision: %s", async (kind, words) => {
+    const approve = vi.fn().mockRejectedValue(new WorkflowError(kind));
+    await show(<RequestPage />, fakeApi({ approve }), at);
+    await click(button("Approve request"));
+    expect(text()).toContain(words);
   });
 
   it("keeps the form and reports an unexpected failure", async () => {
-    const decide = vi.fn().mockRejectedValue(new WorkflowError("failed"));
-    await show(<RequestPage />, fakeApi({ decide }), at);
-    await click(button("Approve 18 changes"));
+    const approve = vi.fn().mockRejectedValue(new WorkflowError("failed"));
+    await show(<RequestPage />, fakeApi({ approve }), at);
+    await click(button("Approve request"));
     expect(text()).toContain("Your decision was not recorded");
-    expect(button("Approve 18 changes")).toBeDefined();
+    expect(button("Approve request")).toBeDefined();
   });
 
   it("withdraws after a confirmation that names the effect, focus on the safe choice", async () => {
     const api = fakeApi({
-      getRequest: vi.fn(async () =>
-        detail({
-          viewer: {
-            canDecide: false,
-            canWithdraw: true,
-            canRetry: false,
-            approveCount: 0,
-            retryCount: 0,
-          },
-        }),
-      ),
+      getRequest: vi.fn(async () => detail({}, { canDecide: false, canWithdraw: true })),
     });
     await show(<RequestPage />, api, at);
     expect(text()).toContain("You cannot approve your own request.");
@@ -466,61 +495,49 @@ describe("Request page", () => {
     expect(api.withdraw).toHaveBeenCalledWith("id-1");
   });
 
-  it("shows a partial failure and retries only the failed changes", async () => {
+  it("shows a partial failure and retries only the failed changes, then opens the new request", async () => {
     const api = fakeApi({
       getRequest: vi.fn(async () =>
-        detail({
-          state: "partly_failed",
-          viewer: {
-            canDecide: false,
-            canWithdraw: false,
-            canRetry: true,
-            approveCount: 0,
-            retryCount: 2,
-          },
-          outcome: {
-            tone: "warn",
-            title: "18 of 20 users created, 2 failed",
-            text: "The target OU refused the write (LDAP result 50).",
-          },
-        }),
+        detail(
+          { outcome: "partial" },
+          { state: "closed", canDecide: false, canRetryFailedItems: true },
+        ),
       ),
     });
     await show(<RequestPage />, api, at);
     expect(text()).toContain("Partly failed");
-    expect(text()).toContain("18 of 20 users created, 2 failed");
     expect(text()).not.toContain("Plan valid until");
-    await click(button("Retry 2 failed changes"));
+    await click(button("Retry failed changes"));
     expect(api.retryFailed).toHaveBeenCalledWith("id-1");
-    expect(text()).toContain("Retry started");
-    expect(button("Retry 2 failed changes")?.getAttribute("disabled")).not.toBeNull();
+    expect(window.location.pathname).toBe("/requests/id-new");
+  });
+
+  it("shows a failed request in words and a retry error with its trace", async () => {
+    const api = fakeApi({
+      getRequest: vi.fn(async () =>
+        detail(
+          { outcome: "failed" },
+          { state: "closed", canDecide: false, canRetryFailedItems: true },
+        ),
+      ),
+      retryFailed: vi.fn().mockRejectedValue(new WorkflowError("failed", "77aa")),
+    });
+    await show(<RequestPage />, api, at);
+    expect(text()).toContain("The approved changes did not apply.");
+    await click(button("Retry failed changes"));
+    expect(text()).toContain("That did not go through");
+    expect(text()).toContain("Trace 77aa");
   });
 
   it("shows a completed request without decision controls", async () => {
     const api = fakeApi({
       getRequest: vi.fn(async () =>
-        detail({
-          state: "completed",
-          viewer: {
-            canDecide: false,
-            canWithdraw: false,
-            canRetry: false,
-            approveCount: 0,
-            retryCount: 0,
-          },
-          outcome: {
-            tone: "ok",
-            title: "20 of 20 users created",
-            text: "Priya Raman can see the result.",
-          },
-          operationId: "op-7f3a21",
-        }),
+        detail({ outcome: "completed" }, { state: "closed", canDecide: false }),
       ),
     });
     await show(<RequestPage />, api, at);
-    expect(text()).toContain("20 of 20 users created");
+    expect(text()).toContain("The approved changes were applied.");
     expect(text()).toContain("What was asked for");
-    expect(text()).toContain("op-7f3a21");
     expect(button(/Approve|Reject/)).toBeUndefined();
   });
 
@@ -528,12 +545,8 @@ describe("Request page", () => {
     vi.useFakeTimers();
     const getRequest = vi
       .fn()
-      .mockResolvedValueOnce(
-        detail({ state: "running", viewer: { ...detail().viewer, canDecide: false } }),
-      )
-      .mockResolvedValue(
-        detail({ state: "completed", viewer: { ...detail().viewer, canDecide: false } }),
-      );
+      .mockResolvedValueOnce(detail({}, { state: "executing", canDecide: false }))
+      .mockResolvedValue(detail({ outcome: "completed" }, { state: "closed", canDecide: false }));
     await show(<RequestPage />, fakeApi({ getRequest }), at);
     expect(text()).toContain("This page updates by itself.");
     await act(async () => {
@@ -544,7 +557,7 @@ describe("Request page", () => {
     expect(text()).not.toContain("This page updates by itself.");
   });
 
-  it("pages the objects by cursor held in the URL", async () => {
+  it("pages the items by cursor held in the URL", async () => {
     const api = fakeApi();
     await show(<RequestPage />, api, at);
     await click(button("Next page"));
@@ -566,7 +579,7 @@ describe("Request page", () => {
     expect(text()).toContain("Couldn't load this request");
     expect(text()).toContain("Trace 9b02d7c1");
     await click(button("Try again"));
-    expect(text()).toContain("Create 20 users");
+    expect(text()).toContain("Create users (bulk)");
 
     await show(
       <RequestPage />,
@@ -579,7 +592,7 @@ describe("Request page", () => {
 
   it("renders directory strings as text, never as markup", async () => {
     const api = fakeApi({
-      getRequest: vi.fn(async () => detail({ title: "<img src=x onerror=alert(1)>" })),
+      getRequest: vi.fn(async () => detail({}, { actionName: "<img src=x onerror=alert(1)>" })),
     });
     await show(<RequestPage />, api, at);
     expect(host.querySelector("img")).toBeNull();
@@ -641,9 +654,9 @@ describe("accessibility", () => {
   it("the list, the request page and the step-up form have no serious violations", async () => {
     await show(<RequestsPage />, fakeApi(), "/requests");
     expect(await serious()).toEqual([]);
-    const decide = vi.fn().mockRejectedValueOnce(new WorkflowError("step_up_required"));
-    await show(<RequestPage />, fakeApi({ decide }), "/requests/id-1");
-    await click(button("Approve 18 changes"));
+    const approve = vi.fn().mockRejectedValueOnce(new WorkflowError("step_up_required"));
+    await show(<RequestPage />, fakeApi({ approve }), "/requests/id-1");
+    await click(button("Approve request"));
     expect(await serious()).toEqual([]);
     expect(host.querySelector("label[for]")).not.toBeNull();
   });

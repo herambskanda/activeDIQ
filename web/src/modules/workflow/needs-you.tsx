@@ -9,6 +9,9 @@ import { requestPath, REQUESTS_PATH } from "./paths";
 import type { NeedsYou as NeedsYouData } from "./types";
 import { type Loaded, useAsync } from "./use-async";
 
+/** How many requests the card lists; the rest are one click away in the Requests list. */
+const NEEDS_YOU_ROWS = 5;
+
 /**
  * The "Needs you" card, props-driven: the count and up to five requests with a link each. Zero
  * shows nothing at all (no card, no empty message).
@@ -41,16 +44,16 @@ export function NeedsYouCard({
       <h2 id="wf-needs-h">{t("needsTitle")}</h2>
       <p>{t("needsSub", { n: count })}</p>
       <ul className="wf-needs-list">
-        {items.slice(0, 5).map((r) => (
-          <li key={r.id}>
+        {items.slice(0, NEEDS_YOU_ROWS).map((r) => (
+          <li key={r.requestId}>
             <span>
-              <strong>{r.title}</strong>
+              <strong>{r.actionName}</strong>
               <span className="wf-sub-line">
-                {r.kind} - {r.requestedBy} - {formatDateTime(r.raisedAt)}
+                {r.requester.displayName} - {formatDateTime(r.submittedAt)}
               </span>
             </span>
-            <Link to={requestPath(r.id)}>
-              <span aria-label={t("needsReviewLabel", { number: r.number, title: r.title })}>
+            <Link to={requestPath(r.requestId)}>
+              <span aria-label={t("needsReviewLabel", { title: r.actionName })}>
                 {t("needsReview")}
               </span>
             </Link>
@@ -58,9 +61,9 @@ export function NeedsYouCard({
         ))}
       </ul>
       <p className="wf-sub">
-        {count > Math.min(items.length, 5) ? (
+        {count > Math.min(items.length, NEEDS_YOU_ROWS) ? (
           <>
-            {t("needsShowing", { shown: Math.min(items.length, 5), n: count })}{" "}
+            {t("needsShowing", { shown: Math.min(items.length, NEEDS_YOU_ROWS), n: count })}{" "}
             <Link to={REQUESTS_PATH}>{t("needsOpenAll", { n: count })}</Link>
           </>
         ) : (
@@ -74,7 +77,21 @@ export function NeedsYouCard({
 /** The data hook behind the card and the nav badge: the server's count and first five. */
 export function useNeedsYou() {
   const api = useWorkflowApi();
-  return useAsync(useCallback((s: AbortSignal) => api.getNeedsYou(s), [api]));
+  return useAsync(
+    useCallback(
+      async (s: AbortSignal): Promise<NeedsYouData> => {
+        const [counts, page] = await Promise.all([
+          api.getCounts(s),
+          api.listRequests(
+            { box: "to-approve", state: "", priority: "", limit: NEEDS_YOU_ROWS, cursor: "" },
+            s,
+          ),
+        ]);
+        return { count: counts.toApprove, items: page.items };
+      },
+      [api],
+    ),
+  );
 }
 
 /** The card wired to the API, for the Home page to mount. */

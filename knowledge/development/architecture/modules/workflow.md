@@ -97,8 +97,14 @@ There is no Action: `setWorkflowEnabled` is not in the operation registry and ne
 
 ## Web module
 
-`web/src/modules/workflow`: `/requests` (boxes with counts, filters, cursor paging, the settings-change banner, the "Approval workflows are
-off" state read from `getWorkflowSettings`) and `/requests/:id`; the Needs-you nav badge and Home tile. The web uses only this contract.
+`web/src/modules/workflow`, registered in `web/src/app/modules.gen.ts`: `/requests` (boxes with counts from `getRequestCounts`,
+state and priority filters, cursor paging, the settings-change banner from `getWorkflowSettings`, and the "Approval workflows are off"
+state when `listRequests` answers `404 feature_disabled`) and `/requests/:id` (`getRequest`, `listRequestItems`, `approveRequest`,
+`rejectRequest`, `withdrawRequest`, `retryRequestFailedItems`, and `reverifyStepUp` for the authenticator code). The nav badge and the
+Needs-you card read `toApprove` from `getRequestCounts` plus the first five rows of `listRequests`. Every wire type is derived from
+`web/src/api/schema.gen.d.ts`; `api.ts` implements the `WorkflowApi` seam (`types.ts`) over the generated client, and tests swap the
+seam. The list has no search, sort or totals because the contract has none (newest first, cursor paging). A request has no number or
+title in the contract: the page names it by `actionName`.
 
 ## Security notes
 
@@ -111,3 +117,4 @@ rows equals the eight named operations), FW-2 (Go AST on the store), FW-3 (`part
 ## Changelog
 
 - 2026-12-15 · M2d-F1 S1-1 · created with the S1 contract (eleven operations, six `TM-WF-PARTY` policy rows).
+- 2026-12-15 · M2d-F1 S1 web · the web module reads the generated contract and is registered in `modules.gen.ts`.

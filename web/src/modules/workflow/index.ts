@@ -12,9 +12,7 @@ export type { WorkflowApi } from "./types";
 /**
  * The approval screens (M2d-F1 S1): the Requests list, the Request page and the Needs-you card.
  * The module's ID equals the server module and OpenAPI tag. Its data comes from a `WorkflowApi`
- * (see `types.ts`); until the generated client is wired in, every read answers "unavailable" and the
- * screens show their error state. It is not in `app/modules.gen.ts` yet, so no route or menu entry
- * reaches it before the API exists.
+ * (see `types.ts`), implemented over the generated client in `api.ts`.
  */
 export const workflowModule: WebModule = {
   id: "workflow",

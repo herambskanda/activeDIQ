@@ -1,35 +1,20 @@
 import { createContext, type ReactNode, useContext } from "react";
 
-import { WorkflowError, type WorkflowApi } from "./types";
+import { api } from "../../api/client";
+import { createWorkflowApi } from "./api";
+import type { WorkflowApi } from "./types";
 
-const refuse = (): Promise<never> => Promise.reject(new WorkflowError("unavailable"));
-
-/**
- * What the screens use until the generated client is wired in: every call fails as "unavailable",
- * so a screen shows its error state with a retry and never invents data.
- */
-export const unavailableApi: WorkflowApi = {
-  getSettings: refuse,
-  listRequests: refuse,
-  getRequest: refuse,
-  listItems: refuse,
-  decide: refuse,
-  confirmStepUp: refuse,
-  withdraw: refuse,
-  retryFailed: refuse,
-  getNeedsYou: refuse,
-};
-
-const Ctx = createContext<WorkflowApi>(unavailableApi);
+/** The screens use the real client unless a test or story hands them another `WorkflowApi`. */
+const Ctx = createContext<WorkflowApi>(createWorkflowApi(api));
 
 export function WorkflowApiProvider({
-  api,
+  api: value,
   children,
 }: {
   readonly api: WorkflowApi;
   readonly children: ReactNode;
 }) {
-  return <Ctx.Provider value={api}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
 export const useWorkflowApi = (): WorkflowApi => useContext(Ctx);

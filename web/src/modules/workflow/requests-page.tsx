@@ -12,37 +12,36 @@ import {
   StatePanel,
   DataGrid,
   Tabs,
-  TextInput,
   type DataGridColumn,
 } from "../../ds/components";
 import { useWorkflowApi } from "./api-context";
 import { FailurePanel } from "./failure-panel";
 import { t } from "./messages";
 import { requestPath, REQUESTS_PATH } from "./paths";
-import { formatQuery, PAGE_SIZES, parseQuery } from "./query";
-import { stateText, StateChip } from "./status";
+import { formatQuery, PAGE_SIZES, parseQuery, PRIORITIES, STATES } from "./query";
+import { StateChip, stateText } from "./status";
 import type {
   Box,
-  RequestList,
+  PriorityFilter,
   RequestListQuery,
+  RequestPage as RequestPageData,
   RequestSummary,
-  SortKey,
+  StateFilter,
   WorkflowSettings,
 } from "./types";
-import { useAsync } from "./use-async";
+import { type Loaded, useAsync } from "./use-async";
 
-/** The server-side sort: a header button flips the direction, a new column starts descending by date, else ascending. */
-function nextSort(q: RequestListQuery, key: SortKey): Pick<RequestListQuery, "sort" | "order"> {
-  if (q.sort === key) return { sort: key, order: q.order === "asc" ? "desc" : "asc" };
-  return { sort: key, order: key === "raisedAt" ? "desc" : "asc" };
-}
+/** How long the server keeps the last switch change worth a banner (plan section 14). */
+const CHANGE_BANNER_DAYS = 14;
 
 export function RequestsPage() {
   const api = useWorkflowApi();
   const loc = useLocation();
   const search = loc.search.toString();
   const query = useMemo(() => parseQuery(new URLSearchParams(search)), [search]);
+  // The switch is workflow.admin's to read; anyone else is refused and simply gets no banner.
   const settings = useAsync(useCallback((s: AbortSignal) => api.getSettings(s), [api]));
+  const counts = useAsync(useCallback((s: AbortSignal) => api.getCounts(s), [api]));
   const list = useAsync(useCallback((s: AbortSignal) => api.listRequests(query, s), [api, query]));
 
   const go = (next: Partial<RequestListQuery>) =>
@@ -50,14 +49,13 @@ export function RequestsPage() {
 
   const retry = () => {
     settings.reload();
+    counts.reload();
     list.reload();
   };
 
-  const counts = list.state.status === "ready" ? list.state.value.counts : undefined;
+  const c = counts.state.status === "ready" ? counts.state.value : undefined;
   const sub =
-    counts !== undefined && counts.approve > 0
-      ? t("introWaiting", { n: counts.approve })
-      : t("intro");
+    c !== undefined && c.toApprove > 0 ? t("introWaiting", { n: c.toApprove }) : t("intro");
 
   const head = (
     <header className="wf-head">
@@ -67,12 +65,18 @@ export function RequestsPage() {
       </div>
     </header>
   );
+  const banner = settings.state.status === "ready" && (
+    <ChangeBanner settings={settings.state.value} />
+  );
 
-  if (settings.state.status === "ready" && !settings.state.value.enabled) {
+  const off =
+    (list.state.status === "failed" && list.state.error.kind === "workflows_off") ||
+    (settings.state.status === "ready" && !settings.state.value.enabled);
+  if (off) {
     return (
       <div className="diq-page">
         {head}
-        <ChangeBanner settings={settings.state.value} />
+        {banner}
         <div className="wf-gap">
           <StatePanel title={t("offTitle")}>
             <p>{t("offBody")}</p>
@@ -82,28 +86,35 @@ export function RequestsPage() {
     );
   }
 
-  const label = (box: Box, text: string) =>
-    counts === undefined ? text : t("tabWithCount", { label: text, n: counts[box] ?? 0 });
-  const tabs = [
-    { id: "approve", text: t("boxApprove") },
+  const label = (box: Box, text: string) => {
+    const n =
+      c === undefined
+        ? undefined
+        : box === "to-approve"
+          ? c.toApprove
+          : box === "mine"
+            ? c.mine
+            : c.all;
+    return n === undefined ? text : t("tabWithCount", { label: text, n });
+  };
+  const tabs: { id: Box; text: string }[] = [
+    { id: "to-approve", text: t("boxApprove") },
     { id: "mine", text: t("boxMine") },
-    ...(counts?.all !== undefined ? [{ id: "all", text: t("boxAll") }] : []),
+    ...(c?.all !== undefined ? [{ id: "all" as const, text: t("boxAll") }] : []),
   ];
 
   return (
     <div className="diq-page">
       {head}
-      {settings.state.status === "ready" && <ChangeBanner settings={settings.state.value} />}
+      {banner}
       <Tabs
         label={t("boxesLabel")}
         value={query.box}
-        onChange={(id) => go({ box: id as Box, state: "", kind: "", requestedBy: "" })}
+        onChange={(id) => go({ box: id as Box, state: "", priority: "" })}
         tabs={tabs.map((x) => ({
           id: x.id,
-          label: label(x.id as Box, x.text),
-          panel: (
-            <ListBody list={list.state} query={query} go={go} onRetry={retry} box={x.id as Box} />
-          ),
+          label: label(x.id, x.text),
+          panel: <ListBody list={list.state} query={query} go={go} onRetry={retry} box={x.id} />,
         }))}
       />
     </div>
@@ -111,16 +122,16 @@ export function RequestsPage() {
 }
 
 function ChangeBanner({ settings }: { readonly settings: WorkflowSettings }) {
-  const c = settings.change;
+  const c = settings.lastChange;
   if (c === undefined) return null;
+  const age = Date.now() - new Date(c.at).getTime();
+  if (age > CHANGE_BANNER_DAYS * 24 * 3600 * 1000) return null;
+  const on = c.direction === "on";
   return (
     <div className="wf-gap">
-      <Banner
-        tone={c.enabled ? "info" : "warn"}
-        title={c.enabled ? t("changedOn") : t("changedOff")}
-      >
-        {t("changedBody", { by: c.by, at: formatDateTime(c.at) })}
-        {!c.enabled && c.closedRequests > 0 && <> {t("changedClosed", { n: c.closedRequests })}</>}
+      <Banner tone={on ? "info" : "warn"} title={on ? t("changedOn") : t("changedOff")}>
+        {t("changedBody", { by: c.actorDisplayName, at: formatDateTime(c.at) })}
+        {!on && c.drainedCount > 0 && <> {t("changedClosed", { n: c.drainedCount })}</>}
       </Banner>
     </div>
   );
@@ -135,7 +146,7 @@ function ListBody({
   onRetry,
   box,
 }: {
-  readonly list: ReturnType<typeof useAsync<RequestList>>["state"];
+  readonly list: Loaded<RequestPageData>;
   readonly query: RequestListQuery;
   readonly go: Go;
   readonly onRetry: () => void;
@@ -145,13 +156,12 @@ function ListBody({
   if (list.status === "failed")
     return <FailurePanel error={list.error} title={t("errorListTitle")} onRetry={onRetry} />;
   const data = list.value;
-  const filtered =
-    query.q !== "" || query.state !== "" || query.kind !== "" || query.requestedBy !== "";
-  const toolbar = <Toolbar data={data} query={query} go={go} />;
+  const filtered = query.state !== "" || query.priority !== "";
+  const toolbar = <Toolbar query={query} go={go} />;
 
   if (data.items.length === 0 && !filtered && query.cursor === "") {
     const [title, body] =
-      box === "approve"
+      box === "to-approve"
         ? [t("emptyApproveTitle"), t("emptyApproveBody")]
         : box === "mine"
           ? [t("emptyMineTitle"), t("emptyMineBody")]
@@ -170,9 +180,7 @@ function ListBody({
           title={t("noMatchTitle")}
           actions={
             filtered ? (
-              <Button onClick={() => go({ q: "", state: "", kind: "", requestedBy: "" })}>
-                {t("clearFilters")}
-              </Button>
+              <Button onClick={() => go({ state: "", priority: "" })}>{t("clearFilters")}</Button>
             ) : undefined
           }
         >
@@ -184,99 +192,72 @@ function ListBody({
 
   const columns: DataGridColumn<RequestSummary>[] = [
     {
-      key: "number",
-      header: t("colNumber"),
-      mono: true,
-      sortable: true,
-      cell: (r) => <Link to={requestPath(r.id)}>{r.number}</Link>,
-    },
-    {
-      key: "title",
+      key: "action",
       header: t("colWhat"),
-      sortable: true,
+      width: 36,
       cell: (r) => (
         <>
-          <span className="wf-clip">{r.title}</span>
-          <span className="wf-sub-line">{r.kind}</span>
+          <Link to={requestPath(r.requestId)}>{r.actionName}</Link>
+          <span className="wf-sub-line">{t("stageLine", { name: r.stage.name })}</span>
         </>
       ),
-      title: (r) => r.title,
+      title: (r) => r.actionName,
+    },
+    {
+      key: "items",
+      header: t("colItems"),
+      mono: true,
+      align: "end",
+      width: 10,
+      cell: (r) => r.itemCount,
     },
     {
       key: "state",
       header: t("colState"),
-      sortable: true,
+      width: 24,
       cell: (r) => <StateChip state={r.state} />,
     },
-    { key: "requestedBy", header: t("colBy"), sortable: true, cell: (r) => r.requestedBy },
-    {
-      key: "raisedAt",
-      header: t("colRaised"),
-      sortable: true,
-      cell: (r) => formatDateTime(r.raisedAt),
-    },
+    { key: "by", header: t("colBy"), cell: (r) => r.requester.displayName },
+    { key: "submitted", header: t("colRaised"), cell: (r) => formatDateTime(r.submittedAt) },
   ];
   return (
     <>
       {toolbar}
       <DataGrid
-        caption={`${t("tableCaption")}, ${t("pageInfo", { total: data.total })}`}
+        caption={`${t("tableCaption")}, ${t("pageInfo", { n: data.items.length })}`}
         columns={columns}
         rows={data.items}
-        rowKey={(r) => r.id}
-        sort={{ key: query.sort, dir: query.order }}
-        onSort={(k) => go(nextSort(query, k as SortKey))}
-        onRowActivate={(r) => navigate(requestPath(r.id))}
+        rowKey={(r) => r.requestId}
+        onRowActivate={(r) => navigate(requestPath(r.requestId))}
       />
       <Pager data={data} query={query} go={go} />
     </>
   );
 }
 
-function Toolbar({
-  data,
-  query,
-  go,
-}: {
-  readonly data: RequestList;
-  readonly query: RequestListQuery;
-  readonly go: Go;
-}) {
+const PRIORITY_TEXT = {
+  low: () => t("priorityLow"),
+  normal: () => t("priorityNormal"),
+  high: () => t("priorityHigh"),
+  urgent: () => t("priorityUrgent"),
+} as const;
+
+function Toolbar({ query, go }: { readonly query: RequestListQuery; readonly go: Go }) {
   return (
     <div className="wf-toolbar">
-      <TextInput
-        label={t("search")}
-        type="search"
-        // a changed search starts again at the first page; typing is debounced by the commit on blur or Enter
-        defaultValue={query.q}
-        key={query.q}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") go({ q: e.currentTarget.value.trim() });
-        }}
-        onBlur={(e) => {
-          if (e.currentTarget.value.trim() !== query.q) go({ q: e.currentTarget.value.trim() });
-        }}
-      />
       <Select
         label={t("filterState")}
         placeholder={t("anyState")}
         value={query.state}
-        options={data.facets.states.map((s) => ({ value: s, label: stateText(s) }))}
-        onChange={(v) => go({ state: v })}
+        options={STATES.map((s) => ({ value: s, label: stateText(s) }))}
+        onChange={(v) => go({ state: v as StateFilter })}
       />
       <Select
-        label={t("filterKind")}
-        placeholder={t("anyKind")}
-        value={query.kind}
-        options={data.facets.kinds.map((k) => ({ value: k, label: k }))}
-        onChange={(v) => go({ kind: v })}
-      />
-      <Select
-        label={t("filterBy")}
-        placeholder={t("anyone")}
-        value={query.requestedBy}
-        options={data.facets.requesters.map((k) => ({ value: k, label: k }))}
-        onChange={(v) => go({ requestedBy: v })}
+        label={t("filterPriority")}
+        placeholder={t("anyPriority")}
+        value={query.priority}
+        options={PRIORITIES.map((p) => ({ value: p, label: PRIORITY_TEXT[p]() }))}
+        onChange={(v) => go({ priority: v as PriorityFilter })}
       />
     </div>
   );
@@ -287,19 +268,19 @@ function Pager({
   query,
   go,
 }: {
-  readonly data: RequestList;
+  readonly data: RequestPageData;
   readonly query: RequestListQuery;
   readonly go: Go;
 }) {
   return (
-    <nav className="wf-pager" aria-label={t("pageInfo", { total: data.total })}>
-      <span>{t("pageInfo", { total: data.total })}</span>
+    <nav className="wf-pager" aria-label={t("pageInfo", { n: data.items.length })}>
+      <span>{t("pageInfo", { n: data.items.length })}</span>
       <div className="wf-pager__btns">
         <Select
           label={t("rowsPerPage")}
           value={String(query.limit)}
           options={PAGE_SIZES.map((n) => ({ value: String(n), label: t("perPage", { n }) }))}
-          onChange={(v) => go({ limit: Number(v) as RequestListQuery["limit"] })}
+          onChange={(v) => go({ limit: Number(v) })}
         />
         {query.cursor !== "" && (
           <Button onClick={() => go({ cursor: "" })}>{t("firstPage")}</Button>

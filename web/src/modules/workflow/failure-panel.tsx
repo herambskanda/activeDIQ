@@ -28,6 +28,13 @@ export function FailurePanel({
           <Link to={REQUESTS_PATH}>{t("back")}</Link>
         </StatePanel>
       );
+    case "workflows_off":
+      return (
+        <StatePanel title={t("offTitle")}>
+          <p>{t("offBody")}</p>
+          <Link to={REQUESTS_PATH}>{t("back")}</Link>
+        </StatePanel>
+      );
     default:
       return (
         <StatePanel
