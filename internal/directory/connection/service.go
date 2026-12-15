@@ -313,7 +313,8 @@ func (s *Service) runCandidate(ctx context.Context, tid tenant.ID, id ID, kind V
 			return s.interrupted(ctx, tid, conn, kind, vid, started, actor, perr)
 		}
 	}
-	res, verr := s.client.VerifyConnection(ctx, VerifyRequest{Connection: conn, Kind: kind, VerificationID: vid, PinnedC13: pins, ManagedRoots: roots.Roots})
+	// The connector source routes the call under the tenant of ctx: an HTTP request or a job carries none.
+	res, verr := s.client.VerifyConnection(authority.WithTenant(ctx, tid.String()), VerifyRequest{Connection: conn, Kind: kind, VerificationID: vid, PinnedC13: pins, ManagedRoots: roots.Roots})
 	if verr == nil {
 		verr = checkResult(conn.Kind, res)
 	}

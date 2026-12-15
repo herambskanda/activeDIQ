@@ -16,9 +16,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/fleet/fleetsql"
 	"github.com/skenzeriq/activediq/internal/platform/keys"
 	"github.com/skenzeriq/activediq/internal/platform/keys/keystest"
-	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
-	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 // instAuditor records installation-key events (what keys.InstallationAuditor gets in production).
@@ -71,7 +69,7 @@ type serverEnv struct {
 
 func setupServer(t *testing.T, s *storetest.Server) *serverEnv {
 	t.Helper()
-	e := setupEnroll(t, s)
+	e := newEnrollEnv(t, s)
 	kms := keystest.New("kek-1")
 	ia := &instAuditor{}
 	ik, err := keys.NewInstallationKeys(kms, ia)
@@ -84,29 +82,16 @@ func setupServer(t *testing.T, s *storetest.Server) *serverEnv {
 	return &serverEnv{enrollEnv: e, kms: kms, ia: ia, ca: ca, keys: ik}
 }
 
-func (e *serverEnv) pin(t *testing.T, tid tenant.ID) string {
-	t.Helper()
-	var pin string
-	if err := e.db.WithTenant(context.Background(), tid, func(ctx context.Context, tx store.Tx) error {
-		var err error
-		pin, err = e.enr.ServerPin(ctx, tx)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return pin
-}
-
 // AC1 and AC3: the schema has no tenant_id, the CA has the ADR-0008 shape, and two tenants get one pin.
 func TestServerCASchemaAndPin(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setupServer(t, s)
 		ctx := context.Background()
-		pa, pb := e.pin(t, e.a), e.pin(t, e.b)
+		pa, pb := e.serverPin(t, e.a), e.serverPin(t, e.b)
 		if pa != pb || !strings.HasPrefix(pa, "sha256:") {
 			t.Fatalf("pins differ across tenants: %q vs %q", pa, pb)
 		}
-		if again := e.pin(t, e.a); again != pa {
+		if again := e.serverPin(t, e.a); again != pa {
 			t.Fatalf("pin changed on second call")
 		}
 		cols, err := e.d.OwnerStrings(ctx, `SELECT column_name FROM information_schema.columns WHERE table_name = 'fleet_server_ca'`)
@@ -162,7 +147,7 @@ func TestServerCARetireRollback(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setupServer(t, s)
 		ctx := context.Background()
-		e.pin(t, e.a)
+		e.serverPin(t, e.a)
 		mustFail := func(what, sql string) {
 			t.Helper()
 			if err := e.d.ExecOwner(ctx, sql); err == nil {
@@ -220,7 +205,7 @@ func TestSignServerLeafOutput(t *testing.T) {
 			{"ip", []string{"203.0.113.7"}, nil, []net.IP{net.ParseIP("203.0.113.7")}},
 			{"both, duplicate dropped", []string{"fleet.example.test", "203.0.113.7", "fleet.example.test"}, []string{"fleet.example.test"}, []net.IP{net.ParseIP("203.0.113.7")}},
 		}
-		pin := e.pin(t, e.a)
+		pin := e.serverPin(t, e.a)
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				cert := signOK(t, e, tc.names...)
@@ -369,7 +354,7 @@ func TestSignServerLeafCAConditions(t *testing.T) {
 
 		t.Run("near expiry is refused and alerted", func(t *testing.T) {
 			e := setupServer(t, s)
-			e.pin(t, e.a)
+			e.serverPin(t, e.a)
 			base := time.Now()
 			e.enr.Clock = func() time.Time { return base.Add(10*365*24*time.Hour - 80*24*time.Hour) }
 			if _, err := e.enr.SignServerLeaf(ctx, good); !errors.Is(err, fleetsql.ErrServerCAExpiring) {
@@ -381,7 +366,7 @@ func TestSignServerLeafCAConditions(t *testing.T) {
 		})
 		t.Run("within a year alerts but issues, clamped", func(t *testing.T) {
 			e := setupServer(t, s)
-			e.pin(t, e.a)
+			e.serverPin(t, e.a)
 			base := time.Now()
 			e.enr.Clock = func() time.Time { return base.Add(10*365*24*time.Hour - 200*24*time.Hour) }
 			c, err := e.enr.SignServerLeaf(ctx, good)
@@ -399,7 +384,7 @@ func TestSignServerLeafCAConditions(t *testing.T) {
 		})
 		t.Run("tampered sealed key", func(t *testing.T) {
 			e := setupServer(t, s)
-			e.pin(t, e.a)
+			e.serverPin(t, e.a)
 			// Moving a blob between cells: seal the same plaintext key under another row id is impossible
 			// from here, so corrupt the blob in place (owner role, guard off), as a database attacker would.
 			if err := e.d.ExecOwner(ctx, `ALTER TABLE public.fleet_server_ca DISABLE TRIGGER fleet_server_ca_guard`); err != nil {
@@ -415,7 +400,7 @@ func TestSignServerLeafCAConditions(t *testing.T) {
 		})
 		t.Run("stored certificate that is not a server CA", func(t *testing.T) {
 			e := setupServer(t, s)
-			e.pin(t, e.a)
+			e.serverPin(t, e.a)
 			if err := e.d.ExecOwner(ctx, `ALTER TABLE public.fleet_server_ca DISABLE TRIGGER fleet_server_ca_guard`); err != nil {
 				t.Fatal(err)
 			}
@@ -431,7 +416,7 @@ func TestSignServerLeafCAConditions(t *testing.T) {
 		})
 		t.Run("installation key outage", func(t *testing.T) {
 			e := setupServer(t, s)
-			e.pin(t, e.a)
+			e.serverPin(t, e.a)
 			e.kms.SetDown(true)
 			if _, err := e.enr.SignServerLeaf(ctx, good); !errors.Is(err, fleetsql.ErrServerCAUnavailable) {
 				t.Fatalf("got %v", err)
@@ -474,9 +459,9 @@ func TestServerCAKeyUsedOnlyBySignServerLeaf(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setupServer(t, s)
 		ctx := context.Background()
-		e.pin(t, e.a) // creates the CA: one unseal for sealing the new key
+		e.serverPin(t, e.a) // creates the CA: one unseal for sealing the new key
 		base := e.ia.unseals()
-		e.pin(t, e.b)
+		e.serverPin(t, e.b)
 		e.initCA(t, e.a)
 		if _, err := e.enr.TenantCAs(ctx, e.a); err != nil {
 			t.Fatal(err)

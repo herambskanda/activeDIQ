@@ -191,8 +191,20 @@ func writeErr(what string, err error) error {
 	case "23514", "22P02", "23502":
 		return fmt.Errorf("%w: %s", ErrInvalid, what)
 	}
-	return fmt.Errorf("inventory: %s: %w", what, err)
+	return &StatementError{Statement: what, err: err}
 }
+
+// StatementError is a failed database statement. Statement is the fixed label the code gave it, never SQL text
+// or a value, so it is safe to log.
+type StatementError struct {
+	Statement string
+	err       error
+}
+
+func (e *StatementError) Error() string { return "inventory: " + e.Statement + ": " + e.err.Error() }
+
+// Unwrap returns the database error.
+func (e *StatementError) Unwrap() error { return e.err }
 
 // RecordEvaluation records that the correlation job evaluated every object of the connection from
 // inventory as of at (contract §8.3 F3). at is the as-of of the OLDEST input the run read, usually
@@ -351,7 +363,9 @@ func setEdge(ctx context.Context, tx store.Tx, attr string, connection Connectio
 	if err := requireTenant(ctx, tx); err != nil {
 		return err
 	}
-	// The group is marked dirty in the same statement: its closure rows are stale until RefreshClosure.
+	// An edge that was not already active marks the group dirty in the same statement: its closure rows are
+	// stale until RefreshClosure. Re-observing an active edge changes no closure and marks nothing, or a full
+	// re-read would recompute the closure of the whole graph once per batch.
 	_, err := tx.Exec(ctx, `WITH old AS (
 			SELECT state FROM public.links
 			WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid
@@ -363,7 +377,8 @@ func setEdge(ctx context.Context, tx store.Tx, attr string, connection Connectio
 			RETURNING tenant_id, connection_id, source_guid),
 		dirty AS (
 			INSERT INTO public.inventory_group_closure_dirty (tenant_id, connection_id, group_guid)
-			SELECT DISTINCT tenant_id, connection_id, source_guid FROM edge ON CONFLICT DO NOTHING),
+			SELECT DISTINCT tenant_id, connection_id, source_guid FROM edge
+			WHERE NOT EXISTS (SELECT 1 FROM old WHERE old.state = 'active') ON CONFLICT DO NOTHING),
 		tr AS (SELECT $4::uuid AS member_guid, 'add'::text AS action FROM edge
 			WHERE $5 = 'member' AND NOT EXISTS (SELECT 1 FROM old WHERE old.state = 'active'))`+memberChangeTail,
 		string(connection), string(group), observed.UTC(), string(member), attr)
