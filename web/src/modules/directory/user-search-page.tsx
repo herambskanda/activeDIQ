@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useId, useMemo, useRef } from "react";
 
 import { api } from "../../api/client";
 import { formatDateTime } from "../../app/i18n";
+import { objectName } from "../../app/object-name";
 import {
   Button,
   Chip,
@@ -237,12 +238,12 @@ function columnsOf(showDomain: boolean): readonly Column<SearchHit>[] {
       cell: (u) => {
         const href = hitHref(u);
         return href === undefined ? (
-          u.displayName
+          objectName(u)
         ) : (
-          <RouteLink to={href}>{u.displayName}</RouteLink>
+          <RouteLink to={href}>{objectName(u)}</RouteLink>
         );
       },
-      title: (u) => u.displayName,
+      title: (u) => objectName(u),
     },
     {
       key: "identifiers",

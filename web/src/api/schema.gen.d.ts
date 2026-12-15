@@ -695,6 +695,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/migration/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload an ADManager Plus CSV and report on its columns
+         * @description Reads the CSV header in a sandboxed parser process and records one item per column, then deletes the file. A file whose header names a password or other secret column is refused (400, code secret_column) and not stored. A header with fewer than two recognised columns is 400, code unrecognised_header. 409 when the importer is off for the tenant or an import is already running. Session principals only. Needs migration.import.
+         */
+        post: operations["createMigrationImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/migration/imports/{jobId}/fidelity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the report of one import
+         * @description The columns of one import in file order, with the number of columns per class over the whole import. Session principals only. Needs migration.import.
+         */
+        get: operations["listMigrationFidelity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/notify/settings": {
         parameters: {
             query?: never;
@@ -3817,8 +3857,12 @@ export interface components {
             asOf: string | null;
             /** @description Direct members the caller may see. Null when the membership is too large to list; items is then empty and nothing was counted. */
             directCount: number | null;
+            /** @description Present and true when directCount is a lower bound, not exact, because the group has members outside the covered domains. */
+            directPartial?: boolean;
             /** @description Effective (nested) members the caller may see. Null when the membership is too large to list; items is then empty and nothing was counted. */
             effectiveCount: number | null;
+            /** @description Present and true when effectiveCount is a lower bound, not exact, because nesting is deeper than 128 levels or the group or a group nested in it has members outside the covered domains. */
+            effectivePartial?: boolean;
             items: components["schemas"]["GroupMember"][];
             /** @description True when members beyond the first 100 exist. */
             more: boolean;
@@ -3949,6 +3993,34 @@ export interface components {
          * @example pt-BR
          */
         LanguageTag: string;
+        /** @enum {string} */
+        MigrationClass: "exact" | "changed" | "manual" | "not_supported" | (string & {});
+        /** @description The number of columns per class. */
+        MigrationClassCounts: {
+            changed: number;
+            exact: number;
+            manual: number;
+            notSupported: number;
+        };
+        MigrationFidelityItem: {
+            class: components["schemas"]["MigrationClass"];
+            kind: string;
+            /** @description The column header as written in the file. Untrusted text. */
+            name: string;
+            /** @description A reason code; empty for an exact column. */
+            reason: string;
+        };
+        MigrationFidelityList: {
+            counts: components["schemas"]["MigrationClassCounts"];
+            items: components["schemas"]["MigrationFidelityItem"][];
+            page: components["schemas"]["PageInfo"];
+        };
+        MigrationImport: {
+            columns: number;
+            counts: components["schemas"]["MigrationClassCounts"];
+            /** Format: uuid */
+            jobId: string;
+        };
         /** @description The SMTP relay. */
         NotifyRelay: {
             /** @description The sender address, one plain addr-spec. */
@@ -8081,6 +8153,72 @@ export interface operations {
             400: components["responses"]["Validation"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    createMigrationImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description The report was recorded */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationImport"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    listMigrationFidelity: {
+        parameters: {
+            query?: {
+                /** @description The nextCursor of the previous page. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description The page size. */
+                limit?: components["parameters"]["PageLimit"];
+            };
+            header?: never;
+            path: {
+                /** @description The import's job ID. */
+                jobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the report */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationFidelityList"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
         };

@@ -19,6 +19,10 @@ var _ = tablekind.Declare(tablekind.Table{Name: "public.inventory_group_closure_
 // inventory_group_members (migration 0068) by RefreshClosure, which Populate calls at the end of every
 // batch. It is derived only from the stored DM-17 links and the live group rows, never from a live
 // LDAP walk. See the migration for what a row means.
+//
+// A re-read marks only groups whose links or rows changed, so it no longer rebuilds stored closure rows. A change
+// to how the closure is computed (insertClosureSQL, the budgets, isPrivilegedGroupSID) must ship a migration that
+// marks every live group dirty, and that one full refresh must fit the statement timeout.
 
 const (
 	// maxClosureDepth is the deepest member row the closure holds. Nesting beyond it is not followed:
@@ -85,7 +89,7 @@ func (Writer) RefreshClosure(ctx context.Context, tx store.Tx, connection Connec
 	dirty, err := scanGUIDs(tx.Query(ctx, `SELECT group_guid::text FROM public.inventory_group_closure_dirty
 		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid`, string(connection)))
 	if err != nil {
-		return 0, fmt.Errorf("inventory: closure: dirty groups: %w", err)
+		return 0, writeErr("closure: dirty groups", err)
 	}
 	if len(dirty) == 0 {
 		return 0, nil
@@ -111,13 +115,13 @@ func (Writer) RefreshClosure(ctx context.Context, tx store.Tx, connection Connec
 		AND l.target_guid = ANY($2::uuid[]) AND l.link_attr = 'member' AND l.state = 'active' AND s.kind = 'group' AND s.state = 'live'`,
 		string(connection), dirty))
 	if err != nil {
-		return 0, fmt.Errorf("inventory: closure: affected groups: %w", err)
+		return 0, writeErr("closure: affected groups", err)
 	}
 	affected := affectedGroups(dirty, parents, edges)
 	marked, err := scanGUIDs(tx.Query(ctx, `SELECT group_guid::text FROM public.inventory_group_members
 		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND edge_kind = 'over_budget'`, string(connection)))
 	if err != nil {
-		return 0, fmt.Errorf("inventory: closure: markers: %w", err)
+		return 0, writeErr("closure: markers", err)
 	}
 	admitted, over := splitByBudget(universe.guids, universe.privileged, edges, counts, closureBudget)
 	// Rewrite only what changed: the affected groups, a group that was left out and now fits (it has just a
@@ -158,18 +162,18 @@ func (Writer) RefreshClosure(ctx context.Context, tx store.Tx, connection Connec
 		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND group_guid = ANY($2::uuid[])`,
 		string(connection), rewrite)
 	if err != nil {
-		return 0, fmt.Errorf("inventory: closure: current rows: %w", err)
+		return 0, writeErr("closure: current rows", err)
 	}
 	for existing.Next() {
 		var k [2]string
 		if err := existing.Scan(&k[0], &k[1]); err != nil {
 			existing.Close()
-			return 0, fmt.Errorf("inventory: closure: current rows: %w", err)
+			return 0, writeErr("closure: current rows", err)
 		}
 		stale[k] = struct{}{}
 	}
 	if err := existing.Err(); err != nil {
-		return 0, fmt.Errorf("inventory: closure: current rows: %w", err)
+		return 0, writeErr("closure: current rows", err)
 	}
 	keep := func(rows guidRows) (int, error) {
 		defer rows.Close()
@@ -255,13 +259,13 @@ func (Writer) RefreshClosure(ctx context.Context, tx store.Tx, connection Connec
 			USING unnest($2::uuid[], $3::uuid[]) AS d(g, mem)
 			WHERE m.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND m.connection_id = $1::uuid
 			AND m.group_guid = d.g AND m.member_guid = d.mem`, string(connection), gone[0][lo:hi], gone[1][lo:hi]); err != nil {
-			return 0, fmt.Errorf("inventory: closure: clear: %w", err)
+			return 0, writeErr("closure: clear", err)
 		}
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM public.inventory_group_closure_dirty
 		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND group_guid = ANY($2::uuid[])`,
 		string(connection), dirty); err != nil {
-		return 0, fmt.Errorf("inventory: closure: clear marks: %w", err)
+		return 0, writeErr("closure: clear marks", err)
 	}
 	return rows, nil
 }
@@ -353,7 +357,7 @@ func liveGroups(ctx context.Context, tx store.Tx, connection ConnectionID) (live
 		FROM public.directory_objects
 		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND kind = 'group' AND state = 'live'`, string(connection))
 	if err != nil {
-		return liveSet{}, fmt.Errorf("inventory: closure: live groups: %w", err)
+		return liveSet{}, writeErr("closure: live groups", err)
 	}
 	defer rows.Close()
 	out := liveSet{privileged: map[string]bool{}}
@@ -361,7 +365,7 @@ func liveGroups(ctx context.Context, tx store.Tx, connection ConnectionID) (live
 		var g string
 		var sid *string
 		if err := rows.Scan(&g, &sid); err != nil {
-			return liveSet{}, fmt.Errorf("inventory: closure: live groups: %w", err)
+			return liveSet{}, writeErr("closure: live groups", err)
 		}
 		out.guids = append(out.guids, g)
 		if sid != nil && isPrivilegedGroupSID(*sid) {
@@ -369,7 +373,7 @@ func liveGroups(ctx context.Context, tx store.Tx, connection ConnectionID) (live
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return liveSet{}, fmt.Errorf("inventory: closure: live groups: %w", err)
+		return liveSet{}, writeErr("closure: live groups", err)
 	}
 	return out, nil
 }
@@ -419,7 +423,7 @@ func memberCounts(ctx context.Context, tx store.Tx, connection ConnectionID) (ma
 		AND l.source_guid IN (SELECT object_guid FROM g)
 		GROUP BY l.source_guid`, string(connection))
 	if err != nil {
-		return nil, fmt.Errorf("inventory: closure: budget counts: %w", err)
+		return nil, writeErr("closure: budget counts", err)
 	}
 	defer rows.Close()
 	counts := map[string]int{}
@@ -427,12 +431,12 @@ func memberCounts(ctx context.Context, tx store.Tx, connection ConnectionID) (ma
 		var g string
 		var n int
 		if err := rows.Scan(&g, &n); err != nil {
-			return nil, fmt.Errorf("inventory: closure: budget counts: %w", err)
+			return nil, writeErr("closure: budget counts", err)
 		}
 		counts[g] = n
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("inventory: closure: budget counts: %w", err)
+		return nil, writeErr("closure: budget counts", err)
 	}
 	return counts, nil
 }
@@ -623,18 +627,18 @@ func nestingEdges(ctx context.Context, tx store.Tx, connection ConnectionID) (ma
 		AND l.link_attr = 'member' AND l.state = 'active'
 		AND l.source_guid IN (SELECT object_guid FROM g) AND l.target_guid IN (SELECT object_guid FROM g)`, string(connection))
 	if err != nil {
-		return nil, fmt.Errorf("inventory: closure: nesting edges: %w", err)
+		return nil, writeErr("closure: nesting edges", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var s, t string
 		if err := rows.Scan(&s, &t); err != nil {
-			return nil, fmt.Errorf("inventory: closure: nesting edges: %w", err)
+			return nil, writeErr("closure: nesting edges", err)
 		}
 		out[s] = append(out[s], t)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("inventory: closure: nesting edges: %w", err)
+		return nil, writeErr("closure: nesting edges", err)
 	}
 	for _, c := range out {
 		sort.Strings(c)

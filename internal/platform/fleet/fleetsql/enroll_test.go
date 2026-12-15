@@ -22,8 +22,10 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/fleet"
+	"github.com/skenzeriq/activediq/internal/platform/fleet/dial"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/fleetsql"
 	"github.com/skenzeriq/activediq/internal/platform/keys"
+	"github.com/skenzeriq/activediq/internal/platform/keys/keystest"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -104,7 +106,34 @@ type enrollEnv struct {
 	svc  *fleetsql.Enrollment
 }
 
+// setupEnroll is an installation as the listener leaves it at start: the server CA exists (ServerPin).
 func setupEnroll(t *testing.T, s *storetest.Server) *enrollEnv {
+	t.Helper()
+	e := newEnrollEnv(t, s)
+	ik, err := keys.NewInstallationKeys(keystest.New("kek-1"), &instAuditor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.enr.InstallationKeys, e.enr.ServerAudit = ik, &certAuditor{}
+	e.serverPin(t, e.a)
+	return e
+}
+
+func (e *enrollEnv) serverPin(t *testing.T, tid tenant.ID) string {
+	t.Helper()
+	var pin string
+	if err := e.db.WithTenant(context.Background(), tid, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		pin, err = e.enr.ServerPin(ctx, tx)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return pin
+}
+
+// newEnrollEnv has no server CA and no installation keys.
+func newEnrollEnv(t *testing.T, s *storetest.Server) *enrollEnv {
 	t.Helper()
 	e := setup(t, s)
 	svc := e.svc(true, true, fleetsql.NewMemoryLimiter(fleetsql.MemoryLimiterConfig{Burst: 1000}))
@@ -241,6 +270,64 @@ func TestEnroll(t *testing.T) {
 		}
 		if bytes.Equal(strictBundle(t, resp.CABundlePEM)[0].Raw, cas[0].Raw) {
 			t.Fatal("two tenants share a CA certificate")
+		}
+	})
+}
+
+// The component's own parse accepts what Enroll and Rotate answer, under the pin the enrolment material carries
+// (ADR-0008 decision 5): one root, the server CA, and the tenant's CA for the leaf.
+func TestBundleParsesUnderServerPin(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setupEnroll(t, s)
+		ctx := context.Background()
+		pin, err := dial.ParsePin(e.serverPin(t, e.a))
+		if err != nil {
+			t.Fatal(err)
+		}
+		check := func(step string, got fleetsql.Enrolled) *x509.Certificate {
+			t.Helper()
+			b, err := dial.ParseBundle(got.CABundlePEM, pin)
+			if err != nil {
+				t.Fatalf("%s: %v", step, err)
+			}
+			if len(b.Roots) != 1 || len(b.ClientCAs) != 1 {
+				t.Fatalf("%s: %d roots, %d client CAs", step, len(b.Roots), len(b.ClientCAs))
+			}
+			leaf, err := x509.ParseCertificate(got.LeafDER)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := leaf.Verify(x509.VerifyOptions{Roots: dial.Pool(b.ClientCAs), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+				t.Fatalf("%s: leaf does not verify to the tenant CA: %v", step, err)
+			}
+			return leaf
+		}
+		csr, _ := csrFor(t, nil)
+		iss := e.issue(t, e.a, fleetsql.KindConnector)
+		first, err := e.enr.Enroll(ctx, peerIP, iss.Token.String(), csr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := e.enr.Rotate(ctx, check("enroll", first), csr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check("rotate", second)
+	})
+}
+
+// No server CA: nothing is served and the token is not burned.
+func TestEnrollWithoutServerCA(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := newEnrollEnv(t, s)
+		csr, _ := csrFor(t, nil)
+		iss := e.issue(t, e.a, fleetsql.KindConnector)
+		got, err := e.enr.Enroll(context.Background(), peerIP, iss.Token.String(), csr)
+		if !errors.Is(err, fleetsql.ErrTokenInvalid) || len(got.LeafDER) != 0 || !e.al.has(fleetsql.AlertServerCAMaterial) {
+			t.Fatalf("err %v, alerts %v", err, e.al.list)
+		}
+		if st, _ := e.state(t, e.a, iss.ComponentID); st != "pending" {
+			t.Fatalf("component %q", st)
 		}
 	})
 }

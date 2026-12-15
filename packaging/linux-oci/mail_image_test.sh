@@ -2,7 +2,7 @@
 # The packaged server image can verify a public mail relay (M2a-F5 S4). FROM scratch has no root certificates, so the
 # Dockerfile copies the pinned Mozilla bundle to /etc/ssl/certs/ca-certificates.crt, where Go looks. This test:
 #   1. checks the bundle against its pin file (a tampered bundle or a wrong pin must FAIL: proven below);
-#   2. builds the Dockerfile over the same layout the release build uses (a placeholder `server` file: nothing is run)
+#   2. builds the Dockerfile over the same layout the release build uses (placeholder `server` and `migration-parser` files: nothing is run)
 #      and requires the image's copy to be byte-identical to the pinned bundle, root-owned and not writable;
 #   3. requires the Dockerfile to set no relaxed mail or egress default (no ENV for the egress settings).
 # Needs docker (a daemon, to build and to copy a file out of a created container) and python3. Run from anywhere.
@@ -46,6 +46,7 @@ mkdir -p "$ctx/tls" "$ctx/blobs"
 cp "$here/Dockerfile.server" "$ctx/Dockerfile"
 cp "$here/cacert.pem" "$ctx/cacert.pem"
 printf '#!/placeholder\n' > "$ctx/server"
+printf '#!/placeholder\n' > "$ctx/migration-parser"
 docker build -q -t "$tag" "$ctx" >/dev/null || fail "docker build failed"
 cid=$(docker create "$tag") || fail "docker create failed"
 docker cp "$cid:/etc/ssl/certs/ca-certificates.crt" "$tmp/image-roots.pem" || fail "the image has no /etc/ssl/certs/ca-certificates.crt"

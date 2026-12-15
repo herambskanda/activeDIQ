@@ -1,6 +1,7 @@
 import type { components } from "../api/schema.gen";
 import type { PaletteChip, PaletteGroup, PaletteItem } from "../ds/components";
 import { matchRoute, type PaletteEntry, type RouteSpec } from "./modules";
+import { objectName } from "./object-name";
 
 export type DirectorySearchHit = components["schemas"]["DirectorySearchHit"];
 export type DirectorySearchResult = components["schemas"]["DirectorySearchResult"];
@@ -201,7 +202,7 @@ export function mapHitToPaletteItem(hit: DirectorySearchHit): PaletteItem {
   const item: PaletteItem = {
     id: hit.objectId,
     typeTag,
-    name: hit.displayName,
+    name: objectName(hit),
     ...(identifier ? { identifier } : {}),
     ...(disambiguator ? { disambiguator } : {}),
     ...(hit.distinguishedName ? { dn: hit.distinguishedName } : {}),

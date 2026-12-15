@@ -35,7 +35,11 @@ func (f *fakeClient) set(r connection.VerifyResult, err error) {
 	f.res, f.err = r, err
 }
 
-func (f *fakeClient) VerifyConnection(_ context.Context, r connection.VerifyRequest) (connection.VerifyResult, error) {
+func (f *fakeClient) VerifyConnection(ctx context.Context, r connection.VerifyRequest) (connection.VerifyResult, error) {
+	// client.TunnelSource routes under the tenant of ctx and refuses a call without one.
+	if _, ok := authority.TenantFrom(ctx); !ok {
+		return connection.VerifyResult{}, errors.New("no tenant on ctx")
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++

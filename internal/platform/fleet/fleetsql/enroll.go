@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
@@ -217,7 +218,15 @@ func (e *Enroller) issue(ctx context.Context, tx store.Tx, tid tenant.ID, kind, 
 		e.Alerts.Raise(ctx, Alert{Kind: AlertCAMaterial, Tenant: tid})
 		return Enrolled{}, errCAIntegrity
 	}
-	bundle, err := bundlePEM(cas)
+	// The bundle is the installation server CA (the component's pin, its only TLS root) and this tenant's client
+	// CAs (ADR-0008 decision 5). Only the active server CA: a retired one signs no server leaf, and rollover is
+	// not built. The tenant CAs stay first, cas[0] signs. More than maxBundleCerts in all (7 tenant CAs not yet
+	// withdrawn, plus this one) fails closed: nothing is dropped, and the token is not burned.
+	server, err := e.activeServerCA(ctx, tx)
+	if err != nil {
+		return Enrolled{}, err
+	}
+	bundle, err := bundlePEM(append(slices.Clip(cas), ca{cert: server.cert}))
 	if err != nil {
 		e.Alerts.Raise(ctx, Alert{Kind: AlertCAMaterial, Tenant: tid})
 		return Enrolled{}, err
