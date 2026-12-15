@@ -57,5 +57,72 @@ connector read; then the fix is outside the store and S4 is a follow-up ticket, 
 
 ## Measured results
 
-(appended by the run)
+Run 15 Dec 2026, 11:4x IST, pg18, 5,000 objects, log workflow/logs/m2a-s3-profile.log.
+
+Conclusion (orchestrator): Populate alone takes 114-126 s for 5,001 objects (about 40 objects/s, JIT off about 7% faster).
+Cost does not grow with table size (batches 10 s in the middle, last batch the same or one slow outlier). About 70% of the time shows as
+"Go work between statements", but the per-object upsert is one batched statement per 500 rows, so the wrapper cannot
+attribute its time: that bucket probably holds the upsert itself and is NOT proof of Go-side cost. Measured and attributed:
+repairCompleteness 10-12%, member/primary-group edges 15-17%, closure refresh 1-3%.
+The Samba lab took 6 min 15 s for 5,022 users (about 13/s), so about two thirds of a lab first sync is outside Populate (LDAP read, per-user reads).
+No single function under 4 h is shown to be the fix, so S4 is NOT built; follow-up ticket candidate: split the upsert time out of the unattributed bucket, then decide.
+
+## PostgreSQL 18, 5000 objects requested
+
+### parents first, JIT default
+
+objects 5001, seconds 122.2, rate 40.9 objects/s, 10 batches of 500.
+
+| candidate | statements | seconds | share of Populate |
+| --- | ---: | ---: | ---: |
+| 1 upsert (per object) | 5001 | 0.08 | 0% |
+| 2 repairCompleteness | 5001 | 15.16 | 12% |
+| 3 member/primary-group edges | 15898 | 18.89 | 15% |
+| 3b group dirty marks | 250 | 0.15 | 0% |
+| 4 closure refresh (per batch) | 82 | 3.67 | 3% |
+| search keys | 11 | 0.00 | 0% |
+| other | 11048 | 0.09 | 0% |
+| Go work between statements (validate, key build) | | 84.16 | 69% |
+
+Populate inside the transaction 122.2 s of 122.2 s total (the rest is begin/commit, set tenant, JIT setting).
+
+Batch time (500 objects): first 21.90 s, middle 11.36 s, last 9.87 s, median 11.36 s, max 21.90 s. A last batch much slower than the first means cost grows with table size.
+
+### parents first, JIT off in the transaction
+
+objects 5001, seconds 114.2, rate 43.8 objects/s, 10 batches of 500.
+
+| candidate | statements | seconds | share of Populate |
+| --- | ---: | ---: | ---: |
+| 1 upsert (per object) | 5001 | 0.08 | 0% |
+| 2 repairCompleteness | 5001 | 11.31 | 10% |
+| 3 member/primary-group edges | 15898 | 18.45 | 16% |
+| 3b group dirty marks | 250 | 0.14 | 0% |
+| 4 closure refresh (per batch) | 82 | 3.05 | 3% |
+| search keys | 11 | 0.00 | 0% |
+| other | 11048 | 0.09 | 0% |
+| Go work between statements (validate, key build) | | 81.03 | 71% |
+
+Populate inside the transaction 114.1 s of 114.2 s total (the rest is begin/commit, set tenant, JIT setting).
+
+Batch time (500 objects): first 21.40 s, middle 10.17 s, last 9.57 s, median 10.47 s, max 21.40 s. A last batch much slower than the first means cost grows with table size.
+
+### children first, JIT default
+
+objects 5001, seconds 126.3, rate 39.6 objects/s, 10 batches of 500.
+
+| candidate | statements | seconds | share of Populate |
+| --- | ---: | ---: | ---: |
+| 1 upsert (per object) | 5001 | 0.09 | 0% |
+| 2 repairCompleteness | 5001 | 15.15 | 12% |
+| 3 member/primary-group edges | 15898 | 21.91 | 17% |
+| 3b group dirty marks | 250 | 0.19 | 0% |
+| 4 closure refresh (per batch) | 73 | 0.94 | 1% |
+| search keys | 11 | 0.00 | 0% |
+| other | 11048 | 0.10 | 0% |
+| Go work between statements (validate, key build) | | 87.89 | 70% |
+
+Populate inside the transaction 126.3 s of 126.3 s total (the rest is begin/commit, set tenant, JIT setting).
+
+Batch time (500 objects): first 9.90 s, middle 12.00 s, last 28.24 s, median 11.14 s, max 28.24 s. A last batch much slower than the first means cost grows with table size.
 
