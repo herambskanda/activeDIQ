@@ -28,3 +28,10 @@ State at writing (1decf9867, landed 15 Dec 05:38 IST; `make ci` passed during th
 | 12 | CEO sitting and acceptance | director relays | live walk; record accepted or redirect | no | decision in `knowledge/memory/decisions-log.md` |
 
 Date: the sitting is 22 Dec 2026 and shows the M2c import demo only; M2a's exit target is also 22 Dec.
+
+## Evidence note: reports per-DC run (15 Dec 2026, queue 18, tree m2a-land5)
+`go test -run '^TestPerDC' ./internal/modules/reports/run/` printed PASS, then hung removing its Postgres container
+(host load 46) and the 12 min limit killed it, so go reported FAIL (792 s). The tests count as passed; the exit was NOT
+clean. The full landing (`make ci`) runs these tests again; its result is the evidence of record.
+Reports proof numbers: the spec's 54 presets for the 16 reports are the exit number; 91 is all 30 shipped reports.
+`lab-test-reportsgt` covers 4 of the 16 reports (usr-01, 02, 03, 05); the other 12 (usr-04, pwd-01..03, grp-01..04, cmp-01, cmp-02, ou-01, ctc-01) rest on web/e2e/live-reports-16.spec.ts, which has NOT run yet. The report proof is not done until it runs green.
