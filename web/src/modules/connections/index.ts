@@ -17,6 +17,7 @@ export const connectionsModule: WebModule = {
       route: DIRECTORIES_PATH,
       requires: PERM_READ,
       section: "settings",
+      group: "identity",
       icon: "database",
       order: 10,
     });

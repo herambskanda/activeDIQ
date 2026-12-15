@@ -111,14 +111,18 @@ describe("side menu", () => {
     expect(currentEntry(entries, "/nowhere")).toBeUndefined();
   });
 
-  it("opens the section holding the current page and toggles the others", async () => {
+  it("opens the section holding the current page; Settings is one link with its own sub-menu", async () => {
     await mount("/directory/users");
-    const directory = button("Directory");
-    const settings = button("Settings");
-    expect(directory?.getAttribute("aria-expanded")).toBe("true");
-    expect(settings?.getAttribute("aria-expanded")).toBe("false");
-    await click(settings);
-    expect(settings?.getAttribute("aria-expanded")).toBe("true");
+    expect(button("Directory")?.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector('nav[aria-label="Main"] a[href^="/settings/"]')).not.toBeNull();
+    expect(container.querySelector('nav[aria-label="Settings areas"]')).toBeNull();
+  });
+
+  it("shows the Settings sub-menu in groups beside a Settings page", async () => {
+    await mount("/settings/delegation");
+    const sub = container.querySelector('nav[aria-label="Settings areas"]');
+    expect(sub?.textContent).toContain("Identity");
+    expect(sub?.textContent).toContain("Governance");
   });
 
   it("collapses to icons, remembers it, and opens a section as a flyout", async () => {

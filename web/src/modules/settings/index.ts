@@ -16,6 +16,7 @@ export const settingsModule: WebModule = {
       route: MAIL_PATH,
       requires: "notify.settings.read",
       section: "settings",
+      group: "governance",
       icon: "bell",
       order: 40,
     });
@@ -33,6 +34,7 @@ export const settingsModule: WebModule = {
       route: INTEGRATIONS_PATH,
       requires: PERM_SIEM_READ,
       section: "settings",
+      group: "system",
       icon: "swap",
       order: 50,
     });

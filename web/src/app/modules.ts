@@ -38,6 +38,10 @@ export interface PaletteEntry {
  */
 export type NavSection = "work" | "directory" | "govern" | "settings";
 
+/** The groups of the Settings sub-menu, in the order they are shown. */
+export const SETTINGS_GROUPS = ["identity", "governance", "system"] as const;
+export type SettingsGroup = (typeof SETTINGS_GROUPS)[number];
+
 /**
  * A navigation entry in the console's left menu. It opens a screen, so it names the route it opens;
  * start-up fails if no module registered that route. `requires` is a catalogue permission name: the
@@ -58,6 +62,8 @@ export interface NavEntry {
   readonly icon?: IconName;
   /** Position within the section, lowest first; entries without one keep registration order. */
   readonly order?: number;
+  /** For Settings pages: the group of the Settings sub-menu the page sits in. */
+  readonly group?: SettingsGroup;
   /** Listed under the section's "Tools" subheading. */
   readonly tool?: boolean;
   /** The page behind the entry is not built yet: the menu says so and Home does not link to it. */

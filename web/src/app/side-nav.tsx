@@ -3,7 +3,7 @@ import { type MouseEvent, useEffect, useId, useState } from "react";
 import { Icon, type IconName, Popover } from "../ds/components";
 import { navigate } from "./location";
 import { t } from "./messages";
-import type { NavEntry, NavSection } from "./modules";
+import { type NavEntry, type NavSection, SETTINGS_GROUPS } from "./modules";
 
 /** The entry whose route names the longest part of `path`; "/" matches only itself. */
 export function currentEntry(entries: readonly NavEntry[], path: string): NavEntry | undefined {
@@ -19,6 +19,13 @@ const inSection = (entries: readonly NavEntry[], section: NavSection | undefined
   entries
     .filter((n) => n.section === section)
     .sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || 0);
+
+/** The Settings pages in the order of the sub-menu: by group, then by their own order. */
+export function settingsEntries(entries: readonly NavEntry[]): NavEntry[] {
+  const rank = (n: NavEntry) =>
+    n.group ? SETTINGS_GROUPS.indexOf(n.group) : SETTINGS_GROUPS.length;
+  return inSection(entries, "settings").sort((a, b) => rank(a) - rank(b));
+}
 
 interface LinkProps {
   readonly entry: NavEntry;
@@ -168,7 +175,7 @@ export function SideNav({
       <NavLink entry={n} current={n === current} compact={compact} onNavigate={onNavigate} />
     </li>
   );
-  const section = (id: "directory" | "settings", label: string, icon: IconName) => {
+  const section = (id: "directory", label: string, icon: IconName) => {
     const items = inSection(entries, id);
     return items.length === 0 ? null : (
       <Section
@@ -186,7 +193,25 @@ export function SideNav({
   const govern = inSection(entries, "govern");
   const other = inSection(entries, undefined);
   const directory = section("directory", t("sectionDirectory"), "users");
-  const settings = section("settings", t("sectionSettings"), "settings");
+  const settingsList = settingsEntries(entries);
+  const first = settingsList[0];
+  // Settings is one link; its pages are listed in the Settings sub-menu beside the page.
+  const settings =
+    first === undefined ? null : (
+      <li>
+        <NavLink
+          entry={{
+            id: "settings",
+            label: t("sectionSettings"),
+            route: first.route,
+            icon: "settings",
+          }}
+          current={current !== undefined && settingsList.includes(current)}
+          compact={compact}
+          onNavigate={onNavigate}
+        />
+      </li>
+    );
   return (
     <nav className="diq-shell__nav" aria-label="Main">
       {(work.length > 0 || directory) && (
@@ -214,6 +239,41 @@ export function SideNav({
           <ul>{settings}</ul>
         </div>
       )}
+    </nav>
+  );
+}
+
+/** The Settings sub-menu: the Settings pages in Identity, Governance and System groups. */
+export function SettingsSubnav({
+  entries,
+  current,
+}: {
+  readonly entries: readonly NavEntry[];
+  readonly current: NavEntry | undefined;
+}) {
+  const list = settingsEntries(entries);
+  const labels = {
+    identity: t("groupIdentity"),
+    governance: t("groupGovernance"),
+    system: t("groupSystem"),
+  } as const;
+  return (
+    <nav className="diq-settings__nav" aria-label={t("settingsAreas")}>
+      {SETTINGS_GROUPS.map((g) => {
+        const items = list.filter((n) => n.group === g);
+        return items.length === 0 ? null : (
+          <div key={g} className="diq-settings__group">
+            <p className="diq-nav__subhead">{labels[g]}</p>
+            <ul>
+              {items.map((n) => (
+                <li key={n.id}>
+                  <NavLink entry={n} current={n === current} onNavigate={() => undefined} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
     </nav>
   );
 }

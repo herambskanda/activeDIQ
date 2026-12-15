@@ -30,3 +30,28 @@
 .mg-page td.diq-table__wrap {
   min-width: 24ch;
 }
+.mg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-3);
+  margin-block: var(--diq-space-3);
+}
+.mg-drop {
+  padding: var(--diq-space-6);
+  border: 1px dashed var(--diq-line-strong, var(--diq-line));
+  border-radius: var(--diq-radius-3);
+  background: var(--diq-surface-2);
+  text-align: center;
+}
+.mg-drop .mg-actions {
+  justify-content: center;
+}
+.mg-drop--on {
+  border-color: var(--diq-signal);
+  background: var(--diq-signal-soft);
+}
+.mg-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--diq-space-4);
+}

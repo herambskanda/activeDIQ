@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import "./shell.css";
 import { api, type Problem } from "../api/client";
@@ -19,7 +19,7 @@ import {
   type PaletteNotice,
   type PaletteStatus,
 } from "../ds/components";
-import { collectContributions, matchRoute, type WebModule } from "./modules";
+import { collectContributions, matchRoute, type NavEntry, type WebModule } from "./modules";
 import {
   applyAccountProfile,
   loadPermissions,
@@ -34,7 +34,7 @@ import { initLocale } from "./i18n";
 import { navigate } from "./location";
 import { ConsoleContext } from "./console-context";
 import { t } from "./messages";
-import { SideNav } from "./side-nav";
+import { currentEntry, SettingsSubnav, SideNav } from "./side-nav";
 import {
   buildPaletteGroups,
   hitHref,
@@ -642,7 +642,9 @@ export function Shell({
                 </p>
               </div>
             ) : (
-              <route.component />
+              <PageBody entries={allowed} path={path}>
+                <route.component />
+              </PageBody>
             )}
           </main>
         </div>
@@ -663,5 +665,25 @@ export function Shell({
         />
       </div>
     </ConsoleContext.Provider>
+  );
+}
+
+/** A Settings page sits beside the Settings sub-menu; every other page fills the content area. */
+function PageBody({
+  entries,
+  path,
+  children,
+}: {
+  readonly entries: readonly NavEntry[];
+  readonly path: string;
+  readonly children: ReactNode;
+}) {
+  const current = currentEntry(entries, path);
+  if (current?.section !== "settings") return <>{children}</>;
+  return (
+    <div className="diq-settings">
+      <SettingsSubnav entries={entries} current={current} />
+      <div className="diq-settings__canvas">{children}</div>
+    </div>
   );
 }

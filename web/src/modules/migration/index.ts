@@ -15,6 +15,7 @@ export const migrationModule: WebModule = {
       route: MIGRATION_PATH,
       requires: "migration.import",
       section: "settings",
+      group: "system",
       icon: "upload",
       order: 50,
     });

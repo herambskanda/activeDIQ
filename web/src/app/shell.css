@@ -427,3 +427,41 @@
     background: var(--diq-scrim);
   }
 }
+
+/* Settings: the sub-menu on the left, the page on the right. */
+.diq-settings {
+  display: grid;
+  grid-template-columns: 16rem minmax(0, 1fr);
+  min-height: 100%;
+}
+.diq-settings__nav {
+  padding: var(--diq-space-5) var(--diq-space-3);
+  border-right: 1px solid var(--diq-line);
+  background: var(--diq-surface);
+}
+.diq-settings__group + .diq-settings__group {
+  margin-top: var(--diq-space-4);
+}
+.diq-settings__nav ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.diq-settings__nav .diq-nav__subhead {
+  margin-left: var(--diq-space-3);
+}
+.diq-settings__nav .diq-nav__sublink {
+  padding-left: var(--diq-space-3);
+}
+.diq-settings__canvas {
+  min-width: 0;
+}
+@media (max-width: 900px) {
+  .diq-settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .diq-settings__nav {
+    border-right: 0;
+    border-bottom: 1px solid var(--diq-line);
+  }
+}

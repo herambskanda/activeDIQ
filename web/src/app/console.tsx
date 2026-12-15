@@ -1,6 +1,6 @@
 import type { IconName } from "../ds/components";
 import { t } from "./messages";
-import type { NavSection, WebModule } from "./modules";
+import type { NavSection, SettingsGroup, WebModule } from "./modules";
 import { HomePage } from "./pages/home";
 import { UpcomingPage } from "./pages/upcoming";
 
@@ -17,6 +17,7 @@ interface Upcoming {
   readonly icon: IconName;
   readonly order: number;
   readonly tool?: true;
+  readonly group?: SettingsGroup;
 }
 
 const directory = { section: "directory", crumb: "sectionDirectory" } as const;
@@ -102,6 +103,7 @@ export const UPCOMING: readonly Upcoming[] = [
   {
     ...settings,
     id: "delegation",
+    group: "identity",
     path: "/settings/delegation",
     title: "delegation",
     subtitle: "delegationSub",
@@ -111,6 +113,7 @@ export const UPCOMING: readonly Upcoming[] = [
   {
     ...settings,
     id: "security",
+    group: "governance",
     path: "/settings/security",
     title: "security",
     subtitle: "securitySub",
@@ -150,6 +153,7 @@ export const consoleModule: WebModule = {
         order: page.order,
         underDevelopment: true,
         ...(page.tool ? { tool: true } : {}),
+        ...(page.group ? { group: page.group } : {}),
       });
     }
   },

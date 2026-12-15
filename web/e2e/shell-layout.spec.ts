@@ -127,13 +127,15 @@ for (const size of SIZES) {
   });
 }
 
-test("the collapsed menu's Settings flyout stays on screen", async ({ page }) => {
+test("Settings opens beside its sub-menu, and every sub-menu link stays on screen", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1100, height: 700 });
   await page.goto("/directory/users");
-  await page.getByRole("button", { name: "Settings" }).click();
-  const panel = page.getByRole("dialog", { name: "Settings" });
-  await expect(panel.getByRole("link", { name: "Mail settings" })).toBeVisible();
-  for (const link of await panel.getByRole("link").all()) {
+  await page.getByRole("link", { name: "Settings" }).click();
+  const sub = page.getByRole("navigation", { name: "Settings areas" });
+  await expect(sub.getByRole("link", { name: "Mail settings" })).toBeVisible();
+  for (const link of await sub.getByRole("link").all()) {
     await expect(link).toBeInViewport({ ratio: 1 });
   }
 });

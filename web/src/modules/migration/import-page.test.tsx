@@ -101,6 +101,17 @@ describe("import page", () => {
     expect(sent).toHaveLength(0);
   });
 
+  it("shows the three steps, an empty review and a sample that uploads the sample file", async () => {
+    await render(() => json({ jobId: JOB, columns: 9, counts }, 201));
+    expect(text()).toContain("1. Get your export");
+    expect(text()).toContain("2. Upload it");
+    expect(text()).toContain("3. Review");
+    expect(text()).toContain("Nothing to review yet");
+    expect(host.querySelector("a[download]")).not.toBeNull();
+    await click("Use the sample");
+    expect(sent[0]?.method).toBe("POST");
+  });
+
   it("offers nothing without the permission", async () => {
     await render(() => problem(500), []);
     expect(text()).toContain("You cannot import files");
