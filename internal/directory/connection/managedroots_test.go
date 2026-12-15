@@ -72,7 +72,8 @@ func (e *svcEnv) roots(t *testing.T, id connection.ID) []string {
 
 // B8: the writer takes only the runner's Step.
 func TestReplaceManagedRootsZeroStep(t *testing.T) {
-	err := connection.Store{}.ReplaceManagedRoots(context.Background(), step.Step{}, connection.ID(rootOU2),
+	var zero step.Step
+	err := connection.Store{}.ReplaceManagedRoots(context.Background(), zero, connection.ID(rootOU2),
 		[]string{rootOU1}, nil, time.Now())
 	if !errors.Is(err, step.ErrZeroStep) {
 		t.Fatalf("err = %v", err)

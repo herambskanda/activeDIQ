@@ -12,9 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"google.golang.org/grpc"
-
-	dclient "github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/modules/connections"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
@@ -315,30 +312,20 @@ func TestManagedRootsProbeErrorRefused(t *testing.T) {
 	})
 }
 
-type noBindings struct{}
-
-func (noBindings) Bindings(context.Context, tenant.ID, connection.ID) ([]connection.Binding, error) {
-	return nil, nil
-}
-
-// B6: the production source opens its own tenant transaction, so the probe must run outside one. With
-// no binding it answers ErrNoEndpoint only after that read succeeded; nested, it is ErrReadConnection.
-func TestManagedRootsProbeOverTunnelSource(t *testing.T) {
+// B6: the production connector source opens its own tenant transaction for the registry read, so the
+// probe must run outside one. The source's own half is in directory/client (TestTunnelSource).
+func TestManagedRootsProbeRunsOutsideTransaction(t *testing.T) {
 	routesRun(t, func(t *testing.T, e *routesEnv) {
 		id := e.verified(t, 1)
-		src, err := dclient.NewTunnelSource(e.reg, noBindings{}, noTunnels{})
-		if err != nil {
-			t.Fatal(err)
-		}
 		var got []error
 		e.probe.during = func(ctx context.Context, tid tenant.ID, c connection.Connection) error {
-			_, err := src.Connector(authority.WithTenant(ctx, tid.String()), string(c.ID))
+			_, err := e.reg.Get(ctx, tid, c.ID)
 			got = append(got, err)
 			return nil
 		}
 		e.put(t, id, rootsOU1).want(t, 200)
-		if len(got) != 1 || !errors.Is(got[0], dclient.ErrNoEndpoint) {
-			t.Fatalf("source = %v", got)
+		if len(got) != 1 || got[0] != nil {
+			t.Fatalf("registry read during the probe = %v", got)
 		}
 	})
 }
@@ -499,7 +486,3 @@ func TestManagedRootsHeldApprovalFailsClosed(t *testing.T) {
 		}
 	})
 }
-
-type noTunnels struct{}
-
-func (noTunnels) Conn(tenant.ID, string) grpc.ClientConnInterface { return nil }
