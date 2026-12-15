@@ -17,7 +17,7 @@ export LAB_TIER
 # project network, so lab-destroy cannot remove it (T-1858). Remove them by compose labels.
 LAB_RUN_CLEAN = docker ps -aq --filter label=com.docker.compose.project=$(LAB_PROJECT) --filter label=com.docker.compose.oneoff=True | xargs -r docker rm -f >/dev/null
 
-.PHONY: fitness-p3 lab-up lab-reset lab-rebuild lab-down lab-destroy lab-status lab-logs lab-shell lab-test lab-test-unit lab-test-live lab-test-connector lab-test-account-state lab-test-sync lab-test-groups lab-test-fullcycle lab-test-redial entra-lab-bootstrap entra-lab-verify
+.PHONY: fitness-p3 lab-up lab-reset lab-rebuild lab-down lab-destroy lab-status lab-logs lab-shell lab-test lab-test-unit lab-test-live lab-test-connector lab-test-account-state lab-test-sync lab-test-groups lab-test-reportsgt lab-test-fullcycle lab-test-redial entra-lab-bootstrap entra-lab-verify
 
 # The boot itself, shared by `lab-up` and by the checks that boot a lab for their own run (lab/bin/lab-for-run.sh).
 define LAB_BOOT
@@ -89,6 +89,9 @@ lab-test-account-state: ## Account-state rows (LAB-LK/PS/PW/AX, T-1135): seed fi
 
 lab-test-groups: ## T-1070: inventory group datasets vs LDAP ground truth and tokenGroups (needs the standard-tier lab; ~minutes)
 	go test -count=1 -timeout 30m -tags lab -run TestLabGroupDatasetsMatchLDAPAndTokenGroupsSamba -v ./internal/compose/server/
+
+lab-test-reportsgt: ## M2a: report rows vs LDAP ground truth (USR-01/02/03/05, user attributes, grouping; standard-tier lab; not in any ci target)
+	set -a; . $(LAB_ENV); set +a; go test -count=1 -timeout 30m -tags lab -run '^(TestLabReportsMatchLDAPGroundTruth|TestLabUserAttributeReportsMatchLDAPGroundTruth|TestLabGroupingReportsMatchLDAPGroundTruth)$$' -v ./internal/compose/server/
 
 lab-test-sync: ## sync mapper bounds vs the lab schema's rangeUpper (T-1250)
 	go test -count=1 -tags lab -run Test_lab_mapper_bounds ./internal/directory/sync/
