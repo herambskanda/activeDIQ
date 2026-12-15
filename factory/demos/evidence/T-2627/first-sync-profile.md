@@ -1,0 +1,61 @@
+# T-2627 S3: where a first sync spends its time (M2a-F2)
+
+Status: harness written, NOT yet run. The measured tables are appended below by the run in "How to run". Until then
+the analysis section is from recorded numbers and code reading only; nothing here is a measurement of this slice.
+
+## What already exists (recorded numbers)
+
+| Figure | Value | Rate | Where recorded |
+| --- | --- | --- | --- |
+| Samba lab, 5,022 users, whole first sync | 6 min 15 s | about 13/s | /home/khushi/AD/workflow/context/m2a-audit-carried.md section 5 (tracker line 154) |
+| dc1, about 12,500 objects | about 6 min | about 35/s | same file |
+| Populator only, 50,000 objects (latency seed, batches of 1,000, fsync off, no LDAP) | 25 min pg16, 12 min 48 s pg18 | 33/s, 65/s | same file (T-1102 evidence); evidence README here says 28 and 15 min on the re-run |
+| "17 objects/s" | no object count recorded | unknown | audit file: cannot be checked; do not quote |
+| lock10/lock11 "sync (54 min)" | the Go test run of the sync package (many tests), not one first sync | not a rate | /home/khushi/AD/workflow/trackers/M2a.md lines 368-387 |
+| T-1611 finding | JIT on the recursive walks made a 5,000-object Populate batch 25 s to minutes past about 35,000 objects; about 1.15 s per call | n/a | factory/T-1611 objects.go comment; plans/M2a-F2.md line 96 |
+
+## What the numbers say
+
+1. The Populator alone does 33-65/s at 50k; the Samba lab 5k tier does about 13/s end to end. The slower tier is the one with
+   the smaller table, so table growth (which T-1611 targets) cannot explain the lab number. The gap is outside Populate: the
+   connector read, and the per-user password-change read (candidate 5: 8 reads in flight, one LDAP round trip per user,
+   sync/engine_pwchange.go). That read is the leading suspect for the lab figure and is not measurable without the lab.
+2. Inside Populate the Populator-only runs imply 15-30 ms per object. Candidates 1-4 and JIT are not split in any
+   recorded number. Only T-1611's JIT/repairCompleteness remark exists, and it concerns scale past 35k, not the 5k tier.
+3. Missing: the time split per candidate; JIT on vs off at 5k; the Samba lab split between LDAP read, pwchange read and writes.
+
+## Harness
+
+internal/directory/inventory/first_sync_profile_test.go, `TestProfileFirstSync`. Skips unless ADIQ_FIRST_SYNC_PROFILE_OBJECTS is set.
+It calls Populate in batches of 500 (the sync engine's IngestBatchSize), one tenant transaction each, on a connection with no
+completed pass (history off, as in a first sync), and times every statement through a wrapper around store.Tx, grouped by SQL text:
+
+1. per-object upsert; 2. repairCompleteness (and rewriteDescendants); 3. member and primary-group edge statements, group dirty marks;
+4. RefreshClosure statements (once per batch); search-key write; other. Go time between statements is the remainder.
+Three passes on fresh databases: parents first with default JIT; the same with store.DisableJIT in each transaction; children first
+(objects before their OUs, the order that makes repairCompleteness walk). Shape: 1% OUs two levels deep, 5% groups of 25 members
+(every tenth nests another group), the rest users, every user with Domain Users as primary group.
+Not measured here: candidate 5 (connector read) and LDAP; the plan's pg_stat_statements (the test container does not load it).
+The wrapper gives the same per-statement totals without changing the server. EXPLAIN of a candidate: add it once the split
+names one (S3 close-out), run by hand on the same database.
+
+## How to run (one Postgres container, under the lock, 5k tier first)
+
+```
+cd /home/khushi/AD/.leads/m2a-f2-s3 && ACTIVEDIQ_TEST_PG_VERSIONS=18 ADIQ_FIRST_SYNC_PROFILE_OBJECTS=5000 \
+ADIQ_FIRST_SYNC_PROFILE_OUT=$PWD/factory/demos/evidence/T-2627/first-sync-profile.md \
+flock -o /home/khushi/AD/workflow/.docker.lock go test ./internal/directory/inventory -run '^TestProfileFirstSync$' -count=1 -timeout 40m -v
+```
+
+Expected about 3 passes of 1-3 minutes at 5k (about 10 min at 33/s). If the rate is flat, re-run with ADIQ_FIRST_SYNC_PROFILE_OBJECTS=20000
+(about 3 x 10 min on pg18 if the rate holds; add 16 by dropping ACTIVEDIQ_TEST_PG_VERSIONS only if time allows). Output is appended to this file.
+
+## Decision rule (plan S4)
+
+Build S4 only if one function dominates and the fix is under 4 h. If the split shows Populate is a small part at 5k, the cost is the
+connector read; then the fix is outside the store and S4 is a follow-up ticket, not built.
+
+## Measured results
+
+(appended by the run)
+
