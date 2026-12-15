@@ -45,14 +45,16 @@ type Recipient struct {
 }
 
 // Recurrence is the API's ReportRecurrence: one struct for the nine kinds, with only the fields of its kind set.
+// The API decodes each kind strictly, so an unset number must not be written: in json/v2 that is omitzero
+// (omitempty keeps a 0).
 type Recurrence struct {
 	Kind       string     `json:"kind"`
 	Time       string     `json:"time,omitempty"`
 	Weekdays   []int      `json:"weekdays,omitempty"`
-	DayOfMonth int        `json:"dayOfMonth,omitempty"`
-	EveryHours int        `json:"everyHours,omitempty"`
+	DayOfMonth int        `json:"dayOfMonth,omitzero"`
+	EveryHours int        `json:"everyHours,omitzero"`
 	Minute     *int       `json:"minute,omitempty"`
-	Every      int        `json:"every,omitempty"`
+	Every      int        `json:"every,omitzero"`
 	Start      *time.Time `json:"start,omitempty"`
 }
 

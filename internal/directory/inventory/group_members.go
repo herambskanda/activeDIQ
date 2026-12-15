@@ -40,12 +40,17 @@ type GroupMembers struct {
 	// no member is listed and nothing is claimed.
 	Listed                      bool
 	DirectCount, EffectiveCount int
-	Items                       []GroupMember
-	More                        bool
-	Ambiguous                   bool
+	// DirectPartial and EffectivePartial: the count is a lower bound, never exact. The group (or, for the
+	// effective count, a nested group the caller may see) has members outside the inventory, or its nesting is
+	// deeper than 128 levels.
+	DirectPartial, EffectivePartial bool
+	Items                           []GroupMember
+	More                            bool
+	Ambiguous                       bool
 }
 
-var groupCountCols = []report.ColumnID{"connection_id", "direct_members", "effective_members", "membership_listing", "observed_at"}
+var groupCountCols = []report.ColumnID{"connection_id", "direct_members", "effective_members", "membership_listing", "observed_at",
+	"includes_members_outside_inventory", "nesting_cut"}
 
 var groupMemberCols = []report.ColumnID{"member_guid", "member_name", "member_kind", "member_enabled", "via_path"}
 
@@ -83,6 +88,13 @@ func (r *ObjectReader) ReadGroupMembers(ctx context.Context, tx store.Tx, tid te
 		return out, nil
 	}
 	out.Listed, out.DirectCount, out.EffectiveCount = true, int(direct.Int()), int(effective.Int())
+	out.DirectPartial = isTrue(g.Cells[5])
+	out.EffectivePartial = out.DirectPartial || isTrue(g.Cells[6])
+	if !out.EffectivePartial {
+		if out.EffectivePartial, err = r.nestedOutsideInventory(ctx, tx, scope, now, req.Object, cid); err != nil {
+			return GroupMembers{}, err
+		}
+	}
 
 	edges := []report.Value{report.EnumV("direct"), report.EnumV("primary_group")}
 	if req.Effective {
@@ -108,6 +120,37 @@ func (r *ObjectReader) ReadGroupMembers(ctx context.Context, tx store.Tx, tid te
 		out.Items = append(out.Items, memberFromRow(row))
 	}
 	return out, nil
+}
+
+func isTrue(c report.Cell) bool { return c.Kind() == report.CellBool && c.Bool() }
+
+// nestedOutsideInventory says whether a group nested in this one, and in the caller's scope, has members outside
+// the inventory. More nested groups than one filter takes is answered true: a lower bound is never wrong.
+func (r *ObjectReader) nestedOutsideInventory(ctx context.Context, tx store.Tx, scope authz.ReadScope, now time.Time,
+	group, connection authz.ObjectID) (bool, error) {
+	conn := report.Cmp{Column: "connection_id", Op: report.OpEq, Value: report.GUIDV(connection)}
+	nested, err := execDataset(ctx, tx, scope, now, r.members, "group-members-nested", []report.ColumnID{"member_guid"}, []report.Expr{
+		report.Cmp{Column: "group_guid", Op: report.OpEq, Value: report.GUIDV(group)}, conn,
+		report.Cmp{Column: "edge_kind", Op: report.OpIn, Values: []report.Value{report.EnumV("direct"), report.EnumV("nested")}},
+		report.Cmp{Column: "member_kind", Op: report.OpEq, Value: report.EnumV("group")},
+	}, []report.SortKey{{Column: "member_guid", Dir: report.Asc}}, report.MaxInValues+1)
+	if err != nil || len(nested) == 0 {
+		return false, err
+	}
+	if len(nested) > report.MaxInValues {
+		return true, nil
+	}
+	ids := make([]report.Value, 0, len(nested))
+	for _, row := range nested {
+		if c := row.Cells[0]; c.Kind() == report.CellGUID {
+			ids = append(ids, report.GUIDV(c.GUID()))
+		}
+	}
+	rows, err := execDataset(ctx, tx, scope, now, r.byKind[ObjectKindGroups], "group-members-nested-outside", []report.ColumnID{"object_guid"},
+		[]report.Expr{conn, report.Cmp{Column: "object_guid", Op: report.OpIn, Values: ids},
+			report.Cmp{Column: "includes_members_outside_inventory", Op: report.OpEq, Value: report.BoolV(true)}},
+		[]report.SortKey{{Column: "object_guid", Dir: report.Asc}}, 1)
+	return len(rows) > 0, err
 }
 
 // memberFromRow reads one row in groupMemberCols order.

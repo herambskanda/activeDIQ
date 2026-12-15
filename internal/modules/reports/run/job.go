@@ -209,7 +209,8 @@ func (s *Service) execute(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, 
 		if err != nil || pd == nil {
 			return err
 		}
-		return s.readDCs(ctx, jt, r, attempt, def, q, cols, colIDs, pd, fr)
+		// The per-DC reader routes under the tenant of ctx, which a job's context does not carry.
+		return s.readDCs(authority.WithTenant(ctx, tid.String()), jt, r, attempt, def, q, cols, colIDs, pd, fr)
 	}
 }
 

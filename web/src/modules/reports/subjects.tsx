@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { api } from "../../api/client";
+import { objectName } from "../../app/object-name";
 import { Button, ObjectPicker, type PickerObject } from "../../ds/components";
 import { type ApiClient, searchSubjects } from "./api";
 import { t } from "./messages";
@@ -49,7 +50,7 @@ export function SubjectPicker({
             more: r.more,
             items: r.items.map((h) => ({
               id: h.objectId,
-              name: h.displayName,
+              name: objectName(h),
               identifier: [h.samAccountName, h.userPrincipalName ?? h.mail]
                 .filter(Boolean)
                 .join(" · "),
