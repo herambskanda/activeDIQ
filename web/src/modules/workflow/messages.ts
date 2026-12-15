@@ -45,6 +45,7 @@ export const catalogue = defineCatalogue("workflow", {
   colBy: "Requested by",
   colRaised: "Submitted",
   pageInfo: "{n, plural, one {# request} other {# requests}} on this page",
+  itemsPageInfo: "{n, plural, one {# item} other {# items}} on this page",
   firstPage: "First page",
   nextPage: "Next page",
 
@@ -81,7 +82,7 @@ export const catalogue = defineCatalogue("workflow", {
   stateClosed: "Closed",
 
   crumbsLabel: "Breadcrumb",
-  raisedBy: "raised {at} by {by}",
+  raisedBy: "Raised {at} by {by}",
   validUntil: "Plan valid until {at}",
   planOpenTitle: "What will happen if approved",
   planOpenSub:

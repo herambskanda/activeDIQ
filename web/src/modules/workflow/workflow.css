@@ -166,3 +166,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* A wide plan table scrolls inside its card on a narrow screen instead of being clipped. */
+.wf-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}

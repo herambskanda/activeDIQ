@@ -194,7 +194,7 @@ function ListBody({
     {
       key: "action",
       header: t("colWhat"),
-      width: 36,
+      width: 44,
       cell: (r) => (
         <>
           <Link to={requestPath(r.requestId)}>{r.actionName}</Link>
@@ -208,17 +208,22 @@ function ListBody({
       header: t("colItems"),
       mono: true,
       align: "end",
-      width: 10,
+      width: 8,
       cell: (r) => r.itemCount,
     },
     {
       key: "state",
       header: t("colState"),
-      width: 24,
+      width: 22,
       cell: (r) => <StateChip state={r.state} />,
     },
-    { key: "by", header: t("colBy"), cell: (r) => r.requester.displayName },
-    { key: "submitted", header: t("colRaised"), cell: (r) => formatDateTime(r.submittedAt) },
+    { key: "by", header: t("colBy"), width: 20, cell: (r) => r.requester.displayName },
+    {
+      key: "submitted",
+      header: t("colRaised"),
+      width: 28,
+      cell: (r) => formatDateTime(r.submittedAt),
+    },
   ];
   return (
     <>

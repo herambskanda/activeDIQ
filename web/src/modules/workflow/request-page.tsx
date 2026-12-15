@@ -377,14 +377,16 @@ function ObjectsCard({ detail: d }: { readonly detail: RequestDetail }) {
       )}
       {items.state.status === "ready" && (
         <>
-          <Table
-            caption={t("objectsCaption")}
-            columns={columns}
-            rows={items.state.value.items}
-            rowKey={(r) => String(r.index)}
-          />
+          <div className="wf-scroll">
+            <Table
+              caption={t("objectsCaption")}
+              columns={columns}
+              rows={items.state.value.items}
+              rowKey={(r) => String(r.index)}
+            />
+          </div>
           <nav className="wf-pager" aria-label={t("objectsCaption")}>
-            <span>{t("pageInfo", { n: items.state.value.items.length })}</span>
+            <span>{t("itemsPageInfo", { n: items.state.value.items.length })}</span>
             <div className="wf-pager__btns">
               {cursor !== "" && <Button onClick={() => go("")}>{t("firstPage")}</Button>}
               {items.state.value.nextCursor !== null && (
