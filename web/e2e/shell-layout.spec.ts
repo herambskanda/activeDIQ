@@ -132,7 +132,7 @@ test("the collapsed menu's Settings flyout stays on screen", async ({ page }) =>
   await page.goto("/directory/users");
   await page.getByRole("button", { name: "Settings" }).click();
   const panel = page.getByRole("dialog", { name: "Settings" });
-  await expect(panel.getByRole("link", { name: "Notifications" })).toBeVisible();
+  await expect(panel.getByRole("link", { name: "Mail settings" })).toBeVisible();
   for (const link of await panel.getByRole("link").all()) {
     await expect(link).toBeInViewport({ ratio: 1 });
   }

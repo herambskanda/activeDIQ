@@ -195,7 +195,7 @@
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto;
   grid-template-areas: "name aka run";
   gap: var(--diq-space-3);
-  align-items: center;
+  align-items: start;
   padding: var(--diq-space-3) 0;
   border-top: var(--diq-border) solid var(--diq-line);
 }
@@ -219,9 +219,10 @@
 .rp-lib__aka {
   color: var(--diq-text-3);
   font-size: var(--diq-text-cap);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+.rp-lib__desc {
+  max-inline-size: 70ch;
 }
 .rp-lib__aka {
   grid-area: aka;
@@ -235,10 +236,6 @@
     grid-template-areas:
       "name run"
       "aka aka";
-  }
-  .rp-lib__desc,
-  .rp-lib__aka {
-    white-space: normal;
   }
 }
 

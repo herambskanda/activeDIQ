@@ -930,7 +930,9 @@ describe("T-1101 AC 2: request count and stale answers", () => {
     await typeQuery("");
     await act(async () => r.resolve?.(answer("First Person")));
     expect(document.body.textContent).not.toContain("First Person");
-    expect(document.body.querySelector('[role="option"]')).toBeNull();
+    // The empty palette offers pages, never the answer that came late.
+    const rows = [...document.body.querySelectorAll('[role="option"]')];
+    expect(rows.every((o) => o.textContent?.startsWith("Page"))).toBe(true);
   });
 
   it("ignores a late failure after the input was cleared", async () => {

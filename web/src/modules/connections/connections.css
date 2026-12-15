@@ -28,6 +28,10 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+.cn-shortid {
+  color: var(--diq-text-3);
+  cursor: help;
+}
 .cn-form {
   display: flex;
   flex-direction: column;

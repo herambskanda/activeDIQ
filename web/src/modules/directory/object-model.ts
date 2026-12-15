@@ -4,6 +4,7 @@
 import { ApiError } from "../../api/client";
 import type { components } from "../../api/schema.gen";
 import { formatDateTime } from "../../app/i18n";
+import { objectName } from "../../app/object-name";
 import { t } from "./messages";
 import type { Failure } from "./search-model";
 
@@ -265,8 +266,15 @@ export function attributeRows(kind: ObjectUrlKind, o: DirectoryObject): readonly
   }
 }
 
-/** The line under the name: the kind, then what tells this object apart. */
-export function identityLine(kind: ObjectUrlKind, o: DirectoryObject): string {
+/**
+ * The line under the name: the kind, then what tells this object apart. A fact that only repeats
+ * the name shown above it (an account name equal to the display name) is left out.
+ */
+export function identityLine(
+  kind: ObjectUrlKind,
+  o: DirectoryObject,
+  name: string = objectName(o),
+): string {
   const parts: Record<ObjectUrlKind, readonly (string | undefined)[]> = {
     users: [t("objTypeUser"), o.samAccountName, o.upn ?? o.mail],
     groups: [
@@ -278,7 +286,10 @@ export function identityLine(kind: ObjectUrlKind, o: DirectoryObject): string {
     computers: [t("objTypeComputer"), o.samAccountName, o.operatingSystem],
     contacts: [t("objTypeContact"), o.mail, o.company],
   };
-  return parts[kind].filter((x) => x !== undefined && x !== "").join(" · ");
+  const shown = name.trim().toLowerCase();
+  return parts[kind]
+    .filter((x) => x !== undefined && x !== "" && x.trim().toLowerCase() !== shown)
+    .join(" · ");
 }
 
 /** Up to two initials of a name, for the avatar: the first letters of its first two words. */

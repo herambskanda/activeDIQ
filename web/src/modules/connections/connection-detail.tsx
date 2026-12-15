@@ -101,6 +101,20 @@ export function ConnectionDetail({
   );
 }
 
+/**
+ * A long identifier, kept reachable but quiet: the first eight characters, muted, with the whole
+ * value in a tooltip and for a screen reader.
+ */
+function ShortId({ value }: { readonly value: string }) {
+  const short = value.length > 8 ? `${value.slice(0, 8)}…` : value;
+  return (
+    <span className="diq-mono cn-shortid" title={value}>
+      <span aria-hidden="true">{short}</span>
+      <span className="diq-sr-only">{value}</span>
+    </span>
+  );
+}
+
 function Facts({
   connection: c,
   health,
@@ -124,9 +138,17 @@ function Facts({
             </>
           )}
           <dt>{t("factIdentity")}</dt>
-          <dd className="diq-mono">{c.directoryIdentity ?? t("identityUnread")}</dd>
+          <dd>
+            {c.directoryIdentity === null || c.directoryIdentity === undefined ? (
+              t("identityUnread")
+            ) : (
+              <ShortId value={c.directoryIdentity} />
+            )}
+          </dd>
           <dt>{t("factCredential")}</dt>
-          <dd className="diq-mono">{c.credentialId}</dd>
+          <dd>
+            <ShortId value={c.credentialId} />
+          </dd>
           <dt>{t("factVerified")}</dt>
           <dd className="diq-mono">
             {c.verifiedAt === null ? t("neverVerified") : formatDateTime(c.verifiedAt)}

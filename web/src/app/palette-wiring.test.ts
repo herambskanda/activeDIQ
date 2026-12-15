@@ -16,6 +16,7 @@ import {
   looksLikeRecoveryPasswordPrefix,
   showAllHref,
   mapHitToPaletteItem,
+  suggestedPages,
   mapStatusChip,
   matchPages,
   RECOVERY_PASSWORD_MESSAGE,
@@ -370,6 +371,43 @@ describe("palette-wiring: mapHitToPaletteItem", () => {
     expect(item.dn).toBe("CN=Priya Raman,OU=Staff,DC=corp,DC=example,DC=test");
     expect(item.domain).toBe("corp.example.test");
     expect(item.chips).toEqual([{ tone: "warn", label: "Locked 09:12" }]);
+  });
+
+  it("does not show the DN or the account name again when the name already is it", () => {
+    const dn = "CN=Ghost,OU=Staff,DC=corp,DC=example,DC=test";
+    const noName = mapHitToPaletteItem({
+      objectId: "00000000-0000-4000-8000-000000000002",
+      type: "groups",
+      displayName: "",
+      distinguishedName: dn,
+      matchClass: "prefix",
+      highlights: [],
+    } as unknown as DirectorySearchHit);
+    expect(noName.name).toBe(dn);
+    expect(noName.dn).toBeUndefined();
+    const same = mapHitToPaletteItem({
+      objectId: "00000000-0000-4000-8000-000000000003",
+      type: "groups",
+      displayName: "Domain Admins",
+      samAccountName: "Domain Admins",
+      matchClass: "prefix",
+      highlights: [],
+    } as unknown as DirectorySearchHit);
+    expect(same.identifier).toBeUndefined();
+  });
+});
+
+describe("palette-wiring: suggestedPages", () => {
+  it("offers the registered pages whose route exists, and nothing when none does", () => {
+    const routes: RouteSpec[] = [{ path: "/reports", component: () => null }];
+    const entries: PaletteEntry[] = [
+      { id: "a", label: "Reports", keywords: [], route: "/reports" },
+      { id: "b", label: "Gone", keywords: [], route: "/gone" },
+    ];
+    expect(suggestedPages(entries, routes)).toEqual([
+      { id: "pages", label: "Pages", items: [{ id: "page:a", typeTag: "Page", name: "Reports" }] },
+    ]);
+    expect(suggestedPages(entries, [])).toEqual([]);
   });
 });
 

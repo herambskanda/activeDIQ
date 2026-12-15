@@ -18,7 +18,7 @@ type State =
 const securityName = (s: string) =>
   s === "starttls" ? t("securityStarttls") : s === "tls" ? t("securityTls") : t("securityNone");
 
-/** Settings > Notifications > Mail: the SMTP relay and the internal recipient domains. */
+/** Settings > Mail settings: the SMTP relay and the internal recipient domains. */
 export function MailSettingsPage({ client = api }: { readonly client?: ApiClient }) {
   const [state, setState] = useState<State>({ status: "loading" });
   const [generation, setGeneration] = useState(0);
@@ -142,11 +142,7 @@ export function MailSettingsPage({ client = api }: { readonly client?: ApiClient
         subtitle={t("sub")}
         breadcrumb={{
           label: t("breadcrumb"),
-          items: [
-            { label: t("crumbSettings") },
-            { label: t("crumbNotifications") },
-            { label: t("crumbMail") },
-          ],
+          items: [{ label: t("crumbSettings") }, { label: t("crumbMail") }],
         }}
         // The empty state carries its own primary action, so there is never a second one here.
         {...(canEdit && relay !== undefined

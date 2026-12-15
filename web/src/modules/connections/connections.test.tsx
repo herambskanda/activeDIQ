@@ -357,4 +357,16 @@ describe("detail", () => {
     expect(text()).toContain("Not read yet");
     expect(calls.map((c) => c.key)).not.toContain("GET /connections/health");
   });
+
+  it("shows the credential reference short and muted, with the whole value kept", async () => {
+    answers["GET /auth/session"] = { body: { permissions: [] } };
+    answers[`GET /connections/${ID}`] = { body: connection() };
+    await show(<ConnectionDetail id={ID} client={client} />);
+    const short = document.querySelector<HTMLElement>(".cn-shortid");
+    expect(short?.getAttribute("title")).toBe("22222222-2222-4222-8222-222222222222");
+    expect(short?.querySelector("[aria-hidden]")?.textContent).toBe("22222222…");
+    expect(short?.querySelector(".diq-sr-only")?.textContent).toBe(
+      "22222222-2222-4222-8222-222222222222",
+    );
+  });
 });

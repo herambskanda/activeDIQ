@@ -46,6 +46,7 @@ import {
   RECOVERY_PASSWORD_MESSAGE,
   SEARCH_DEBOUNCE_MS,
   showAllHref,
+  suggestedPages,
 } from "./palette-wiring";
 
 /** Where the console opens when the address names no screen. */
@@ -325,7 +326,7 @@ export function Shell({
     const trimmed = query.trim();
     if (trimmed === "") {
       setStatus("idle");
-      setGroups([]);
+      setGroups(suggestedPages(registeredPalette, routes));
       setNotice(undefined);
       return;
     }

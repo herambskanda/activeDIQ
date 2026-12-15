@@ -226,9 +226,7 @@ export function ImportPage({ client = api }: { readonly client?: ApiClient }) {
           ? { actions: pick(t("uploadAnother")) }
           : {})}
       />
-      <p className="mg-sample">
-        <Chip tone="muted">{t("sampleLabel")}</Chip>
-      </p>
+      <p className="diq-hint mg-sample">{t("sampleLabel")}</p>
       {may === true && (
         <input
           ref={input}

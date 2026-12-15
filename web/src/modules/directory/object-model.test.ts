@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ApiError } from "../../api/client";
 import {
+  identityLine,
   initialsOf,
   memberHref,
   objectFailureOf,
@@ -135,5 +136,29 @@ describe("initialsOf", () => {
     expect(initialsOf("Pat Example")).toBe("PE");
     expect(initialsOf("administrator")).toBe("A");
     expect(initialsOf("")).toBe("");
+  });
+});
+
+describe("identityLine", () => {
+  const base = { objectGuid: GUID, dn: "CN=x", displayName: "" } as never;
+  it("leaves out a fact that only repeats the name", () => {
+    const user = {
+      ...(base as object),
+      displayName: "Administrator",
+      samAccountName: "Administrator",
+    };
+    expect(identityLine("users", user as never)).toBe("User");
+    const group = {
+      ...(base as object),
+      displayName: "Domain Admins",
+      samAccountName: "Domain Admins",
+      groupScope: "global",
+      groupType: "security",
+    };
+    expect(identityLine("groups", group as never)).toBe("Group · Global · Security");
+  });
+  it("keeps an account name that differs from the name", () => {
+    const user = { ...(base as object), displayName: "Ada Lovelace", samAccountName: "ada" };
+    expect(identityLine("users", user as never)).toBe("User · ada");
   });
 });

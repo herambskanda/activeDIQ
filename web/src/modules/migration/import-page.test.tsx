@@ -94,7 +94,9 @@ describe("import page", () => {
 
   it("starts empty with the sample label and a file button", async () => {
     await render(() => problem(500));
-    expect(text()).toContain("Sample file based on ManageEngine documentation");
+    expect(text()).toContain(
+      "The checks are based on the columns ManageEngine documents for its user export.",
+    );
     expect(button("Choose a CSV file")).toBeDefined();
     expect(sent).toHaveLength(0);
   });

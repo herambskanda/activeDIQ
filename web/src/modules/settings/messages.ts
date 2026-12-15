@@ -1,11 +1,10 @@
 import { defineCatalogue, translator } from "../../app/i18n";
 
 export const catalogue = defineCatalogue("settings", {
-  navMail: "Notifications",
+  navMail: "Mail settings",
   paletteMail: "Mail settings",
   crumbSettings: "Settings",
-  crumbNotifications: "Notifications",
-  crumbMail: "Mail",
+  crumbMail: "Mail settings",
   title: "Mail settings",
   sub: "The mail server that sends reports and security alerts.",
   breadcrumb: "Breadcrumb",
