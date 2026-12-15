@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,9 +86,17 @@ func (e *routesEnv) verified(t *testing.T, n int) string {
 	return id
 }
 
+// rootsKeys numbers the Idempotency-Keys of put: each call is a new request.
+var rootsKeys atomic.Int64
+
 func (e *routesEnv) put(t *testing.T, id string, roots ...string) routesAnswer {
 	t.Helper()
-	return e.do(t, "PUT", "/"+id+"/managed-roots", routesKey(900), rootsBody(roots...))
+	return e.putKey(t, id, routesKey(10000+int(rootsKeys.Add(1))), roots...)
+}
+
+func (e *routesEnv) putKey(t *testing.T, id, key string, roots ...string) routesAnswer {
+	t.Helper()
+	return e.do(t, "PUT", "/"+id+"/managed-roots", key, rootsBody(roots...))
 }
 
 func (e *routesEnv) stored(t *testing.T, id string) []string {
@@ -203,6 +212,32 @@ func TestManagedRootsRouteStoresAuditsAndVerifies(t *testing.T) {
 		}
 		if read := e.do(t, "GET", "/"+id+"/managed-roots", "", "").want(t, 200); !strings.Contains(read.raw, rootsOU2) {
 			t.Fatalf("read: %s", read.raw)
+		}
+	})
+}
+
+// A late repeat of an accepted PUT writes nothing: it cannot restore roots removed since.
+func TestManagedRootsReplayWritesNothing(t *testing.T) {
+	routesRun(t, func(t *testing.T, e *routesEnv) {
+		id := e.verified(t, 1)
+		key := routesKey(901)
+		first := e.putKey(t, id, key, rootsOU1).want(t, 200)
+		e.put(t, id).want(t, 200)
+		probed, events, calls := len(e.probe.probed), len(e.rootEvents()), e.conn.calls
+		again := e.putKey(t, id, key, strings.ToUpper(rootsOU1)).want(t, 200)
+		if again.op != first.op || again.body["verificationStarted"] != false || len(e.stored(t, id)) != 0 {
+			t.Fatalf("replay: %s, stored %v", again.raw, e.stored(t, id))
+		}
+		wantProblem(t, e.putKey(t, id, key, rootsOU2), 422, "idempotency-key-reuse")
+		if len(e.stored(t, id)) != 0 || len(e.probe.probed) != probed || len(e.rootEvents()) != events || e.conn.calls != calls {
+			t.Fatalf("a replay acted: stored %v, probed %v", e.stored(t, id), e.probe.probed[probed:])
+		}
+		// A repeat of a held request answers with the held operation.
+		e.gate.hold = true
+		held := e.putKey(t, id, routesKey(902), rootsOU2).want(t, 202)
+		e.gate.hold = false
+		if repeat := e.putKey(t, id, routesKey(902), rootsOU2).want(t, 202); repeat.op != held.op || len(e.stored(t, id)) != 0 {
+			t.Fatalf("held replay: %s", repeat.raw)
 		}
 	})
 }

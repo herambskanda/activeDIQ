@@ -641,7 +641,9 @@ paths:
         managed-roots-probe-unavailable. A verification starts after the change; until it completes the write families read not_checked.
         The same set again changes nothing. There is no undo (the previous roots cannot be checked by an undo): set them again instead.
         A held change (202) is refused when it is approved, because the approval carries no live reads, and nothing is stored.
-        The Idempotency-Key is required of every write; the operation ID is new for each request.
+        The operation ID comes from the Idempotency-Key: a repeat of an accepted request is answered from the
+        first and writes nothing, so a late retry cannot restore removed roots. The same key with another set answers 422
+        idempotency-key-reuse. A refused request records nothing and runs again.
       x-permission: connections.manage
       x-activediq-action: connections.managedroots.update
       x-activediq-stability: preview

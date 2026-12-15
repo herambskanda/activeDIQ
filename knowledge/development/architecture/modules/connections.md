@@ -46,6 +46,7 @@ The subtrees, by objectGUID, activeDIQ may write in. A root widens what the prod
 
 - **One writer.** `directory/connection.Store.ReplaceManagedRoots` takes a `step.Step`; only the Action calls it.
 - **Probe, then plan.** The PUT and preview handlers read every root with `ProbeRoots` outside any transaction (the connector source opens its own). The results travel on the context, bound to tenant, connection and set, never in the Action input. Plan refuses a root without a result.
+- **Replay:** the PUT's operation ID comes from the `Idempotency-Key`. A repeat of an accepted request is answered from that operation and writes nothing; another set under the same key is 422. A refused request records no operation, so its repeat runs again.
 - **Refused:** unknown, Tier-0, not an OU or container, unreadable, more than 64 roots, a connection that is not a live AD forest, or a stored set that changed since the plan.
 - **After the commit** a verification starts. Until it completes the write families read `not_checked`.
 - **Step-up:** the host asks it on every `connections.manage` route, so preview and undo need it too.

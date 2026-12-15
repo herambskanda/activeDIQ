@@ -4,6 +4,7 @@ import (
 	"context"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"slices"
 
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
@@ -41,7 +42,8 @@ func (h *AttestHandlers) GetConnectionManagedRoots(ctx context.Context, in api.G
 }
 
 // SetConnectionManagedRoots implements api.Handlers. The roots are read from the directory here,
-// outside any transaction, then the Action writes them (ADR-0005 rule 10).
+// outside any transaction, then the Action writes them (ADR-0005 rule 10). The operation ID comes from
+// the Idempotency-Key, so a late repeat of an accepted request cannot write its old set again.
 func (h *AttestHandlers) SetConnectionManagedRoots(ctx context.Context, in api.SetConnectionManagedRootsInput) (api.SetConnectionManagedRootsOutput, error) {
 	tid, chain, sid, err := sessionRequest(ctx)
 	if err != nil {
@@ -61,18 +63,22 @@ func (h *AttestHandlers) SetConnectionManagedRoots(ctx context.Context, in api.S
 	if !fresh {
 		return nil, apitypes.StepUpRequired("")
 	}
+	op := step.OperationID(deriveID("managedroots", tid, chain.Requester.ID, string(c.ID), in.IdempotencyKey))
+	if out, done, err := h.replayManagedRoots(ctx, tid, c.ID, op, in.Body); done {
+		return out, err
+	}
 	req, pctx, err := h.managedRootsRequest(ctx, tid, chain, c, in.Body)
 	if err != nil {
 		return nil, err
 	}
-	op, err := opapi.NewID()
-	if err != nil {
-		return nil, h.fail("set managed roots", err)
-	}
 	// Fresh was checked above.
-	req.Operation, req.FreshStepUp = step.OperationID(op), true
+	req.Operation, req.FreshStepUp = op, true
 	res, err := h.Runner.SubmitStore(pctx, req)
 	if err != nil {
+		// A concurrent request with the same key may have won: it is read from its operation.
+		if out, done, rerr := h.replayManagedRoots(ctx, tid, c.ID, op, in.Body); done {
+			return out, rerr
+		}
 		return nil, h.rootProblem("set managed roots", err)
 	}
 	if res.Held {
@@ -88,6 +94,42 @@ func (h *AttestHandlers) SetConnectionManagedRoots(ctx context.Context, in api.S
 		return nil, err
 	}
 	return api.SetConnectionManagedRoots200{Body: v, ActiveDiqOperationID: string(res.Operation)}, nil
+}
+
+// replayManagedRoots answers from the operation an earlier request with this key recorded, and writes
+// nothing. A request that was refused recorded none, so it runs again.
+func (h *AttestHandlers) replayManagedRoots(ctx context.Context, tid tenant.ID, id connection.ID, op step.OperationID, body api.ConnectionManagedRootsSet) (api.SetConnectionManagedRootsOutput, bool, error) {
+	st, err := h.Runner.StatusOf(ctx, tid, string(op))
+	if errors.Is(err, operation.ErrNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, true, h.fail("set managed roots", err)
+	}
+	var was ManagedRootsInput
+	if err := jsonv2.Unmarshal(st.Input, &was); err != nil {
+		return nil, true, h.fail("set managed roots", err)
+	}
+	before, err := connection.CanonRoots(was.Roots)
+	if err != nil {
+		return nil, true, h.fail("set managed roots", err)
+	}
+	now, err := connection.CanonRoots(rootGUIDs(body))
+	if err != nil || !slices.Equal(before, now) {
+		return nil, true, apitypes.IdempotencyKeyReuse("")
+	}
+	if st.State != operation.OpSucceeded && st.State != operation.OpNoChange {
+		ref, err := opapi.RefOf(operation.Result{Operation: op, Action: UpdateManagedRootsActionID, State: st.State, Hold: st.Hold})
+		if err != nil {
+			return nil, true, err
+		}
+		return api.SetConnectionManagedRoots202{Body: ref, ActiveDiqOperationID: ref.ID.String()}, true, nil
+	}
+	v, err := h.viewManagedRoots(ctx, tid, id, false)
+	if err != nil {
+		return nil, true, err
+	}
+	return api.SetConnectionManagedRoots200{Body: v, ActiveDiqOperationID: string(op)}, true, nil
 }
 
 // PreviewSetConnectionManagedRoots implements api.Handlers. It reads every root as the write does and
@@ -167,16 +209,21 @@ func (h *AttestHandlers) freshCaller(ctx context.Context) (tenant.ID, authority.
 
 // managedRootsRequest builds the Action request and the context that carries the live root reads.
 func (h *AttestHandlers) managedRootsRequest(ctx context.Context, tid tenant.ID, chain authority.Chain, c connection.Connection, body api.ConnectionManagedRootsSet) (operation.Request, context.Context, error) {
-	roots := make([]string, 0, len(body.Roots))
-	for _, r := range body.Roots {
-		roots = append(roots, r.String())
-	}
+	roots := rootGUIDs(body)
 	raw, err := jsonv2.Marshal(ManagedRootsInput{ConnectionID: string(c.ID), Roots: roots})
 	if err != nil {
 		return operation.Request{}, nil, h.fail("managed roots", err)
 	}
 	return operation.Request{Tenant: tid, Actor: chain, Action: UpdateManagedRootsActionID, Input: raw},
 		ProbeRoots(ctx, h.Roots, tid, c, roots), nil
+}
+
+func rootGUIDs(body api.ConnectionManagedRootsSet) []string {
+	roots := make([]string, 0, len(body.Roots))
+	for _, r := range body.Roots {
+		roots = append(roots, r.String())
+	}
+	return roots
 }
 
 // verifyAfterRoots starts the verification that follows a committed change. A failure does not undo

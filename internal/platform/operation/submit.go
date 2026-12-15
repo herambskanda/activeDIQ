@@ -877,8 +877,11 @@ type Status struct {
 	State     OperationState
 	PlanHash  string
 	Hold      HoldReason
-	Items     map[ItemState]int
-	Steps     map[StepState]int
+	// Input is what was submitted, empty for a SecretInput action. A route that derives the operation ID
+	// from its Idempotency-Key compares it, to tell a replay from a key used again.
+	Input Input
+	Items map[ItemState]int
+	Steps map[StepState]int
 }
 
 // StatusOf returns the persisted state of an operation.
@@ -890,7 +893,7 @@ func (r *Runner) StatusOf(ctx context.Context, t tenant.ID, opID string) (Status
 			return err
 		}
 		st = Status{Operation: step.OperationID(op.ID), State: op.State, PlanHash: op.PlanHash, Hold: op.Hold,
-			Items: map[ItemState]int{}, Steps: map[StepState]int{}}
+			Input: Input(op.Input), Items: map[ItemState]int{}, Steps: map[StepState]int{}}
 		rows, err := tx.Query(ctx, `SELECT state, count(*) FROM public.operation_items WHERE tenant_id = $1::uuid AND operation_id = $2::uuid GROUP BY state`, t.String(), opID)
 		if err != nil {
 			return err
