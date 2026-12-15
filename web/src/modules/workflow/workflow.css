@@ -1,0 +1,168 @@
+/* The workflow screens' layout. Tokens only; every control is a design-system component. */
+.wf-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-3);
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: var(--diq-space-4);
+}
+.wf-sub {
+  margin: var(--diq-space-1) 0 0;
+  color: var(--diq-text-2);
+}
+.wf-gap {
+  margin: var(--diq-space-4) 0;
+}
+.wf-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-3);
+  align-items: flex-end;
+  margin-bottom: var(--diq-space-3);
+}
+.wf-toolbar > * {
+  min-width: 0;
+}
+.wf-pager {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-3);
+  align-items: center;
+  justify-content: space-between;
+  margin-top: var(--diq-space-3);
+  color: var(--diq-text-2);
+}
+.wf-pager__btns {
+  display: flex;
+  gap: var(--diq-space-2);
+  align-items: center;
+}
+.wf-sortbtn {
+  all: unset;
+  cursor: pointer;
+}
+.wf-sub-line {
+  display: block;
+  color: var(--diq-text-3);
+  font-size: var(--diq-text-cap);
+}
+.wf-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-2);
+  margin: var(--diq-space-3) 0;
+}
+.wf-split {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--diq-space-5);
+}
+.wf-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--diq-space-5);
+  min-width: 0;
+}
+@media (max-width: 960px) {
+  .wf-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wf-stack--side {
+    order: -1;
+  }
+}
+.wf-card {
+  padding: var(--diq-space-4);
+  background: var(--diq-surface);
+  border: var(--diq-border) solid var(--diq-line);
+  border-radius: var(--diq-radius-2);
+  box-shadow: var(--diq-shadow-1);
+}
+.wf-card > h2 {
+  margin: 0 0 var(--diq-space-2);
+  font-size: var(--diq-text-section);
+}
+.wf-card > p {
+  margin: 0 0 var(--diq-space-3);
+  color: var(--diq-text-2);
+}
+.wf-impact {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--diq-space-2) var(--diq-space-4);
+  margin: 0;
+}
+.wf-impact dt {
+  color: var(--diq-text-2);
+  font-weight: var(--diq-weight-medium);
+}
+.wf-impact dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.wf-impact .wf-warn {
+  color: var(--diq-warn);
+}
+.wf-textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: calc(var(--diq-space-9) * 1);
+  resize: vertical;
+  padding: var(--diq-space-2) var(--diq-space-3);
+  font: inherit;
+}
+.wf-count {
+  display: block;
+  text-align: end;
+  color: var(--diq-text-3);
+  font-size: var(--diq-text-cap);
+}
+.wf-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-2);
+  margin-top: var(--diq-space-3);
+}
+.wf-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--diq-space-3);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.wf-timeline li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--diq-space-1);
+}
+.wf-needs-list {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.wf-needs-list li {
+  display: flex;
+  gap: var(--diq-space-3);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--diq-space-3) 0;
+  border-top: var(--diq-border) solid var(--diq-line);
+}
+.wf-needs-list li:first-child {
+  border-top: 0;
+}
+.wf-needs-list li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wf-clip {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
