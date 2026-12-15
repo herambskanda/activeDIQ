@@ -134,6 +134,7 @@ type AttestHandlers struct {
 	Inventory *inventory.Reader
 	Runner    *operation.Runner
 	StepUp    SessionStepUp
+	Roots     connection.RootProbe // the live root reads; nil refuses every new root
 }
 
 var _ api.Handlers = (*AttestHandlers)(nil)

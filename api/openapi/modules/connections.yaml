@@ -598,6 +598,271 @@ paths:
           $ref: shared/problems.yaml#/components/responses/RateLimited
         "500":
           $ref: shared/problems.yaml#/components/responses/Internal
+  /connections/{connectionId}/managed-roots:
+    get:
+      tags: [connections]
+      operationId: getConnectionManagedRoots
+      summary: Read the managed roots of a connection
+      description: >-
+        The subtrees, by objectGUID, activeDIQ may write in (M2b-F11). verificationStarted is false on a read.
+      x-permission: connections.read
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-002]
+      parameters:
+        - $ref: modules/connections.yaml#/components/parameters/ConnectionId
+      responses:
+        "200":
+          description: The stored set
+          content:
+            application/json:
+              schema:
+                $ref: modules/connections.yaml#/components/schemas/ConnectionManagedRoots
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+    put:
+      tags: [connections]
+      operationId: setConnectionManagedRoots
+      summary: Replace the managed roots of a connection
+      description: >-
+        Replaces the set, as the Action connections.managedroots.update (ADR-0005 rule 10). An empty list clears it. A root widens what the
+        product may write and never grants a right, so this needs a fresh step-up (401 step-up-required). Every root is read live from the
+        directory before anything is written: an unknown object, a Tier-0 object, one that is not an organisational unit or a container, or
+        a read that fails, refuses the whole request and nothing changes. A connection that has never been verified answers 503
+        managed-roots-probe-unavailable. A verification starts after the change; until it completes the write families read not_checked.
+        The same set again changes nothing. There is no undo (the previous roots cannot be checked by an undo): set them again instead.
+        A held change (202) is refused when it is approved, because the approval carries no live reads, and nothing is stored.
+        The Idempotency-Key is required of every write; the operation ID is new for each request.
+      x-permission: connections.manage
+      x-activediq-action: connections.managedroots.update
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 65536
+      x-activediq-parity: [ADM-002]
+      parameters:
+        - $ref: modules/connections.yaml#/components/parameters/ConnectionId
+        - $ref: modules/connections.yaml#/components/parameters/ConnectionIdempotencyKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: modules/connections.yaml#/components/schemas/ConnectionManagedRootsSet
+      responses:
+        "200":
+          description: The set as stored
+          headers:
+            ActiveDIQ-Operation-Id:
+              required: true
+              description: The operation that made this change.
+              schema:
+                type: string
+                format: uuid
+                maxLength: 36
+          content:
+            application/json:
+              schema:
+                $ref: modules/connections.yaml#/components/schemas/ConnectionManagedRoots
+        "202":
+          description: Held for approval (ADR-0005 rule 8); nothing changed
+          headers:
+            ActiveDIQ-Operation-Id:
+              required: true
+              description: The held operation.
+              schema:
+                type: string
+                format: uuid
+                maxLength: 36
+          content:
+            application/json:
+              schema:
+                $ref: shared/operation.yaml#/components/schemas/OperationRef
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/StepUpRequired
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/ManagedRootNotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "415":
+          $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "422":
+          $ref: shared/problems.yaml#/components/responses/ManagedRootTier0
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+        "503":
+          $ref: shared/problems.yaml#/components/responses/ManagedRootsProbeUnavailable
+  /connections/{connectionId}/previews/update:
+    post:
+      tags: [connections]
+      operationId: previewSetConnectionManagedRoots
+      summary: Preview replacing the managed roots
+      description: >-
+        The dry run of setConnectionManagedRoots: it reads every root live and plans the change. A refusal is a 200 with outcome refused
+        and blocked[].code (root_not_found, root_tier0, root_not_container). It writes, persists and audits nothing.
+      x-permission: connections.manage
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+        maxBodyBytes: 65536
+      x-activediq-parity: [ADM-002]
+      parameters:
+        - $ref: modules/connections.yaml#/components/parameters/ConnectionId
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: modules/connections.yaml#/components/schemas/ConnectionManagedRootsSet
+      responses:
+        "200":
+          description: The preview
+          content:
+            application/json:
+              schema:
+                $ref: shared/operation.yaml#/components/schemas/OperationPreview
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/StepUpRequired
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "415":
+          $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "422":
+          $ref: shared/problems.yaml#/components/responses/ManagedRootTier0
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+        "503":
+          $ref: shared/problems.yaml#/components/responses/ManagedRootsProbeUnavailable
+  /connections/operations/{operationId}/previews/undo:
+    post:
+      tags: [connections]
+      operationId: previewUndoManagedRootsOperation
+      summary: Preview undoing a managed roots change
+      description: >-
+        The undo preview of the connections.managedroots family (ADR-0004 rule 14). The change is irreversible, so it answers 409
+        operation-not-undoable with errors[].code irreversible. 404 when the operation is unknown or of another family.
+      x-permission: connections.manage
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-002]
+      parameters:
+        - $ref: shared/operation.yaml#/components/parameters/OperationId
+      responses:
+        "200":
+          description: The preview of the undo
+          content:
+            application/json:
+              schema:
+                $ref: shared/operation.yaml#/components/schemas/OperationPreview
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/OperationNotUndoable
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+  /connections/operations/{operationId}/undo:
+    post:
+      tags: [connections]
+      operationId: undoManagedRootsOperation
+      summary: Undo a managed roots change
+      description: >-
+        The undo of the connections.managedroots family (ADR-0004 rule 14). The change is irreversible, so it answers 409
+        operation-not-undoable with errors[].code irreversible and nothing changes; set the roots again instead.
+      x-permission: connections.manage
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 32768
+      x-activediq-parity: [ADM-002]
+      parameters:
+        - $ref: shared/operation.yaml#/components/parameters/OperationId
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: shared/operation.yaml#/components/schemas/OperationUndoRequest
+      responses:
+        "200":
+          description: The undo operation
+          headers:
+            ActiveDIQ-Operation-Id:
+              required: true
+              description: The undo operation.
+              schema:
+                type: string
+                format: uuid
+                maxLength: 36
+          content:
+            application/json:
+              schema:
+                $ref: shared/operation.yaml#/components/schemas/OperationRef
+        "202":
+          description: The undo is held for approval
+          headers:
+            ActiveDIQ-Operation-Id:
+              required: true
+              description: The held undo operation.
+              schema:
+                type: string
+                format: uuid
+                maxLength: 36
+          content:
+            application/json:
+              schema:
+                $ref: shared/operation.yaml#/components/schemas/OperationRef
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/StepUpRequired
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/OperationNotUndoable
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "415":
+          $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
 components:
   parameters:
     ConnectionIdempotencyKey:
@@ -917,3 +1182,33 @@ components:
           type: integer
           minimum: 1
           maximum: 7776000
+    ConnectionManagedRootsSet:
+      description: The whole new set of managed roots, by objectGUID. An empty list clears it. At most 64 distinct roots.
+      type: object
+      required: [roots]
+      additionalProperties: false
+      properties:
+        roots:
+          type: array
+          maxItems: 1000
+          items:
+            type: string
+            format: uuid
+    ConnectionManagedRoots:
+      description: The managed roots of a connection. changedAt is null when the set was never changed.
+      type: object
+      required: [roots, changedAt, verificationStarted]
+      additionalProperties: false
+      properties:
+        roots:
+          type: array
+          maxItems: 64
+          items:
+            type: string
+            format: uuid
+        changedAt:
+          type: [string, "null"]
+          format: date-time
+        verificationStarted:
+          description: True when this request started the verification that follows a change.
+          type: boolean

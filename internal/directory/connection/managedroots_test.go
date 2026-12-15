@@ -35,7 +35,7 @@ func newRootSvc(t *testing.T, s *storetest.Server) *svcEnv {
 }
 
 // seedRoots puts a set in the two tables. The product writes them only through the Action
-// connections.managed_roots.set; these tests are about what reads the set.
+// connections.managedroots.update; these tests are about what reads the set.
 func (e *svcEnv) seedRoots(t *testing.T, tid tenant.ID, id connection.ID, roots ...string) {
 	t.Helper()
 	at := time.Now().Truncate(time.Microsecond)

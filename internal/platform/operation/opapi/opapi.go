@@ -74,7 +74,7 @@ func (f Family) request(ctx context.Context, id apitypes.UUID) (operation.UndoRe
 	}
 	newID := f.NewID
 	if newID == nil {
-		newID = randomUUID
+		newID = NewID
 	}
 	nid, err := newID()
 	if err != nil {

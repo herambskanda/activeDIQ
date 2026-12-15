@@ -19,10 +19,10 @@ import (
 // Managed roots (M2b-F11 S2b): changing them widens what the product may write, so it is a Store Action
 // (ADR-0005 rule 10).
 const (
-	SetManagedRootsActionID operation.ActionID = "connections.managed_roots.set"
+	UpdateManagedRootsActionID operation.ActionID = "connections.managedroots.update"
 	// RestoreManagedRootsActionID exists only so the family's undo routes can answer "irreversible": the
 	// kernel looks the restore Action up before it looks at reversibility. It plans nothing.
-	RestoreManagedRootsActionID operation.ActionID = "connections.managed_roots.restore"
+	RestoreManagedRootsActionID operation.ActionID = "connections.managedroots.restore"
 )
 
 // Refusals of the Action beside the root reason codes of directory/connection.
@@ -130,10 +130,10 @@ func managedRootsDescriptor(id operation.ActionID) operation.Descriptor {
 	}
 }
 
-// SetManagedRootsAction replaces a connection's managed roots. Plan accepts only roots the request
+// UpdateManagedRootsAction replaces a connection's managed roots. Plan accepts only roots the request
 // probed (ProbeRoots).
-func SetManagedRootsAction() (operation.Action, error) {
-	d := managedRootsDescriptor(SetManagedRootsActionID)
+func UpdateManagedRootsAction() (operation.Action, error) {
+	d := managedRootsDescriptor(UpdateManagedRootsActionID)
 	d.StepUp = true
 	return operation.Define(operation.Typed[ManagedRootsInput, managedRootsStep, managedRootsOutcome]{
 		Descriptor: d,
@@ -166,7 +166,7 @@ func SetManagedRootsAction() (operation.Action, error) {
 			return []operation.TypedStep[managedRootsStep]{{
 				Plan: operation.StepPlan{
 					Target: authority.TargetRef{GUID: pc.Tenant.String(), Class: rbac.TargetClassTenant},
-					Kind:   string(SetManagedRootsActionID),
+					Kind:   string(UpdateManagedRootsActionID),
 					Diff: []operation.Change{
 						{Attribute: "connection_id", After: []string{string(id)}},
 						{Attribute: "managed_roots", Before: now.Roots, After: set},

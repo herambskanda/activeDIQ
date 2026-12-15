@@ -937,6 +937,157 @@ func (v *ConnectionListItem) Validate(at jsontext.Pointer, errs *apitypes.Errors
 	}
 }
 
+// ConnectionManagedRoots: The managed roots of a connection. changedAt is null when the set was never changed.
+type ConnectionManagedRoots struct {
+	ChangedAt *apitypes.Timestamp `json:"changedAt"`
+	Roots     []apitypes.UUID     `json:"roots"`
+	// True when this request started the verification that follows a change.
+	VerificationStarted bool `json:"verificationStarted"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *ConnectionManagedRoots) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = ConnectionManagedRoots{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "changedAt":
+			v.p.Mark(0, false)
+			if err := json.UnmarshalDecode(d, &v.ChangedAt); err != nil {
+				return err
+			}
+		case "roots":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.Roots); err != nil {
+				return err
+			}
+		case "verificationStarted":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.VerificationStarted); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *ConnectionManagedRoots) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// changedAt
+	if v.p.Decoded() && !v.p.Has(0) {
+		errs.Required(at, "changedAt")
+	}
+	// roots
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "roots")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "roots")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("roots"), len(v.Roots), 0, 64, apitypes.CodeMaxItems)
+	}
+	// verificationStarted
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "verificationStarted")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "verificationStarted")
+		}
+	}
+}
+
+// ConnectionManagedRootsSet: The whole new set of managed roots, by objectGUID. An empty list clears it. At most 64 distinct roots.
+type ConnectionManagedRootsSet struct {
+	Roots []apitypes.UUID `json:"roots"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *ConnectionManagedRootsSet) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = ConnectionManagedRootsSet{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "roots":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.Roots); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *ConnectionManagedRootsSet) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// roots
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "roots")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "roots")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("roots"), len(v.Roots), 0, 1000, apitypes.CodeMaxItems)
+	}
+}
+
 // ConnectionSummary: How many connections the tenant has. A count only; no connection is identified.
 type ConnectionSummary struct {
 	ConnectionCount int64 `json:"connectionCount"`

@@ -313,6 +313,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/connections/{connectionId}/managed-roots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the managed roots of a connection
+         * @description The subtrees, by objectGUID, activeDIQ may write in (M2b-F11). verificationStarted is false on a read.
+         */
+        get: operations["getConnectionManagedRoots"];
+        /**
+         * Replace the managed roots of a connection
+         * @description Replaces the set, as the Action connections.managedroots.update (ADR-0005 rule 10). An empty list clears it. A root widens what the product may write and never grants a right, so this needs a fresh step-up (401 step-up-required). Every root is read live from the directory before anything is written: an unknown object, a Tier-0 object, one that is not an organisational unit or a container, or a read that fails, refuses the whole request and nothing changes. A connection that has never been verified answers 503 managed-roots-probe-unavailable. A verification starts after the change; until it completes the write families read not_checked. The same set again changes nothing. There is no undo (the previous roots cannot be checked by an undo): set them again instead. A held change (202) is refused when it is approved, because the approval carries no live reads, and nothing is stored. The Idempotency-Key is required of every write; the operation ID is new for each request.
+         */
+        put: operations["setConnectionManagedRoots"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{connectionId}/previews/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview replacing the managed roots
+         * @description The dry run of setConnectionManagedRoots: it reads every root live and plans the change. A refusal is a 200 with outcome refused and blocked[].code (root_not_found, root_tier0, root_not_container). It writes, persists and audits nothing.
+         */
+        post: operations["previewSetConnectionManagedRoots"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/connections/{connectionId}/takeover-attestation": {
         parameters: {
             query?: never;
@@ -387,6 +431,46 @@ export interface paths {
         get: operations["listConnectionHealth"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/operations/{operationId}/previews/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview undoing a managed roots change
+         * @description The undo preview of the connections.managedroots family (ADR-0004 rule 14). The change is irreversible, so it answers 409 operation-not-undoable with errors[].code irreversible. 404 when the operation is unknown or of another family.
+         */
+        post: operations["previewUndoManagedRootsOperation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/operations/{operationId}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo a managed roots change
+         * @description The undo of the connections.managedroots family (ADR-0004 rule 14). The change is irreversible, so it answers 409 operation-not-undoable with errors[].code irreversible and nothing changes; set the roots again instead.
+         */
+        post: operations["undoManagedRootsOperation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3494,6 +3578,18 @@ export interface components {
             kind: components["schemas"]["ConnectionKind"];
             state: components["schemas"]["ConnectionLifecycleState"];
         };
+        /** @description The managed roots of a connection. changedAt is null when the set was never changed. */
+        ConnectionManagedRoots: {
+            /** Format: date-time */
+            changedAt: string | null;
+            roots: string[];
+            /** @description True when this request started the verification that follows a change. */
+            verificationStarted: boolean;
+        };
+        /** @description The whole new set of managed roots, by objectGUID. An empty list clears it. At most 64 distinct roots. */
+        ConnectionManagedRootsSet: {
+            roots: string[];
+        };
         /** @description How many connections the tenant has. A count only; no connection is identified. */
         ConnectionSummary: {
             connectionCount: number;
@@ -6182,6 +6278,70 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description A managed root is not an organisational unit or a container */
+        ManagedRootNotContainer: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "status": 422,
+                 *       "title": "A managed root is not an organisational unit or a container",
+                 *       "type": "/problems/managed-root-not-container"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description A managed root does not exist in the directory */
+        ManagedRootNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "status": 404,
+                 *       "title": "A managed root does not exist in the directory",
+                 *       "type": "/problems/managed-root-not-found"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The managed roots could not be checked in the directory */
+        ManagedRootsProbeUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "status": 503,
+                 *       "title": "The managed roots could not be checked in the directory",
+                 *       "type": "/problems/managed-roots-probe-unavailable"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description A managed root is a Tier-0 object; managed-root-not-container and too-many-managed-roots share this status */
+        ManagedRootTier0: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "status": 422,
+                 *       "title": "A managed root is a Tier-0 object",
+                 *       "type": "/problems/managed-root-tier0"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description Method not allowed */
         MethodNotAllowed: {
             headers: {
@@ -6549,6 +6709,22 @@ export interface components {
                  *       "status": 401,
                  *       "title": "A fresh multi-factor check is required",
                  *       "type": "/problems/step-up-required"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Too many managed roots */
+        TooManyManagedRoots: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "status": 422,
+                 *       "title": "Too many managed roots",
+                 *       "type": "/problems/too-many-managed-roots"
                  *     }
                  */
                 "application/problem+json": components["schemas"]["Problem"];
@@ -7276,6 +7452,126 @@ export interface operations {
             500: components["responses"]["Internal"];
         };
     };
+    getConnectionManagedRoots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The connection. */
+                connectionId: components["parameters"]["ConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stored set */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionManagedRoots"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    setConnectionManagedRoots: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The request ID. It names the audit events of the change and makes a retry safe. */
+                "Idempotency-Key": components["parameters"]["ConnectionIdempotencyKey"];
+            };
+            path: {
+                /** @description The connection. */
+                connectionId: components["parameters"]["ConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionManagedRootsSet"];
+            };
+        };
+        responses: {
+            /** @description The set as stored */
+            200: {
+                headers: {
+                    /** @description The operation that made this change. */
+                    "ActiveDIQ-Operation-Id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionManagedRoots"];
+                };
+            };
+            /** @description Held for approval (ADR-0005 rule 8); nothing changed */
+            202: {
+                headers: {
+                    /** @description The held operation. */
+                    "ActiveDIQ-Operation-Id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationRef"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["StepUpRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ManagedRootNotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["ManagedRootTier0"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+            503: components["responses"]["ManagedRootsProbeUnavailable"];
+        };
+    };
+    previewSetConnectionManagedRoots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The connection. */
+                connectionId: components["parameters"]["ConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionManagedRootsSet"];
+            };
+        };
+        responses: {
+            /** @description The preview */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationPreview"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["StepUpRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["ManagedRootTier0"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+            503: components["responses"]["ManagedRootsProbeUnavailable"];
+        };
+    };
     startTakeoverAttestation: {
         parameters: {
             query?: never;
@@ -7458,6 +7754,84 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    previewUndoManagedRootsOperation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The operation to undo: the value of the ActiveDIQ-Operation-Id header that the Action-backed write answered. */
+                operationId: components["parameters"]["OperationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The preview of the undo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationPreview"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["OperationNotUndoable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    undoManagedRootsOperation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The operation to undo: the value of the ActiveDIQ-Operation-Id header that the Action-backed write answered. */
+                operationId: components["parameters"]["OperationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperationUndoRequest"];
+            };
+        };
+        responses: {
+            /** @description The undo operation */
+            200: {
+                headers: {
+                    /** @description The undo operation. */
+                    "ActiveDIQ-Operation-Id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationRef"];
+                };
+            };
+            /** @description The undo is held for approval */
+            202: {
+                headers: {
+                    /** @description The held undo operation. */
+                    "ActiveDIQ-Operation-Id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationRef"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["StepUpRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["OperationNotUndoable"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
         };
