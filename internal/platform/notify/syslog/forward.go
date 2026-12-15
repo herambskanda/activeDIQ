@@ -3,7 +3,6 @@ package syslog
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -180,8 +179,11 @@ type wirePart struct {
 	Data          string `json:"data"`
 }
 
+// marshalText renders v as JSON under the strict options (ADR-0004 rule 7). No string reaching it can be
+// invalid UTF-8: event strings come from chain.ParseEnvelope, which refuses it, a checkpoint's key id is
+// refused by canon when it is signed, and split cuts parts on rune boundaries.
 func marshalText(v any) (string, error) {
-	b, err := json.Marshal(v, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	b, err := json.Marshal(v, json.Deterministic(true))
 	return string(b), err
 }
 
