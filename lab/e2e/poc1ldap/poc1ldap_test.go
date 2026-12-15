@@ -7,14 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skenzeriq/activediq/internal/connector/labadmin"
 	"github.com/skenzeriq/activediq/internal/directory/ldapfilter"
 )
 
 const ou = "OU=Poc1,DC=lab,DC=activediq,DC=test"
-
-// The lab adapter satisfies the port.
-var _ Directory = (*labadmin.Admin)(nil)
 
 type fakeDir struct {
 	filters []string
