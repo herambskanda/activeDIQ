@@ -261,12 +261,30 @@ func TestManagedRootsNeedsStepUp(t *testing.T) {
 	})
 }
 
+// The step-up window lapses while the roots are read: nothing is written.
+func TestManagedRootsStepUpLapsesDuringProbe(t *testing.T) {
+	routesRun(t, func(t *testing.T, e *routesEnv) {
+		id := e.verified(t, 1)
+		e.probe.during = func(context.Context, tenant.ID, connection.Connection) error {
+			e.ports.handlerStepped = false
+			return nil
+		}
+		wantProblem(t, e.put(t, id, rootsOU1), 401, "step-up-required")
+		if len(e.probe.probed) != 1 || len(e.stored(t, id)) != 0 {
+			t.Fatalf("probed %v, stored %v", e.probe.probed, e.stored(t, id))
+		}
+	})
+}
+
 // B3
 func TestManagedRootsDenied(t *testing.T) {
 	routesRun(t, func(t *testing.T, e *routesEnv) {
 		id := e.verified(t, 1)
 		e.ports.permitted = false
 		e.put(t, id, rootsOU1).want(t, 403)
+		if len(e.probe.probed) != 0 {
+			t.Fatalf("read the directory without the permission: %v", e.probe.probed)
+		}
 		e.ports.permitted, e.ports.runnerRefuses = true, true
 		if err := e.runRoots(e.probedCtx(t, id, rootsOU1), id, rootsAdmin, true, 1, rootsOU1); !errors.Is(err, operation.ErrDenied) {
 			t.Fatalf("err %v", err)

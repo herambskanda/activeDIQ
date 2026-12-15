@@ -56,12 +56,9 @@ func (h *AttestHandlers) SetConnectionManagedRoots(ctx context.Context, in api.S
 	if err != nil {
 		return nil, err
 	}
-	fresh, err := h.StepUp.Fresh(ctx, tid, sid)
-	if err != nil {
-		return nil, h.fail("step-up check", err)
-	}
-	if !fresh {
-		return nil, apitypes.StepUpRequired("")
+	// Before anything is read from the directory.
+	if err := h.requireFresh(ctx, tid, sid); err != nil {
+		return nil, err
 	}
 	op := step.OperationID(deriveID("managedroots", tid, chain.Requester.ID, string(c.ID), in.IdempotencyKey))
 	if out, done, err := h.replayManagedRoots(ctx, tid, c.ID, op, in.Body); done {
@@ -71,7 +68,10 @@ func (h *AttestHandlers) SetConnectionManagedRoots(ctx context.Context, in api.S
 	if err != nil {
 		return nil, err
 	}
-	// Fresh was checked above.
+	// Again before the write: the window can lapse while the roots are read.
+	if err := h.requireFresh(ctx, tid, sid); err != nil {
+		return nil, err
+	}
 	req.Operation, req.FreshStepUp = op, true
 	res, err := h.Runner.SubmitStore(pctx, req)
 	if err != nil {
@@ -94,6 +94,18 @@ func (h *AttestHandlers) SetConnectionManagedRoots(ctx context.Context, in api.S
 		return nil, err
 	}
 	return api.SetConnectionManagedRoots200{Body: v, ActiveDiqOperationID: string(res.Operation)}, nil
+}
+
+// requireFresh answers 401 step-up-required unless the session is inside the step-up window.
+func (h *AttestHandlers) requireFresh(ctx context.Context, tid tenant.ID, sid string) error {
+	fresh, err := h.StepUp.Fresh(ctx, tid, sid)
+	if err != nil {
+		return h.fail("step-up check", err)
+	}
+	if !fresh {
+		return apitypes.StepUpRequired("")
+	}
+	return nil
 }
 
 // replayManagedRoots answers from the operation an earlier request with this key recorded, and writes
