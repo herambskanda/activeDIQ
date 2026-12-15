@@ -84,6 +84,7 @@ type Registrar struct {
 	jobs    []Job
 	mails   []Mail
 	ready   []func(context.Context) error
+	gate    operation.Gate // ApprovalGate (EP-4); see approval_gate.go
 	seen    map[string]struct{}
 }
 
@@ -282,6 +283,7 @@ type Contributions struct {
 	jobs    []Job
 	mails   []Mail
 	ready   []func(context.Context) error
+	gate    operation.Gate
 }
 
 // Jobs lists the job kinds modules registered, in boot order; jobcontrib.All types them. compose/server registers them on the
@@ -416,6 +418,9 @@ func Boot(ctx context.Context, mods []Entry, enabled capability.Set, opts ...Boo
 		out.jobs = append(out.jobs, r.jobs...)
 		out.mails = append(out.mails, r.mails...)
 		out.ready = append(out.ready, r.ready...)
+		if r.gate != nil {
+			out.gate = r.gate
+		}
 		if len(r.sets) > 0 {
 			out.sets = append(out.sets, report.OwnedDatasets{Owner: string(e.ID), Datasets: slices.Clone(r.sets)})
 		}
