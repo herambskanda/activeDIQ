@@ -2534,10 +2534,11 @@ operation of the document (`x-permission: anonymous`, ADR-0004 rule 5) or a non-
    been tried is an oracle for "this name was tried", and a `429` that appears only for existing
    accounts is an oracle for existence, so AN-8 never answers a per-account `429`. The rules:
    a. **Key.** The bucket and the rule-3 failure counter share one key: tenant plus the
-      *normalised submitted username*, using the same normalisation function the account lookup
+      *normalised submitted username* plus the canonical §7.8 *source prefix* (E2.13 FR-36, so one
+      source never delays the same name from another), using the same normalisation function the account lookup
       uses (trim, Unicode NFC, case-fold), so a spelling variant cannot reach a fresh bucket. The
       key is created for **every** submitted name, whether or not the account exists, is local,
-      or is disabled. The store holds `HMAC-SHA256(server key, tenant ‖ normalised name)`, never the
+      or is disabled. The store holds `HMAC-SHA256(server key, tenant ‖ normalised name ‖ source prefix)`, never the
       name, and rows expire after the 15-minute window. A key that exists only for real accounts
       would be the oracle, so there is no code path "account not found, skip the throttle".
    b. **Effect.** When the bucket is empty, or the rule-3 delay window has not passed, the request
@@ -2577,24 +2578,44 @@ operation of the document (`x-permission: anonymous`, ADR-0004 rule 5) or a non-
       `authn.throttle.purge` (T-0868, every 10 minutes, first run at boot) deletes rows whose
       window ended more than `ThrottleWindow` + 5 minutes ago and whose `not_before` has passed,
       in the tenant's own transaction.
-   f. **Counting.** A non-evaluated attempt counts as a failure for rule 3 (otherwise
-      hammering during the window would be free), capped at the rule-3 ceiling of 15 minutes.
-      Residual R-AN8-1: anyone on L1 can push a known break-glass name into the delay window with
-      5 bad guesses. That is the cost of "throttled, never locked" (rule 3), alerts reach every
-      `tenant-owner` at 10 failures in an hour, and the CIDR allow-list (rule 4) bounds who can.
+   f. **Counting (E2.13 FR-36, replaces the T-0359 rule).** An attempt refused inside its delay is
+      neither counted on the ladder nor allowed to extend the delay. Counting it let one request a
+      minute keep the break-glass owner refused for ever. It is still audited and still counts toward
+      the tenant's 10-per-hour owner alert. Residual R-AN8-1: an attacker behind the owner's own
+      source prefix can delay that prefix: a shared NAT, or a reverse proxy that is not listed in
+      `ACTIVEDIQ_TRUSTED_PROXIES`, which makes every client one source. Another network recovers
+      (behind an unlisted proxy there is none; list the proxy). List only proxies you run: an address
+      range that is too wide lets a client forge its source and get a new ladder each time. An attacker
+      with many sources gets a separate ladder for each (IPv6 by /64, so a routed /48 is 65,536 of them):
+      one name's evaluated failures across all sources above 100 in a fixed 24-hour window alert every
+      `tenant-owner`, and never delay or disable. The window is fixed, so up to about 200 failures around
+      its boundary, or 100 a day for ever, raise no name alert. The audited key hash is per name and
+      source, so failures on a name that matches no account cannot be linked across sources by it.
    g. **Never logged by name.** The audit event for an AN-8 failure records the key hash, tenant
       and client IP. The raw submitted name is recorded only when it matches an existing account,
       because a mistyped password in the username field must not reach the log.
    **AN-10** may keep `429` for its pending-handle bucket: the handle is a 256-bit random value,
    not an account name, and an unknown, expired and live handle all consume the same bucket keyed
    on the hash of the submitted handle, so the status leaks nothing about accounts.
-3. **Break-glass is throttled, never locked.** A hard lockout of a break-glass account would let
+3. **Break-glass is throttled, never locked.** Once an SSO provider is enabled, its session lives 60
+   minutes at most, without extension (E2.13 FR-31; a password first factor is then break-glass). Until
+   then the password is the ordinary way in and the tenant's absolute lifetime applies. Enabling a
+   provider also ends the password sessions already 60 minutes old (`CapPasswordSessionsTx`) and holds
+   the younger ones to the cap. A hard lockout of a break-glass account would let
    anyone on L1 disable the emergency path, which is a denial of service on recovery. Instead, after
-   5 failures in 15 minutes the account is delayed exponentially (1 s doubling to a 15-minute cap,
+   5 failures in 15 minutes from one source the account is delayed for that source exponentially (1 s doubling to a 15-minute cap,
    enforced server-side and shared by all nodes through PostgreSQL). After 10 failures in an hour,
-   every `tenant-owner` gets an alert. This is well inside the NIST ceiling of "no more than 100"
-   consecutive failures per authenticator
-   ([SP 800-63B-4 §3.2.2](https://pages.nist.gov/800-63-4/sp800-63b.html)). Every successful use
+   every `tenant-owner` gets an alert.
+   **Deliberate deviation from NIST (E2.13 D10).** [SP 800-63B-4 §3.2.2](https://pages.nist.gov/800-63-4/sp800-63b.html)
+   caps consecutive failures on one authenticator at 100 by disabling it. We do not: there is **no
+   ceiling on guesses against one name across sources**, because disabling the break-glass password is
+   what an attacker would want. Each source prefix has its own ladder; the only bound shared by all of
+   them is the in-flight gate (rule 2d: 4 verifications of about 260 ms, so about 15 guesses a second, about
+   1.3 million a day against one name; computed from the constants, not measured). What compensates:
+   a password alone opens no session (AN-10 second factor), the 12-character minimum, the owner alert on
+   every correct password, the alerts at 10 failures an hour (tenant) and above 100 in 24 hours (name),
+   the §7.8 per-IP `auth` rate and the console source-CIDR allow-list (rule 4). Alerts stop nothing.
+   Every successful use
    alerts every `tenant-owner` (§7.2), and the session is marked `break-glass` in audit.
    **Alert channel (RULING AN8-A1, T-1475):** the alert is an `authn_authority_notices` outbox row in
    the sign-in's own transaction, drained to `platform/notify`; a down channel never blocks break-glass,
@@ -3517,7 +3538,7 @@ control.
 | TM-R23 | The guarded table is only as complete as our knowledge: a schema extension, a new Windows attribute or an ADCS change can add a sign-in-granting write we do not list. Entra SSPR contact rows are conservative until lab G17 | Closed tables cannot know the future; B1 makes every addition a reviewed diff and the nightly schema grep flags credential-like attributes (§6.9a) | security-architect | Lab G17 (T-0075) |
 | TM-R24 | **In-place rollback of integration credentials, accepted (T-0178).** An attacker with application-role database write can replace a DM-63 / DM-82 / DM-85 `sealed_credentials` blob with an older one for the same cell and DEK version, and `Open` accepts it (TM-D29) | Edited in place by design because rules, runs and schedules reference the connection. The older token was revoked at its source when the admin rotated it, so the likely effect is a failed use that audit and `last_test` show; a source that did not revoke it gives the attacker an older credential, not a new one. A counter in the same row would not help (rolled back with the blob) | security-architect | If a source is found that cannot revoke a replaced credential, or the integrations move to new-row-on-change |
 | TM-R25 | **R-KEYADM-1, accepted (T-0623).** A hidden Key Admins (526) or Enterprise Key Admins (527) on a domain below functional level 2016 that has a 2016+ PDC emulator is not detected: `protectedList` accepts their absence below level 7, but they exist from the first 2016 PDC | Level ≥ 7 implies a 2016+ PDC, so only the mixed migration state is affected; the attacker needs WRITE_DAC/WRITE_OWNER on the group; the exact fail-closed rule needs the PDC emulator OS version (new connector code and lab matrix); the ratchet (TM-D23 rule 8) covers a group read earlier in the epoch (§6.4 signed note) | security-architect | **Narrowed by T-0631:** a 2016+ PDC emulator now fails closed; remaining residual is a domain whose PDC role moved back to a pre-2016 DC after the groups were created (§6.4). Revisit when the Windows lab gains a mixed-level forest or a customer reports the state |
-| R-AN8-1 | Anyone who reaches AN-8 on L1 can push a known break-glass name into the rule 3 delay window with 5 bad guesses, delaying the legitimate operator (T-0359, §7.6 rule 2f) | "Throttled, never locked" (rule 3) trades lockout for delay; a hard lock would let L1 disable recovery | security-architect | alerts at 10 failures/hour, CIDR allow-list (rule 4); a customer asking for a second recovery path |
+| R-AN8-1 | Break-glass guessing is delayed per (name, source prefix) only (§7.6 rules 2f and 3): an attacker with many sources faces no ceiling on one name, and one behind the owner's own source (shared NAT, or a proxy not listed in `ACTIVEDIQ_TRUSTED_PROXIES`) can keep that source delayed | "Throttled, never locked" (rule 3) trades lockout for delay; a hard lock or a name-wide delay would let anyone on L1 disable recovery (E2.13 D10) | security-architect | second factor, 12-character minimum, owner alerts (every success, 10 failures/hour, above 100 per name in 24 h), CIDR allow-list (rule 4); revisit on a name alert from a real deployment, or a customer asking for a second recovery path |
 | R-AN8-2 | Multi-source and shared-address saturation of the AN-8 in-flight gate (T-0809, §7.6 rule 2d): an attacker with 4 sources (4 IPv4 addresses, or an IPv6 /62) holds all 4 slots and every other source gets the `429`; an attacker sharing an address with the break-glass admin (same NAT/CGNAT, or a proxy not listed in `ACTIVEDIQ_TRUSTED_PROXIES`) holds that address's one slot | A slot gate cannot tell sources apart beyond the address; per-source share lifts the bar from one client to four distinct prefixes, each also held to the §7.8 per-IP `auth` rate. A larger global cap costs 64 MiB per slot | security-architect | console source-CIDR allow-list (§7.6 rule 4), per-IP `auth` rate (§7.8), edge rate limits (TM-O8), uniform name-independent `429`; revisit if a deployment reports a break-glass lock-out, or when prefix lengths are tightened (§7.8 rule 3) |
 
 | TM-R26 | **External report schedule with a stolen second factor, accepted (T-0893).** An attacker holding a hijacked session and the victim's MFA factor can still create a schedule that mails owner-scope data outside the organisation | Step-up cannot defend a stolen factor; the schedule is visible to its owner and `manage_all` holders, every write, fire and delivery is audited with the confirmed addresses, and the owner-authority rule pauses it when the owner is disabled (TM-D30) | security-architect | If customers ask for four-eyes on external delivery, add an optional approval gate for SX-1 writes |

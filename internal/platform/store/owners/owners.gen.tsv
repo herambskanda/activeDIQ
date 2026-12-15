@@ -12,6 +12,7 @@ audit_head	audit	system
 authn_accounts	authn	config
 authn_ad_attempts	authn	system
 authn_an8_failure_window	authn	system
+authn_an8_name_failures	authn	system
 authn_authenticator_enrollments	authn	config
 authn_authority_approvals	authn	config
 authn_authority_challenges	authn	system

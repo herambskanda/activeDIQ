@@ -14,12 +14,16 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
-var _ = tablekind.Declare(tablekind.Table{Name: "public.authn_an8_failure_window", Entity: "DM-30", Kind: tablekind.Tenant})
+var (
+	_ = tablekind.Declare(tablekind.Table{Name: "public.authn_an8_failure_window", Entity: "DM-30", Kind: tablekind.Tenant})
+	_ = tablekind.Declare(tablekind.Table{Name: "public.authn_an8_name_failures", Entity: "DM-30", Kind: tablekind.Tenant})
+)
 
 // The AN-8 owner alert (RULING AN8-A1; threat model §7.6 rules 3-4). The password step writes one outbox
 // row in authn_authority_notices, in the transaction that decides its outcome: break_glass_used on a
 // success, break_glass_failures on the FailureAlertThreshold-th failure of the tenant within one
-// FailureAlertWindow (once per window). The sign-in path never calls notify, never waits on a relay and
+// FailureAlertWindow (once per window), break_glass_name_failures when one account's failures across all
+// sources pass NameFailureThreshold within one NameFailureWindow (once per window, FR-36). The sign-in path never calls notify, never waits on a relay and
 // never looks up the owners: AlertDrain does that later. The row holds no password, token, session id or
 // submitted name; the message is made from the account id, the time and the source address.
 
@@ -27,12 +31,18 @@ var _ = tablekind.Declare(tablekind.Table{Name: "public.authn_an8_failure_window
 const (
 	EventBreakGlassUsed     = "break_glass_used"
 	EventBreakGlassFailures = "break_glass_failures"
+	// EventBreakGlassNameFailures: one account's failures across all sources passed NameFailureThreshold.
+	EventBreakGlassNameFailures = "break_glass_name_failures"
 )
 
 const (
 	// FailureAlertThreshold failures of a tenant inside FailureAlertWindow raise break_glass_failures.
 	FailureAlertThreshold = 10
 	FailureAlertWindow    = time.Hour
+	// NameFailureThreshold evaluated failures of one account inside NameFailureWindow are still quiet; the
+	// next raises break_glass_name_failures. The count never delays a source or disables the credential.
+	NameFailureThreshold = 100
+	NameFailureWindow    = 24 * time.Hour
 	// PendingAlertThreshold is how long a row may wait for the drain before the audit event.
 	PendingAlertThreshold = 15 * time.Minute
 )
@@ -74,6 +84,29 @@ RETURNING failures`, t.String(), now, now.Add(-FailureAlertWindow)).Scan(&failur
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO public.authn_authority_notices (tenant_id, event, created_at, source_ip, failure_count)
 VALUES ($1::uuid, $2, $3, $4, $5)`, t.String(), EventBreakGlassFailures, now, sourceText(from), failures)
+	return err
+}
+
+// countNameFailure counts one evaluated failure of account across all sources and queues
+// break_glass_name_failures on the first one past NameFailureThreshold in the fixed NameFailureWindow. The
+// account's counter row is locked by the upsert, so concurrent failures count in turn and exactly one
+// raises the alert. The counter is its own system table: the anonymous sign-in path never writes the
+// credential (ADR-0005 rule 10).
+func (l *LocalCredentials) countNameFailure(ctx context.Context, tx store.Tx, t tenant.ID, account string, from netip.Addr, now time.Time) error {
+	var failures int
+	if err := tx.QueryRow(ctx, `INSERT INTO public.authn_an8_name_failures AS n (tenant_id, account_id, window_start, failures)
+VALUES ($1::uuid, $2::uuid, $3, 1)
+ON CONFLICT (tenant_id, account_id) DO UPDATE SET
+  failures = CASE WHEN n.window_start <= $4 THEN 1 ELSE n.failures + 1 END,
+  window_start = CASE WHEN n.window_start <= $4 THEN $3 ELSE n.window_start END
+RETURNING failures`, t.String(), account, now, now.Add(-NameFailureWindow)).Scan(&failures); err != nil {
+		return err
+	}
+	if failures != NameFailureThreshold+1 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO public.authn_authority_notices (tenant_id, subject_id, event, created_at, source_ip, failure_count)
+VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6)`, t.String(), account, EventBreakGlassNameFailures, now, sourceText(from), failures)
 	return err
 }
 
@@ -177,8 +210,8 @@ func (d *AlertDrain) Drain(ctx context.Context, t tenant.ID) (DrainSummary, erro
 	err := d.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
 		var err error
 		prows, qerr := tx.Query(ctx, `SELECT id::text FROM public.authn_authority_notices
-WHERE tenant_id = $1::uuid AND delivered_at IS NULL AND given_up_at IS NULL AND event IN ($2, $3) ORDER BY created_at LIMIT $4`,
-			t.String(), EventBreakGlassUsed, EventBreakGlassFailures, DrainBatch)
+WHERE tenant_id = $1::uuid AND delivered_at IS NULL AND given_up_at IS NULL AND event IN ($2, $3, $4) ORDER BY created_at LIMIT $5`,
+			t.String(), EventBreakGlassUsed, EventBreakGlassFailures, EventBreakGlassNameFailures, DrainBatch)
 		if qerr != nil {
 			return qerr
 		}
@@ -186,8 +219,8 @@ WHERE tenant_id = $1::uuid AND delivered_at IS NULL AND given_up_at IS NULL AND 
 			return err
 		}
 		rows, qerr := tx.Query(ctx, `SELECT id::text FROM public.authn_authority_notices
-WHERE tenant_id = $1::uuid AND delivered_at IS NOT NULL AND settled_at IS NULL AND given_up_at IS NULL AND event IN ($2, $3) ORDER BY created_at LIMIT $4`,
-			t.String(), EventBreakGlassUsed, EventBreakGlassFailures, DrainBatch)
+WHERE tenant_id = $1::uuid AND delivered_at IS NOT NULL AND settled_at IS NULL AND given_up_at IS NULL AND event IN ($2, $3, $4) ORDER BY created_at LIMIT $5`,
+			t.String(), EventBreakGlassUsed, EventBreakGlassFailures, EventBreakGlassNameFailures, DrainBatch)
 		if qerr != nil {
 			return qerr
 		}
@@ -287,8 +320,8 @@ func (d *AlertDrain) Watch(ctx context.Context, t tenant.ID) (int, error) {
 		now := d.now()
 		rows, qerr := tx.Query(ctx, `SELECT id::text FROM public.authn_authority_notices
 WHERE tenant_id = $1::uuid AND delivered_at IS NULL AND given_up_at IS NULL AND pending_audited_at IS NULL
-  AND event IN ($2, $3) AND created_at <= $4 ORDER BY created_at LIMIT $5 FOR UPDATE SKIP LOCKED`,
-			t.String(), EventBreakGlassUsed, EventBreakGlassFailures, now.Add(-PendingAlertThreshold), DrainBatch)
+  AND event IN ($2, $3, $6) AND created_at <= $4 ORDER BY created_at LIMIT $5 FOR UPDATE SKIP LOCKED`,
+			t.String(), EventBreakGlassUsed, EventBreakGlassFailures, now.Add(-PendingAlertThreshold), DrainBatch, EventBreakGlassNameFailures)
 		if qerr != nil {
 			return qerr
 		}
@@ -319,7 +352,7 @@ type AlertBanner struct {
 	ID        string
 	Event     string
 	At        time.Time // when the event happened
-	AccountID string    // the break-glass account that was used, or ""
+	AccountID string    // the account the notice is about (used, name failures), or ""
 }
 
 // AlertBanners lists the given-up AN-8 alerts of the tenant, a used break-glass account first and then the
@@ -331,9 +364,9 @@ func (d *AlertDrain) AlertBanners(ctx context.Context, tx store.Tx, t tenant.ID,
 		return nil, ErrInvalid
 	}
 	rows, err := tx.Query(ctx, `SELECT id::text, event, created_at, coalesce(subject_id::text, '') FROM public.authn_authority_notices
-WHERE tenant_id = $1::uuid AND given_up_at IS NOT NULL AND acknowledged_at IS NULL AND event IN ($2, $3)
+WHERE tenant_id = $1::uuid AND given_up_at IS NOT NULL AND acknowledged_at IS NULL AND event IN ($2, $3, $6)
   AND NOT (id::text = ANY($4::text[])) AND ($5 = '' OR id::text = $5) ORDER BY (event = $2) DESC, created_at DESC, id LIMIT 101`,
-		t.String(), EventBreakGlassUsed, EventBreakGlassFailures, append([]string{}, hidden...), only)
+		t.String(), EventBreakGlassUsed, EventBreakGlassFailures, append([]string{}, hidden...), only, EventBreakGlassNameFailures)
 	if err != nil {
 		return nil, err
 	}
@@ -354,7 +387,7 @@ type AlertMessage struct {
 	Event        string
 	At           time.Time
 	Source       string // source address, or ""
-	Account      string // display name of the break-glass account (used), or ""
+	Account      string // display name of the account (used, name failures), or ""
 	FailureCount int
 }
 
@@ -368,7 +401,7 @@ func LoadAlertMessage(ctx context.Context, tx store.Tx, t tenant.ID, id string) 
 	var n *int
 	err := tx.QueryRow(ctx, `SELECT n.event, n.created_at, n.source_ip, a.display_name, n.failure_count
 FROM public.authn_authority_notices n LEFT JOIN public.authn_accounts a ON a.tenant_id = n.tenant_id AND a.id = n.subject_id
-WHERE n.tenant_id = $1::uuid AND n.id = $2::uuid AND n.event IN ($3, $4)`, t.String(), id, EventBreakGlassUsed, EventBreakGlassFailures).
+WHERE n.tenant_id = $1::uuid AND n.id = $2::uuid AND n.event IN ($3, $4, $5)`, t.String(), id, EventBreakGlassUsed, EventBreakGlassFailures, EventBreakGlassNameFailures).
 		Scan(&m.Event, &m.At, &src, &name, &n)
 	if err != nil {
 		if store.IsNoRows(err) {

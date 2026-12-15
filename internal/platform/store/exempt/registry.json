@@ -1162,7 +1162,7 @@
     {
       "column": "public.authn_authority_notices.event",
       "value": "break_glass_failures",
-      "reason": "CHECK: event is one of the five notice events, and authn_authority_notices_shape ties the nullable recipient, subject, actor and failure_count columns to it; the probe row is a break_glass_failures notice (T-0766, T-1544)"
+      "reason": "CHECK: event is one of the six notice events, and authn_authority_notices_shape ties the nullable recipient, subject, actor and failure_count columns to it; the probe row is a break_glass_failures notice (T-0766, T-1544)"
     },
     {
       "column": "public.authn_sso_transactions.handle_hash",

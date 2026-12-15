@@ -22,6 +22,7 @@ export const catalogue = defineCatalogue("securityAlerts", {
   plan_expiry_stuck: "An expired plan could not be closed",
   break_glass_used: "The break-glass account signed in",
   break_glass_failures: "Repeated failed sign-ins to the break-glass account",
+  break_glass_name_failures: "Over 100 failed sign-ins to one account in 24 hours",
   otherReason: "Security alert: {reason}",
 
   operation: "Operation",
