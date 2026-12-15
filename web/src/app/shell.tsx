@@ -605,12 +605,7 @@ export function Shell({
               <PopoverMenu
                 label={t("accountMenu", { name })}
                 trigger={(p) => (
-                  <button
-                    {...p}
-                    type="button"
-                    className="diq-shell__profile"
-                    aria-label={t("accountMenu", { name })}
-                  >
+                  <button {...p} type="button" className="diq-shell__profile">
                     <span className="diq-shell__avatar" aria-hidden="true">
                       {displayName?.trim() ? initialsOf(name) : <Icon name="user" />}
                     </span>
@@ -619,6 +614,7 @@ export function Shell({
                   </button>
                 )}
                 items={[
+                  { id: "profile", label: t("myProfile"), onSelect: () => navigate("/me") },
                   { id: "sign-out", label: t("signOut"), onSelect: () => void handleSignOut() },
                 ]}
               />

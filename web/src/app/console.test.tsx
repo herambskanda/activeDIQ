@@ -136,8 +136,12 @@ describe("side menu", () => {
 describe("account block", () => {
   it("names the account and signs out through the API", async () => {
     await mount("/");
-    await click(button("Account menu for Ada Byron"));
-    await click(container.querySelector('[role="menuitem"]'));
+    await click(container.querySelector<HTMLButtonElement>(".diq-shell__profile"));
+    await click(
+      [...container.querySelectorAll('[role="menuitem"]')].find((b) =>
+        b.textContent?.startsWith("Sign out"),
+      ) ?? null,
+    );
     expect(calls.find((c) => c.path === "/auth/logout")).toMatchObject({
       method: "POST",
       csrf: "csrf-1",
@@ -147,11 +151,26 @@ describe("account block", () => {
     expect(container.textContent).not.toContain("Ada Byron");
   });
 
+  it("links the account menu to My profile", async () => {
+    await mount("/");
+    await click(container.querySelector<HTMLButtonElement>(".diq-shell__profile"));
+    await click(
+      [...container.querySelectorAll('[role="menuitem"]')].find(
+        (b) => b.textContent === "My profile",
+      ) ?? null,
+    );
+    expect(window.location.pathname).toBe("/me");
+  });
+
   it("stays signed in, and says so, when the server does not confirm the sign-out", async () => {
     logoutStatus = 500;
     await mount("/");
-    await click(button("Account menu for Ada Byron"));
-    await click(container.querySelector('[role="menuitem"]'));
+    await click(container.querySelector<HTMLButtonElement>(".diq-shell__profile"));
+    await click(
+      [...container.querySelectorAll('[role="menuitem"]')].find((b) =>
+        b.textContent?.startsWith("Sign out"),
+      ) ?? null,
+    );
     expect(window.location.pathname).toBe("/");
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       "You are still signed in",

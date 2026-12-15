@@ -107,7 +107,11 @@ describe("Shell start-up", () => {
     await act(async () =>
       container.querySelector<HTMLButtonElement>(".diq-shell__profile")?.click(),
     );
-    await act(async () => container.querySelector<HTMLButtonElement>('[role="menuitem"]')?.click());
+    await act(async () =>
+      [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find((b) => b.textContent?.startsWith("Sign out"))
+        ?.click(),
+    );
     await act(() => vi.waitFor(() => expect(window.location.pathname).toBe("/sign-in")));
     expect(currentLocale()).toBe("en");
     expect(document.documentElement.lang).toBe("en");

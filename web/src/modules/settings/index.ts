@@ -1,6 +1,7 @@
 import type { WebModule } from "../../app/modules";
 import { MailSettingsPage } from "./mail-settings-page";
 import { t } from "./messages";
+import { IntegrationsPage, INTEGRATIONS_PATH, PERM_SIEM_READ, SiemDetailPage } from "./siem-pages";
 
 const MAIL_PATH = "/settings/mail";
 
@@ -23,6 +24,23 @@ export const settingsModule: WebModule = {
       label: t("paletteMail"),
       keywords: ["mail", "smtp", "e-mail", "notifications", "relay"],
       route: MAIL_PATH,
+    });
+    r.route({ path: INTEGRATIONS_PATH, component: IntegrationsPage });
+    r.route({ path: `${INTEGRATIONS_PATH}/siem/*`, component: SiemDetailPage });
+    r.nav({
+      id: "settings.integrations",
+      label: t("navIntegrations"),
+      route: INTEGRATIONS_PATH,
+      requires: PERM_SIEM_READ,
+      section: "settings",
+      icon: "swap",
+      order: 50,
+    });
+    r.palette({
+      id: "settings.integrations",
+      label: t("paletteIntegrations"),
+      keywords: ["siem", "syslog", "integrations", "audit stream", "splunk", "sentinel"],
+      route: INTEGRATIONS_PATH,
     });
   },
 };
