@@ -32,6 +32,7 @@ var permitted = map[string]string{
 	"internal/modules/connections/tier0override.go":  "runner payload tenant, set in Plan from app.tenant_id of the runner transaction; handed to the activation hook (M2a-F3 S2)",
 	"internal/modules/connections/summary.go":        "p.Tenant (authenticated principal from apihost.PrincipalFrom; count runs inside WithTenant; security-reviewed in T-1923)",
 	"internal/modules/directory/handlers.go":         "p.Tenant (authenticated principal from apihost.PrincipalFrom)",
+	"internal/modules/directory/explorer.go":         "p.Tenant (authenticated session principal from apihost.PrincipalFrom, in explorerCall(), the only tenant source of the three Explorer handlers; token principals refused, every refusal returns the zero tenant; same rule as search.go; needs security review in M2b-F10)",
 	"internal/modules/directory/search.go":           "p.Tenant (authenticated session principal from apihost.PrincipalFrom; security-reviewed in T-1096)",
 	"internal/modules/directory/object.go":           "p.Tenant (authenticated session principal from apihost.PrincipalFrom; token principals refused; same rule as search.go; needs security review in M2a-F4 S2)",
 	"internal/modules/directory/object_history.go":   "p.Tenant (authenticated session principal from apihost.PrincipalFrom; token principals refused; same rule as object.go; needs security review in M2a-F4 S3)",
