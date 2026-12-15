@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/skenzeriq/activediq/internal/directory/attr/secretattr"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -268,8 +269,24 @@ func TestModuleRegistersTheAction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := c.Actions(); len(got) != 8 || got[0].Describe().ID != connections.Tier0OverrideActionID {
-		t.Fatalf("actions %v", got)
+	var ids []operation.ActionID
+	for _, a := range c.Actions() {
+		ids = append(ids, a.Describe().ID)
+	}
+	want := []operation.ActionID{
+		connections.Tier0OverrideActionID,
+		"connections.mass_delete.acknowledge",
+		"connections.correlation.reconfirm",
+		"connections.hybrid_link.confirm",
+		"connections.hybrid_link.declare",
+		"connections.hybrid_link.remove",
+		"connections.connection.create",
+		connections.UpdateManagedRootsActionID,
+		connections.RestoreManagedRootsActionID,
+		"connections.connector_token.issue",
+	}
+	if !slices.Equal(ids, want) {
+		t.Fatalf("actions %v, want %v", ids, want)
 	}
 	d := c.Actions()[0].Describe()
 	if !d.StepUp || d.Reversibility != operation.Irreversible || d.Target != operation.TargetStore {

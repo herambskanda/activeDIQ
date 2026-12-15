@@ -52,19 +52,17 @@ type managedRootsOutcome struct {
 	ConnectionID string `json:"connection_id"`
 }
 
-type rootProbesKey struct{}
-
 type rootResult struct {
 	state connection.RootState
 	err   error
 }
 
-// rootProbes are the live reads of one request, bound to its tenant and connection. They travel on the
-// context, never in the Action's input, so no client can supply one.
-type rootProbes struct {
-	tid     tenant.ID
-	conn    connection.ID
-	results map[string]rootResult
+// rootProbesKey carries the live reads of one request on the context, never in the Action's input, so no
+// client can supply them. The tenant and connection are part of the key: a lookup for any other pair
+// finds nothing, and no tenant ID is ever read back out of the context (ADR-0002 rule 5).
+type rootProbesKey struct {
+	tid  tenant.ID
+	conn connection.ID
 }
 
 // ProbeRoots reads every candidate root from the directory and returns a context that carries what it
@@ -76,7 +74,7 @@ func ProbeRoots(ctx context.Context, probe connection.RootProbe, tid tenant.ID, 
 	if err != nil || connection.RootsSettable(conn) != nil {
 		return ctx
 	}
-	got := rootProbes{tid: tid, conn: conn.ID, results: make(map[string]rootResult, len(set))}
+	got := make(map[string]rootResult, len(set))
 	for _, g := range set {
 		var r rootResult
 		switch {
@@ -87,25 +85,24 @@ func ProbeRoots(ctx context.Context, probe connection.RootProbe, tid tenant.ID, 
 		default:
 			r.state, r.err = probe.ProbeRoot(ctx, tid, conn, g)
 		}
-		got.results[g] = r
+		got[g] = r
 		if r.err != nil {
 			break
 		}
 	}
-	return context.WithValue(ctx, rootProbesKey{}, got)
+	return context.WithValue(ctx, rootProbesKey{tid, conn.ID}, got)
 }
 
 // checkRoots fails closed: every root of set needs a probe result of this tenant and connection.
 func checkRoots(ctx context.Context, tid tenant.ID, id connection.ID, set []string) error {
-	got, _ := ctx.Value(rootProbesKey{}).(rootProbes)
-	bound := got.tid == tid && got.conn == id
+	got, _ := ctx.Value(rootProbesKey{tid, id}).(map[string]rootResult)
 	refuse := func(code string) error {
 		return &operation.PlanRefusal{Code: code, Target: authority.TargetRef{Connection: string(id), GUID: string(id), Class: "connection"}}
 	}
 	for _, g := range set {
-		r, ok := got.results[g]
+		r, ok := got[g]
 		switch {
-		case !bound || !ok:
+		case !ok:
 			return refuse(reasonRootNotChecked)
 		case r.err != nil:
 			return fmt.Errorf("%w: %w", ErrRootProbeFailed, r.err)

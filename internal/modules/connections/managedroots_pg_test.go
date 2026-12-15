@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
+	"github.com/skenzeriq/activediq/internal/directory/rightstate"
+	"github.com/skenzeriq/activediq/internal/directory/writechange"
 	"github.com/skenzeriq/activediq/internal/modules/connections"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -422,9 +424,18 @@ func TestManagedRootsVerifyNotStarted(t *testing.T) {
 		if got.body["verificationStarted"] != false || e.conn.calls != calls || !slices.Equal(e.stored(t, id), []string{rootsOU1}) {
 			t.Fatalf("%s", got.raw)
 		}
-		h := e.do(t, "GET", "/health", "", "").want(t, 200)
-		if !strings.Contains(h.raw, "not_checked") || strings.Contains(h.raw, `"verified"`) {
-			t.Fatalf("health: %s", h.raw)
+		// Rights health, not GET /health: that route is sync health of active and suspended connections.
+		h, err := e.reg.Health(context.Background(), e.a, connection.ID(id), false, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(h.Families) == 0 || h.ReportsRead != rightstate.NotChecked {
+			t.Fatalf("families %v, reports %v", h.Families, h.ReportsRead)
+		}
+		for _, f := range writechange.WriteFamilies() {
+			if got := h.Family(f); got != rightstate.NotChecked {
+				t.Errorf("family %v = %v after an unverified roots change", f, got)
+			}
 		}
 	})
 }
