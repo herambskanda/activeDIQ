@@ -282,6 +282,69 @@
         },
         "x-activediq-tag": "reports"
       },
+      "RequestBox": {
+        "description": "Which Requests to list. all needs workflow.admin.",
+        "in": "query",
+        "name": "box",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/RequestBox"
+        },
+        "x-activediq-tag": "workflow"
+      },
+      "RequestId": {
+        "description": "The Request. A caller who is not a party gets the same 404 as for an id that does not exist.",
+        "in": "path",
+        "name": "requestId",
+        "required": true,
+        "schema": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "x-activediq-tag": "workflow"
+      },
+      "RequestItemEffectFilter": {
+        "description": "Only plan rows with this effect.",
+        "in": "query",
+        "name": "effect",
+        "required": false,
+        "schema": {
+          "$ref": "#/components/schemas/RequestItemEffectQuery"
+        },
+        "x-activediq-tag": "workflow"
+      },
+      "RequestPageLimit": {
+        "description": "The page size. Default 50, at most 50.",
+        "in": "query",
+        "name": "limit",
+        "required": false,
+        "schema": {
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "x-activediq-tag": "workflow"
+      },
+      "RequestPriorityFilter": {
+        "description": "Only Requests of this priority.",
+        "in": "query",
+        "name": "priority",
+        "required": false,
+        "schema": {
+          "$ref": "#/components/schemas/RequestPriorityQuery"
+        },
+        "x-activediq-tag": "workflow"
+      },
+      "RequestStateFilter": {
+        "description": "Only Requests in this state.",
+        "in": "query",
+        "name": "state",
+        "required": false,
+        "schema": {
+          "$ref": "#/components/schemas/RequestStateQuery"
+        },
+        "x-activediq-tag": "workflow"
+      },
       "RequiredIdempotencyKey": {
         "description": "The request ID. It names the audit events of the change and makes a retry of a create safe.",
         "in": "header",
@@ -392,6 +455,19 @@
           "$ref": "#/components/schemas/ReportSortOrder"
         },
         "x-activediq-tag": "reports"
+      },
+      "WorkflowIdempotencyKey": {
+        "description": "Makes a retry safe. Honoured for 24 hours per principal and operation; the same key with a different body is refused 422.",
+        "in": "header",
+        "name": "Idempotency-Key",
+        "required": true,
+        "schema": {
+          "maxLength": 128,
+          "minLength": 8,
+          "pattern": "^[A-Za-z0-9._~-]+$",
+          "type": "string"
+        },
+        "x-activediq-tag": "workflow"
       }
     },
     "responses": {
@@ -1130,6 +1206,27 @@
         ],
         "type": "object",
         "x-activediq-tag": "objects"
+      },
+      "ApproveRequestBody": {
+        "additionalProperties": false,
+        "properties": {
+          "comment": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "planHash": {
+            "description": "The plan hash of the Request as the caller read it.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "planHash"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
       },
       "AssignmentGrant": {
         "additionalProperties": false,
@@ -4672,6 +4769,43 @@
         ],
         "type": "object"
       },
+      "PersonRef": {
+        "description": "An account, by id and the name to show. Never a DN.",
+        "properties": {
+          "accountId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "displayName": {
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "displayName"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "PlanCount": {
+        "properties": {
+          "count": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "effect": {
+            "$ref": "#/components/schemas/RequestItemEffect"
+          }
+        },
+        "required": [
+          "effect",
+          "count"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
       "Problem": {
         "description": "An RFC 9457 problem. type is a relative reference, /problems/<slug>, from a closed catalogue.",
         "properties": {
@@ -4807,6 +4941,28 @@
           "value"
         ],
         "type": "object"
+      },
+      "RejectRequestBody": {
+        "additionalProperties": false,
+        "properties": {
+          "planHash": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "reason": {
+            "description": "Shown to the requester.",
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "planHash",
+          "reason"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
       },
       "ReportCategory": {
         "description": "The six categories of the 2a library (spec 6.1).",
@@ -9220,6 +9376,520 @@
         "x-activediq-enum": "open",
         "x-activediq-tag": "reports"
       },
+      "RequestBox": {
+        "enum": [
+          "to-approve",
+          "mine",
+          "all"
+        ],
+        "type": "string",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestCounts": {
+        "properties": {
+          "all": {
+            "description": "Present only for a workflow.admin holder.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mine": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "toApprove": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "toApprove",
+          "mine"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestDecision": {
+        "description": "One recorded decision. The comment is shown to the requester; it is erasable and never appears in an audit event.",
+        "properties": {
+          "comment": {
+            "maxLength": 1000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decider": {
+            "$ref": "#/components/schemas/PersonRef"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/RequestDecisionKind"
+          },
+          "planHash": {
+            "description": "The plan hash the decider saw.",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "stageIndex": {
+            "maximum": 11,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decision",
+          "stageIndex",
+          "decider",
+          "decidedAt",
+          "planHash",
+          "comment"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestDecisionKind": {
+        "enum": [
+          "approve",
+          "reject",
+          "pass"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestDetail": {
+        "description": "The Request page. request is the same row listRequests returns; the rest is what only the page needs.",
+        "properties": {
+          "blockedCount": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/RequestDecision"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "definitionName": {
+            "maxLength": 256,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "definitionVersion": {
+            "maximum": 2147483647,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "externalTicket": {
+            "description": "The ITSM ticket reference, read from the linked operation's write-once external reference.",
+            "maxLength": 256,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "irreversibleCount": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/RequestOutcome"
+          },
+          "planCounts": {
+            "items": {
+              "$ref": "#/components/schemas/PlanCount"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
+          "planHash": {
+            "description": "Send this back as planHash in a decision. A decision on a changed plan is refused 409 plan_changed.",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "previousRequestId": {
+            "description": "The Request this one was resubmitted or retried from.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request": {
+            "$ref": "#/components/schemas/RequestSummary"
+          }
+        },
+        "required": [
+          "request",
+          "planHash",
+          "planCounts",
+          "irreversibleCount",
+          "blockedCount",
+          "definitionName",
+          "definitionVersion",
+          "previousRequestId",
+          "externalTicket",
+          "decisions"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestItem": {
+        "description": "One recorded plan row.",
+        "properties": {
+          "blocked": {
+            "type": "boolean"
+          },
+          "blockedReason": {
+            "maxLength": 512,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connectionId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "effect": {
+            "$ref": "#/components/schemas/RequestItemEffect"
+          },
+          "index": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "irreversible": {
+            "type": "boolean"
+          },
+          "targetName": {
+            "description": "The name to show for the target as planned. A label, never a key.",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "targetObjectGuid": {
+            "description": "The target's objectGUID when it already exists; null for a create. A link built from it goes through the objects module's permission.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "index",
+          "effect",
+          "irreversible",
+          "blocked",
+          "blockedReason",
+          "targetName",
+          "targetObjectGuid",
+          "connectionId"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestItemEffect": {
+        "description": "What the plan row would do. Clients ignore values they do not know.",
+        "enum": [
+          "create",
+          "modify",
+          "delete",
+          "move",
+          "enable",
+          "disable",
+          "reset",
+          "noop"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestItemEffectQuery": {
+        "description": "A plan-row effect to filter by. Closed, so an unknown value is a 400.",
+        "enum": [
+          "create",
+          "modify",
+          "delete",
+          "move",
+          "enable",
+          "disable",
+          "reset",
+          "noop"
+        ],
+        "type": "string",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestItemPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RequestItem"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Pass back as cursor for the next page; null on the last page.",
+            "maxLength": 1024,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestOutcome": {
+        "description": "How a closed Request ended; RequestDetail omits it until the Request is closed. Clients ignore values they do not know.",
+        "enum": [
+          "completed",
+          "partial",
+          "failed"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RequestSummary"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Pass back as cursor for the next page; null on the last page.",
+            "maxLength": 1024,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestPriority": {
+        "description": "The Request's priority. Clients ignore values they do not know.",
+        "enum": [
+          "low",
+          "normal",
+          "high",
+          "urgent"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestPriorityQuery": {
+        "description": "A priority to filter by. Closed, so an unknown value is a 400.",
+        "enum": [
+          "low",
+          "normal",
+          "high",
+          "urgent"
+        ],
+        "type": "string",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestStage": {
+        "properties": {
+          "index": {
+            "maximum": 11,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RequestStageKind"
+          },
+          "name": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "whyAssigned": {
+            "description": "One plain sentence on why these people were chosen for the stage (FR-17).",
+            "maxLength": 512,
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "name",
+          "kind"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestStageKind": {
+        "enum": [
+          "review",
+          "approval",
+          "execute"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestState": {
+        "description": "Where a Request is. Clients ignore values they do not know.",
+        "enum": [
+          "submitted",
+          "in_review",
+          "in_approval",
+          "approved",
+          "awaiting_run",
+          "executing",
+          "closed",
+          "rejected",
+          "cancelled",
+          "expired",
+          "withdrawn"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestStateQuery": {
+        "description": "A state to filter by. Closed, so an unknown value is a 400.",
+        "enum": [
+          "submitted",
+          "in_review",
+          "in_approval",
+          "approved",
+          "awaiting_run",
+          "executing",
+          "closed",
+          "rejected",
+          "cancelled",
+          "expired",
+          "withdrawn"
+        ],
+        "type": "string",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestSummary": {
+        "properties": {
+          "actionName": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "assignees": {
+            "items": {
+              "$ref": "#/components/schemas/PersonRef"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "canDecide": {
+            "description": "True when the caller may approve or reject now. Set by the server from the kernel's own check; never derived in the client.",
+            "type": "boolean"
+          },
+          "canResubmit": {
+            "type": "boolean"
+          },
+          "canRetryFailedItems": {
+            "type": "boolean"
+          },
+          "canWithdraw": {
+            "type": "boolean"
+          },
+          "dueAt": {
+            "description": "When the Request expires. Null when no expiry applies.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemCount": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "linkedOperationId": {
+            "description": "The linked Operation.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "planValidUntil": {
+            "description": "Until when the approved plan may be released without a re-plan. Null when it does not lapse.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "priority": {
+            "$ref": "#/components/schemas/RequestPriority"
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "requester": {
+            "$ref": "#/components/schemas/PersonRef"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/RequestStage"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RequestState"
+          },
+          "submittedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestId",
+          "state",
+          "priority",
+          "linkedOperationId",
+          "actionName",
+          "itemCount",
+          "requester",
+          "stage",
+          "assignees",
+          "submittedAt",
+          "dueAt",
+          "planValidUntil",
+          "canDecide",
+          "canWithdraw",
+          "canResubmit",
+          "canRetryFailedItems"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
       "RoleCreate": {
         "additionalProperties": false,
         "description": "Input of delegation.role.create. The caller chooses roleId, so a retry is the same role. A role is never deleted; empty it with delegation.role.update.",
@@ -9293,6 +9963,19 @@
         ],
         "type": "object",
         "x-activediq-tag": "platform.authn"
+      },
+      "SetWorkflowEnabledRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
       },
       "SetupClaimRequest": {
         "additionalProperties": false,
@@ -9918,6 +10601,78 @@
         "type": "string",
         "x-activediq-enum": "open",
         "x-activediq-tag": "platform.authn"
+      },
+      "WithdrawRequestBody": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "Shown to the requester when a tenant-owner or workflow.admin holder withdraws someone else's Request.",
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowSettings": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "lastChange": {
+            "$ref": "#/components/schemas/WorkflowSettingsChange"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowSettingsChange": {
+        "description": "The last change of the switch. WorkflowSettings omits it until the switch has been changed once.",
+        "properties": {
+          "actorAccountId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "actorDisplayName": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/WorkflowSwitchDirection"
+          },
+          "drainedCount": {
+            "description": "How many open Requests the change expired (0 when switching on).",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "direction",
+          "at",
+          "actorAccountId",
+          "actorDisplayName",
+          "drainedCount"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowSwitchDirection": {
+        "enum": [
+          "on",
+          "off"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "workflow"
       }
     },
     "securitySchemes": {
@@ -24386,6 +25141,700 @@
         "x-permission": "reports.schedule"
       }
     },
+    "/requests": {
+      "get": {
+        "description": "Pages the Requests the caller is a party to, in one box: to-approve (the caller is a current assignee), mine (the caller is the requester) or all (needs workflow.admin, checked in the handler: without it 403 forbidden, because a box is not a resource). Newest first, stable order, cursor paging, at most 50 rows a page. The party filter is part of the SQL, so a Request the caller is not a party to never appears. Each row carries canDecide, canWithdraw and the like, set by the server; a client never derives them. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).",
+        "operationId": "listRequests",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestBox"
+          },
+          {
+            "$ref": "#/components/parameters/RequestStateFilter"
+          },
+          {
+            "$ref": "#/components/parameters/RequestPriorityFilter"
+          },
+          {
+            "$ref": "#/components/parameters/PageCursor"
+          },
+          {
+            "$ref": "#/components/parameters/RequestPageLimit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "toApprove": {
+                    "summary": "One Request waiting for the caller",
+                    "value": {
+                      "items": [
+                        {
+                          "actionName": "Create users (bulk)",
+                          "assignees": [
+                            {
+                              "accountId": "9e2b4d6f-0a1c-4e3b-8d57-1f6a3c5e7b02",
+                              "displayName": "Marcus Bell"
+                            }
+                          ],
+                          "canDecide": true,
+                          "canResubmit": false,
+                          "canRetryFailedItems": false,
+                          "canWithdraw": false,
+                          "dueAt": "2026-12-28T10:02:11Z",
+                          "itemCount": 20,
+                          "linkedOperationId": "3a9c7e51-1b2d-4c6f-8e40-5d7a9b0c2e11",
+                          "planValidUntil": "2026-12-14T22:02:11Z",
+                          "priority": "normal",
+                          "requestId": "0d6b1c2e-4f3a-4b8e-9d21-7c5a8e1f3b90",
+                          "requester": {
+                            "accountId": "6f1d2c4a-8b3e-4f57-9a10-2d5c7e8b9a01",
+                            "displayName": "Priya Raman"
+                          },
+                          "stage": {
+                            "index": 1,
+                            "kind": "approval",
+                            "name": "Finance approval"
+                          },
+                          "state": "in_approval",
+                          "submittedAt": "2026-12-14T10:02:11Z"
+                        }
+                      ],
+                      "nextCursor": null
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/RequestPage"
+                }
+              }
+            },
+            "description": "One page of Requests"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "List Requests in a box",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-120"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      }
+    },
+    "/requests/counts": {
+      "get": {
+        "description": "The number of open Requests in each box the caller may see: toApprove (current assignee) and mine (requester) always, all only for a workflow.admin holder (the member is then present; otherwise it is absent). The same numbers drive the nav badge and the Home \"waiting for you\" tile. Counted in SQL under the same party filter as listRequests. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).",
+        "operationId": "getRequestCounts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "approver": {
+                    "value": {
+                      "mine": 0,
+                      "toApprove": 3
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/RequestCounts"
+                }
+              }
+            },
+            "description": "Counts per visible box"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Count open Requests per box",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-120"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      }
+    },
+    "/requests/{requestId}": {
+      "get": {
+        "description": "The Request page: state, stage and assignees, the plan counts by effect with the Irreversible and blocked counts, the decisions with their reasons, the plan's validity window, the linked Operation and, when the operation came from an ITSM ticket, that ticket reference (read from the operation's write-once external reference, never copied). A caller who is not a party, and an id that does not exist, both get the same 404 (FR-25). The server sets canDecide, canWithdraw, canResubmit and canRetryFailedItems from the caller's standing. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).",
+        "operationId": "getRequest",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestDetail"
+                }
+              }
+            },
+            "description": "The Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Read one Request",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-120"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      }
+    },
+    "/requests/{requestId}/approve": {
+      "post": {
+        "description": "Records the caller's approval of the current stage, bound to the plan hash the caller saw (planHash in the body). The handler resolves the caller as a party first (a non-party gets the 404 of a missing id), calls the kernel's side-effect-free approver check for an early refusal, and then reaches the kernel only through the Request entry point, which re-runs the approver rules, the assignee basis and the coverage of the decision set. A party who fails a check gets 403 with errors[].code not_approver, self_approval, step_up_required or assignee_changed; step-up is the authenticator code, never a password. workflow.admin is never a basis to decide. 409 for a concurrent decision and 409 with errors[].code plan_changed when the plan changed since the caller read it (the Request page then reloads the new diff). On the final approval the operation is queued; the answer is the Request as it stands, and its state follows the operation within ten seconds. Idempotency-Key is required. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).",
+        "operationId": "approveRequest",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          },
+          {
+            "$ref": "#/components/parameters/WorkflowIdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "approve": {
+                  "value": {
+                    "comment": "Matches the hiring list for January.",
+                    "planHash": "4f1c9a2b7d3e8a06b15c2d4e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192"
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/ApproveRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestDetail"
+                }
+              }
+            },
+            "description": "The Request after the decision"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReuse"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Approve a Request",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 4096
+        },
+        "x-activediq-parity": [
+          "ADM-116"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      }
+    },
+    "/requests/{requestId}/items": {
+      "get": {
+        "description": "The recorded plan rows of the Request, as planned: no live directory read, so a row shows what the approver is asked to release, not what the directory holds now. Cursor paging, at most 50 rows a page, stable order. An object link in a row goes through the objects module's own permission: target scope still applies to item detail (FR-25). Filter by effect or by blocked. A non-party gets the 404 of a missing id. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).",
+        "operationId": "listRequestItems",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          },
+          {
+            "$ref": "#/components/parameters/RequestItemEffectFilter"
+          },
+          {
+            "$ref": "#/components/parameters/PageCursor"
+          },
+          {
+            "$ref": "#/components/parameters/RequestPageLimit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestItemPage"
+                }
+              }
+            },
+            "description": "One page of plan rows"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Page the plan rows of a Request",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-120"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      }
+    },
+    "/requests/{requestId}/reject": {
+      "post": {
+        "description": "Rejects the Request at the current stage with a reason of 1 to 1,000 characters, shown to the requester. The operation ends rejected and nothing is applied. Same party guard, kernel checks and refusals as approveRequest (404 for a non-party, 403 not_approver, self_approval, step_up_required or assignee_changed, 409 on a concurrent decision, 409 plan_changed when the hash is stale). Idempotency-Key is required. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).",
+        "operationId": "rejectRequest",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          },
+          {
+            "$ref": "#/components/parameters/WorkflowIdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "reject": {
+                  "value": {
+                    "planHash": "4f1c9a2b7d3e8a06b15c2d4e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192",
+                    "reason": "Three of the names are contractors; resubmit them under the contractor template."
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/RejectRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestDetail"
+                }
+              }
+            },
+            "description": "The Request after the decision"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReuse"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Reject a Request",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 4096
+        },
+        "x-activediq-parity": [
+          "ADM-116"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      }
+    },
+    "/requests/{requestId}/resubmit": {
+      "post": {
+        "description": "Offered by the server (canResubmit) on a rejected, expired or withdrawn Request of the caller. It plans the same action again from the requester's current input and opens a new Request linked to this one (previousRequestId); this one is left as it was. The new plan goes through the gate again, so a definition that now matches applies. 202 with the new Request. Idempotency-Key is required. Only the requester may resubmit; any other caller gets 404. While approval workflows are off: 404 feature_disabled.",
+        "operationId": "resubmitRequest",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          },
+          {
+            "$ref": "#/components/parameters/WorkflowIdempotencyKey"
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestDetail"
+                }
+              }
+            },
+            "description": "The new Request, linked to the one resubmitted",
+            "headers": {
+              "Location": {
+                "description": "The new Request.",
+                "schema": {
+                  "maxLength": 256,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReuse"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "Edit and resubmit a rejected or expired Request",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 4096
+        },
+        "x-activediq-parity": [
+          "ADM-120"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "workflow.request"
+      }
+    },
+    "/requests/{requestId}/retry-failed-items": {
+      "post": {
+        "description": "Offered by the server (canRetryFailedItems) on a closed Request whose operation ended partial or failed. It plans a new operation over the failed items only, linked to this Request (the original is never edited), and sends it through the gate again, so it can be held and approved afresh. 202 with the new Request. Idempotency-Key is required. Only the requester may retry; any other caller gets 404. While approval workflows are off: 404 feature_disabled.",
+        "operationId": "retryRequestFailedItems",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          },
+          {
+            "$ref": "#/components/parameters/WorkflowIdempotencyKey"
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestDetail"
+                }
+              }
+            },
+            "description": "The new Request, linked to this one",
+            "headers": {
+              "Location": {
+                "description": "The new Request.",
+                "schema": {
+                  "maxLength": 256,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReuse"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "Retry the failed items of a partial or failed Request",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 4096
+        },
+        "x-activediq-parity": [
+          "ADM-120"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "workflow.request"
+      }
+    },
+    "/requests/{requestId}/withdraw": {
+      "post": {
+        "description": "The requester withdraws their own open Request: the operation is cancelled and nothing is applied. A tenant-owner or workflow.admin holder may withdraw any open Request (the operation is then rejected with reason withdrawn_by_admin and the requester is told); that standing is checked in the handler, so the one declared permission is workflow.request. The caller must be a party, else 404 as for a missing id. A Request that is no longer open answers 409. Withdrawal writes a state change, never a delete. Idempotency-Key is optional: withdrawing twice answers 409 the second time. While approval workflows are off: 404 feature_disabled.",
+        "operationId": "withdrawRequest",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithdrawRequestBody"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestDetail"
+                }
+              }
+            },
+            "description": "The Request after withdrawal"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReuse"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "Withdraw an open Request",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 4096
+        },
+        "x-activediq-parity": [
+          "ADM-120"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "workflow.request"
+      }
+    },
     "/setup/claim": {
       "post": {
         "description": "The first-run setup gate (TM-TB16-T7). A fresh install writes a one-time setup secret where only the installing administrator can read it (`activediq-server setup show`). Presenting it here claims setup: in one step the secret is consumed and the first tenant-owner account is created and granted the tenant-owner role (a failure creating the owner leaves the secret unconsumed). The secret never works again. The new account has no credential yet and cannot sign in until one is enrolled. Success answers 204 and no body. A second claim is refused like any other failure. Every failure has one shape, 401 /problems/setup-refused: wrong secret, expired secret, already-used secret, and an install that is not in first-run state are indistinguishable. The source-IP limiter may answer 429. No default account exists before or after.",
@@ -24436,6 +25885,149 @@
         "x-activediq-scope": "platform",
         "x-activediq-stability": "preview",
         "x-permission": "anonymous"
+      }
+    },
+    "/workflow/settings": {
+      "get": {
+        "description": "Returns whether approval workflows are on for the tenant, and the last change (direction, who, when, how many open Requests the change drained). The console reads this for the \"Approval workflows are off\" state of /requests and for the 14-day settings-change banner, because every other workflow operation answers 404 feature_disabled while the switch is off; this and setWorkflowEnabled are the only two that always answer. Session principals only. Needs workflow.admin (control-plane: personal to an account, never carried by a group, token or automation policy).",
+        "operationId": "getWorkflowSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "off": {
+                    "summary": "Never switched on",
+                    "value": {
+                      "enabled": false
+                    }
+                  },
+                  "on": {
+                    "summary": "Switched on by an administrator",
+                    "value": {
+                      "enabled": true,
+                      "lastChange": {
+                        "actorAccountId": "6f1d2c4a-8b3e-4f57-9a10-2d5c7e8b9a01",
+                        "actorDisplayName": "Priya Raman",
+                        "at": "2026-12-14T09:30:00Z",
+                        "direction": "on",
+                        "drainedCount": 0
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowSettings"
+                }
+              }
+            },
+            "description": "The switch and its last change"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Read the approval-workflow switch",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-116"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "workflow.admin"
+      },
+      "put": {
+        "description": "A direct audited settings write. It is not an Action: it is not in the operation registry and never reaches the gate or a kernel hold, so no definition can delay it. Step-up is required in both directions (a fresh authenticator code); a stale session is refused 403 with errors[].code step_up_required before anything is read for update. One transaction, in this order: lock the settings row; if the value is unchanged answer 200 with no write and no event; when switching off, expire every open Request with reason feature_disabled (kernel-held operations that carry a Request included; operations already queued or running, and kernel holds with no Request, are left alone); write the setting; write the audit event workflow.settings.changed. Any error rolls everything back. A non-suppressible notice goes to every other tenant-owner and workflow.admin holder, each drained requester gets the expiry notice, and the event goes to the SIEM stream. There is no two-person rule. Needs workflow.admin (control-plane). Session principals only. No Idempotency-Key: setting the value it already has is a no-op 200.",
+        "operationId": "setWorkflowEnabled",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "off": {
+                  "summary": "Switch off; open Requests are expired",
+                  "value": {
+                    "enabled": false
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/SetWorkflowEnabledRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowSettings"
+                }
+              }
+            },
+            "description": "The switch after the call, and what the call drained"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Turn approval workflows on or off",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 1024
+        },
+        "x-activediq-parity": [
+          "ADM-116"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "workflow.admin"
       }
     }
   },
@@ -24509,6 +26101,10 @@
     {
       "description": "The caller's own console preferences (the Home layout). Session principals only; one row per account per key, with a revision for optimistic concurrency. Permission uiprefs.self.",
       "name": "uiprefs"
+    },
+    {
+      "description": "Approval workflows. Requests that hold an operation for approval, the boxes and counts, approve, reject, withdraw, resubmit and retry-failed-items, and the tenant switch. Party operations are authenticated and session only (TM-WF-PARTY); permissions workflow.request and workflow.admin.",
+      "name": "workflow"
     }
   ]
 }

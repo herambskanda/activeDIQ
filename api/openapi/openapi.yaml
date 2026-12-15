@@ -47,6 +47,8 @@ tags:
     description: Help-desk caller verification. A technician issues a one-time code to the caller's held contact factor and checks what the caller reads back; POST only, CSRF-protected, idempotent. Permission helpdesk.caller.verify.
   - name: objects
     description: Directory object writes. Create, change, move, rename, delete, restore, reset and membership Actions of users, groups, computers, contacts and OUs, each with a preview twin and a per-class undo pair; permissions objects.<class>.<verb>. Also the read-only Action catalogue.
+  - name: workflow
+    description: Approval workflows. Requests that hold an operation for approval, the boxes and counts, approve, reject, withdraw, resubmit and retry-failed-items, and the tenant switch. Party operations are authenticated and session only (TM-WF-PARTY); permissions workflow.request and workflow.admin.
 components:
   securitySchemes:
     bearer:
