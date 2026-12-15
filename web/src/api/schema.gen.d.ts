@@ -3228,6 +3228,186 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Requests in a box
+         * @description Pages the Requests the caller is a party to, in one box: to-approve (the caller is a current assignee), mine (the caller is the requester) or all (needs workflow.admin, checked in the handler: without it 403 forbidden, because a box is not a resource). Newest first, stable order, cursor paging, at most 50 rows a page. The party filter is part of the SQL, so a Request the caller is not a party to never appears. Each row carries canDecide, canWithdraw and the like, set by the server; a client never derives them. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
+         */
+        get: operations["listRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/requests/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one Request
+         * @description The Request page: state, stage and assignees, the plan counts by effect with the Irreversible and blocked counts, the decisions with their reasons, the plan's validity window, the linked Operation and, when the operation came from an ITSM ticket, that ticket reference (read from the operation's write-once external reference, never copied). A caller who is not a party, and an id that does not exist, both get the same 404 (FR-25). The server sets canDecide, canWithdraw, canResubmit and canRetryFailedItems from the caller's standing. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
+         */
+        get: operations["getRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/requests/{requestId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a Request
+         * @description Records the caller's approval of the current stage, bound to the plan hash the caller saw (planHash in the body). The handler resolves the caller as a party first (a non-party gets the 404 of a missing id), calls the kernel's side-effect-free approver check for an early refusal, and then reaches the kernel only through the Request entry point, which re-runs the approver rules, the assignee basis and the coverage of the decision set. A party who fails a check gets 403 with errors[].code not_approver, self_approval, step_up_required or assignee_changed; step-up is the authenticator code, never a password. workflow.admin is never a basis to decide. 409 for a concurrent decision and 409 with errors[].code plan_changed when the plan changed since the caller read it (the Request page then reloads the new diff). On the final approval the operation is queued; the answer is the Request as it stands, and its state follows the operation within ten seconds. Idempotency-Key is required. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
+         */
+        post: operations["approveRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/requests/{requestId}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Page the plan rows of a Request
+         * @description The recorded plan rows of the Request, as planned: no live directory read, so a row shows what the approver is asked to release, not what the directory holds now. Cursor paging, at most 50 rows a page, stable order. An object link in a row goes through the objects module's own permission: target scope still applies to item detail (FR-25). Filter by effect or by blocked. A non-party gets the 404 of a missing id. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
+         */
+        get: operations["listRequestItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/requests/{requestId}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject a Request
+         * @description Rejects the Request at the current stage with a reason of 1 to 1,000 characters, shown to the requester. The operation ends rejected and nothing is applied. Same party guard, kernel checks and refusals as approveRequest (404 for a non-party, 403 not_approver, self_approval, step_up_required or assignee_changed, 409 on a concurrent decision, 409 plan_changed when the hash is stale). Idempotency-Key is required. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
+         */
+        post: operations["rejectRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/requests/{requestId}/resubmit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Edit and resubmit a rejected or expired Request
+         * @description Offered by the server (canResubmit) on a rejected, expired or withdrawn Request of the caller. It plans the same action again from the requester's current input and opens a new Request linked to this one (previousRequestId); this one is left as it was. The new plan goes through the gate again, so a definition that now matches applies. 202 with the new Request. Idempotency-Key is required. Only the requester may resubmit; any other caller gets 404. While approval workflows are off: 404 feature_disabled.
+         */
+        post: operations["resubmitRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/requests/{requestId}/retry-failed-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry the failed items of a partial or failed Request
+         * @description Offered by the server (canRetryFailedItems) on a closed Request whose operation ended partial or failed. It plans a new operation over the failed items only, linked to this Request (the original is never edited), and sends it through the gate again, so it can be held and approved afresh. 202 with the new Request. Idempotency-Key is required. Only the requester may retry; any other caller gets 404. While approval workflows are off: 404 feature_disabled.
+         */
+        post: operations["retryRequestFailedItems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/requests/{requestId}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw an open Request
+         * @description The requester withdraws their own open Request: the operation is cancelled and nothing is applied. A tenant-owner or workflow.admin holder may withdraw any open Request (the operation is then rejected with reason withdrawn_by_admin and the requester is told); that standing is checked in the handler, so the one declared permission is workflow.request. The caller must be a party, else 404 as for a missing id. A Request that is no longer open answers 409. Withdrawal writes a state change, never a delete. Idempotency-Key is optional: withdrawing twice answers 409 the second time. While approval workflows are off: 404 feature_disabled.
+         */
+        post: operations["withdrawRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/requests/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count open Requests per box
+         * @description The number of open Requests in each box the caller may see: toApprove (current assignee) and mine (requester) always, all only for a workflow.admin holder (the member is then present; otherwise it is absent). The same numbers drive the nav badge and the Home "waiting for you" tile. Counted in SQL under the same party filter as listRequests. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
+         */
+        get: operations["getRequestCounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/setup/claim": {
         parameters: {
             query?: never;
@@ -3242,6 +3422,30 @@ export interface paths {
          * @description The first-run setup gate (TM-TB16-T7). A fresh install writes a one-time setup secret where only the installing administrator can read it (`activediq-server setup show`). Presenting it here claims setup: in one step the secret is consumed and the first tenant-owner account is created and granted the tenant-owner role (a failure creating the owner leaves the secret unconsumed). The secret never works again. The new account has no credential yet and cannot sign in until one is enrolled. Success answers 204 and no body. A second claim is refused like any other failure. Every failure has one shape, 401 /problems/setup-refused: wrong secret, expired secret, already-used secret, and an install that is not in first-run state are indistinguishable. The source-IP limiter may answer 429. No default account exists before or after.
          */
         post: operations["claimFirstRunSetup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflow/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the approval-workflow switch
+         * @description Returns whether approval workflows are on for the tenant, and the last change (direction, who, when, how many open Requests the change drained). The console reads this for the "Approval workflows are off" state of /requests and for the 14-day settings-change banner, because every other workflow operation answers 404 feature_disabled while the switch is off; this and setWorkflowEnabled are the only two that always answer. Session principals only. Needs workflow.admin (control-plane: personal to an account, never carried by a group, token or automation policy).
+         */
+        get: operations["getWorkflowSettings"];
+        /**
+         * Turn approval workflows on or off
+         * @description A direct audited settings write. It is not an Action: it is not in the operation registry and never reaches the gate or a kernel hold, so no definition can delay it. Step-up is required in both directions (a fresh authenticator code); a stale session is refused 403 with errors[].code step_up_required before anything is read for update. One transaction, in this order: lock the settings row; if the value is unchanged answer 200 with no write and no event; when switching off, expire every open Request with reason feature_disabled (kernel-held operations that carry a Request included; operations already queued or running, and kernel holds with no Request, are left alone); write the setting; write the audit event workflow.settings.changed. Any error rolls everything back. A non-suppressible notice goes to every other tenant-owner and workflow.admin holder, each drained requester gets the expiry notice, and the event goes to the SIEM stream. There is no two-person rule. Needs workflow.admin (control-plane). Session principals only. No Idempotency-Key: setting the value it already has is a no-op 200.
+         */
+        put: operations["setWorkflowEnabled"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3278,6 +3482,11 @@ export interface components {
             /** @description Where the Action writes (directory or store). Clients accept values they do not know. */
             target: string;
             version: number;
+        };
+        ApproveRequestBody: {
+            comment?: string;
+            /** @description The plan hash of the Request as the caller read it. */
+            planHash: string;
         };
         /** @description Input of delegation.assignment.grant. The caller chooses assignmentId, so a retry is the same grant. A role holding a control_plane permission is granted to an account only. */
         AssignmentGrant: {
@@ -4390,6 +4599,16 @@ export interface components {
         PageInfo: {
             nextCursor: string | null;
         };
+        /** @description An account, by id and the name to show. Never a DN. */
+        PersonRef: {
+            /** Format: uuid */
+            accountId: string;
+            displayName: string;
+        };
+        PlanCount: {
+            count: number;
+            effect: components["schemas"]["RequestItemEffect"];
+        };
         /** @description An RFC 9457 problem. type is a relative reference, /problems/<slug>, from a closed catalogue. */
         Problem: {
             code?: string;
@@ -4427,6 +4646,11 @@ export interface components {
         Rdn: {
             type: string;
             value: string;
+        };
+        RejectRequestBody: {
+            planHash: string;
+            /** @description Shown to the requester. */
+            reason: string;
         };
         /**
          * @description The six categories of the 2a library (spec 6.1).
@@ -5696,6 +5920,151 @@ export interface components {
         };
         /** @enum {string} */
         ReportWidgetView: "count" | "table" | "trend" | (string & {});
+        /** @enum {string} */
+        RequestBox: "to-approve" | "mine" | "all";
+        RequestCounts: {
+            /** @description Present only for a workflow.admin holder. */
+            all?: number;
+            mine: number;
+            toApprove: number;
+        };
+        /** @description One recorded decision. The comment is shown to the requester; it is erasable and never appears in an audit event. */
+        RequestDecision: {
+            comment: string | null;
+            /** Format: date-time */
+            decidedAt: string;
+            decider: components["schemas"]["PersonRef"];
+            decision: components["schemas"]["RequestDecisionKind"];
+            /** @description The plan hash the decider saw. */
+            planHash: string;
+            stageIndex: number;
+        };
+        /** @enum {string} */
+        RequestDecisionKind: "approve" | "reject" | "pass" | (string & {});
+        /** @description The Request page. request is the same row listRequests returns; the rest is what only the page needs. */
+        RequestDetail: {
+            blockedCount: number;
+            decisions: components["schemas"]["RequestDecision"][];
+            definitionName: string | null;
+            definitionVersion: number | null;
+            /** @description The ITSM ticket reference, read from the linked operation's write-once external reference. */
+            externalTicket: string | null;
+            irreversibleCount: number;
+            outcome?: components["schemas"]["RequestOutcome"];
+            planCounts: components["schemas"]["PlanCount"][];
+            /** @description Send this back as planHash in a decision. A decision on a changed plan is refused 409 plan_changed. */
+            planHash: string;
+            /**
+             * Format: uuid
+             * @description The Request this one was resubmitted or retried from.
+             */
+            previousRequestId: string | null;
+            request: components["schemas"]["RequestSummary"];
+        };
+        /** @description One recorded plan row. */
+        RequestItem: {
+            blocked: boolean;
+            blockedReason: string | null;
+            /** Format: uuid */
+            connectionId: string | null;
+            effect: components["schemas"]["RequestItemEffect"];
+            index: number;
+            irreversible: boolean;
+            /** @description The name to show for the target as planned. A label, never a key. */
+            targetName: string;
+            /**
+             * Format: uuid
+             * @description The target's objectGUID when it already exists; null for a create. A link built from it goes through the objects module's permission.
+             */
+            targetObjectGuid: string | null;
+        };
+        /**
+         * @description What the plan row would do. Clients ignore values they do not know.
+         * @enum {string}
+         */
+        RequestItemEffect: "create" | "modify" | "delete" | "move" | "enable" | "disable" | "reset" | "noop" | (string & {});
+        /**
+         * @description A plan-row effect to filter by. Closed, so an unknown value is a 400.
+         * @enum {string}
+         */
+        RequestItemEffectQuery: "create" | "modify" | "delete" | "move" | "enable" | "disable" | "reset" | "noop";
+        RequestItemPage: {
+            items: components["schemas"]["RequestItem"][];
+            /** @description Pass back as cursor for the next page; null on the last page. */
+            nextCursor: string | null;
+        };
+        /**
+         * @description How a closed Request ended; RequestDetail omits it until the Request is closed. Clients ignore values they do not know.
+         * @enum {string}
+         */
+        RequestOutcome: "completed" | "partial" | "failed" | (string & {});
+        RequestPage: {
+            items: components["schemas"]["RequestSummary"][];
+            /** @description Pass back as cursor for the next page; null on the last page. */
+            nextCursor: string | null;
+        };
+        /**
+         * @description The Request's priority. Clients ignore values they do not know.
+         * @enum {string}
+         */
+        RequestPriority: "low" | "normal" | "high" | "urgent" | (string & {});
+        /**
+         * @description A priority to filter by. Closed, so an unknown value is a 400.
+         * @enum {string}
+         */
+        RequestPriorityQuery: "low" | "normal" | "high" | "urgent";
+        RequestStage: {
+            index: number;
+            kind: components["schemas"]["RequestStageKind"];
+            name: string;
+            /** @description One plain sentence on why these people were chosen for the stage (FR-17). */
+            whyAssigned?: string;
+        };
+        /** @enum {string} */
+        RequestStageKind: "review" | "approval" | "execute" | (string & {});
+        /**
+         * @description Where a Request is. Clients ignore values they do not know.
+         * @enum {string}
+         */
+        RequestState: "submitted" | "in_review" | "in_approval" | "approved" | "awaiting_run" | "executing" | "closed" | "rejected" | "cancelled" | "expired" | "withdrawn" | (string & {});
+        /**
+         * @description A state to filter by. Closed, so an unknown value is a 400.
+         * @enum {string}
+         */
+        RequestStateQuery: "submitted" | "in_review" | "in_approval" | "approved" | "awaiting_run" | "executing" | "closed" | "rejected" | "cancelled" | "expired" | "withdrawn";
+        RequestSummary: {
+            actionName: string;
+            assignees: components["schemas"]["PersonRef"][];
+            /** @description True when the caller may approve or reject now. Set by the server from the kernel's own check; never derived in the client. */
+            canDecide: boolean;
+            canResubmit: boolean;
+            canRetryFailedItems: boolean;
+            canWithdraw: boolean;
+            /**
+             * Format: date-time
+             * @description When the Request expires. Null when no expiry applies.
+             */
+            dueAt: string | null;
+            itemCount: number;
+            /**
+             * Format: uuid
+             * @description The linked Operation.
+             */
+            linkedOperationId: string;
+            /**
+             * Format: date-time
+             * @description Until when the approved plan may be released without a re-plan. Null when it does not lapse.
+             */
+            planValidUntil: string | null;
+            priority: components["schemas"]["RequestPriority"];
+            requester: components["schemas"]["PersonRef"];
+            /** Format: uuid */
+            requestId: string;
+            stage: components["schemas"]["RequestStage"];
+            state: components["schemas"]["RequestState"];
+            /** Format: date-time */
+            submittedAt: string;
+        };
         /** @description Input of delegation.role.create. The caller chooses roleId, so a retry is the same role. A role is never deleted; empty it with delegation.role.update. */
         RoleCreate: {
             name: string;
@@ -5725,6 +6094,9 @@ export interface components {
         SetupOwner: {
             displayName: string;
             email: string;
+        };
+        SetWorkflowEnabledRequest: {
+            enabled: boolean;
         };
         /** @description A destination as stored. It never carries a credential. */
         SiemDestination: {
@@ -5920,6 +6292,27 @@ export interface components {
          * @enum {string}
          */
         WebAuthnUserVerification: "required" | "preferred" | "discouraged" | (string & {});
+        WithdrawRequestBody: {
+            /** @description Shown to the requester when a tenant-owner or workflow.admin holder withdraws someone else's Request. */
+            reason?: string;
+        };
+        WorkflowSettings: {
+            enabled: boolean;
+            lastChange?: components["schemas"]["WorkflowSettingsChange"];
+        };
+        /** @description The last change of the switch. WorkflowSettings omits it until the switch has been changed once. */
+        WorkflowSettingsChange: {
+            /** Format: uuid */
+            actorAccountId: string;
+            actorDisplayName: string;
+            /** Format: date-time */
+            at: string;
+            direction: components["schemas"]["WorkflowSwitchDirection"];
+            /** @description How many open Requests the change expired (0 when switching on). */
+            drainedCount: number;
+        };
+        /** @enum {string} */
+        WorkflowSwitchDirection: "on" | "off" | (string & {});
     };
     responses: {
         /** @description The code could not be delivered. No code exists, none is shown and the issue does not count against the limits. */
@@ -6654,6 +7047,18 @@ export interface components {
         PageLimit: number;
         /** @description The rowKey of a policy row of the run (a GUID). */
         PolicyId: string;
+        /** @description Which Requests to list. all needs workflow.admin. */
+        RequestBox: components["schemas"]["RequestBox"];
+        /** @description The Request. A caller who is not a party gets the same 404 as for an id that does not exist. */
+        RequestId: string;
+        /** @description Only plan rows with this effect. */
+        RequestItemEffectFilter: components["schemas"]["RequestItemEffectQuery"];
+        /** @description The page size. Default 50, at most 50. */
+        RequestPageLimit: number;
+        /** @description Only Requests of this priority. */
+        RequestPriorityFilter: components["schemas"]["RequestPriorityQuery"];
+        /** @description Only Requests in this state. */
+        RequestStateFilter: components["schemas"]["RequestStateQuery"];
         /** @description The request ID. It names the audit events of the change and makes a retry of a create safe. */
         RequiredIdempotencyKey: string;
         /** @description The ETag of the version being changed (a schedule, or the replication thresholds). A stale value answers precondition-failed; an absent one precondition-required. */
@@ -6674,6 +7079,8 @@ export interface components {
         SortBy: components["schemas"]["ReportColumnId"];
         /** @description The sort direction. Absent is ascending. */
         SortOrder: components["schemas"]["ReportSortOrder"];
+        /** @description Makes a retry safe. Honoured for 24 hours per principal and operation; the same key with a different body is refused 422. */
+        WorkflowIdempotencyKey: string;
     };
     requestBodies: never;
     headers: never;
@@ -13852,6 +14259,321 @@ export interface operations {
             500: components["responses"]["Internal"];
         };
     };
+    listRequests: {
+        parameters: {
+            query: {
+                /** @description Which Requests to list. all needs workflow.admin. */
+                box: components["parameters"]["RequestBox"];
+                /** @description The nextCursor of the previous page. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description The page size. Default 50, at most 50. */
+                limit?: components["parameters"]["RequestPageLimit"];
+                /** @description Only Requests of this priority. */
+                priority?: components["parameters"]["RequestPriorityFilter"];
+                /** @description Only Requests in this state. */
+                state?: components["parameters"]["RequestStateFilter"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of Requests */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestPage"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    getRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Request. A caller who is not a party gets the same 404 as for an id that does not exist. */
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Request */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestDetail"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    approveRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Makes a retry safe. Honoured for 24 hours per principal and operation; the same key with a different body is refused 422. */
+                "Idempotency-Key": components["parameters"]["WorkflowIdempotencyKey"];
+            };
+            path: {
+                /** @description The Request. A caller who is not a party gets the same 404 as for an id that does not exist. */
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveRequestBody"];
+            };
+        };
+        responses: {
+            /** @description The Request after the decision */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestDetail"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["IdempotencyKeyReuse"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    listRequestItems: {
+        parameters: {
+            query?: {
+                /** @description The nextCursor of the previous page. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description Only plan rows with this effect. */
+                effect?: components["parameters"]["RequestItemEffectFilter"];
+                /** @description The page size. Default 50, at most 50. */
+                limit?: components["parameters"]["RequestPageLimit"];
+            };
+            header?: never;
+            path: {
+                /** @description The Request. A caller who is not a party gets the same 404 as for an id that does not exist. */
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of plan rows */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestItemPage"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    rejectRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Makes a retry safe. Honoured for 24 hours per principal and operation; the same key with a different body is refused 422. */
+                "Idempotency-Key": components["parameters"]["WorkflowIdempotencyKey"];
+            };
+            path: {
+                /** @description The Request. A caller who is not a party gets the same 404 as for an id that does not exist. */
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectRequestBody"];
+            };
+        };
+        responses: {
+            /** @description The Request after the decision */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestDetail"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["IdempotencyKeyReuse"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    resubmitRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Makes a retry safe. Honoured for 24 hours per principal and operation; the same key with a different body is refused 422. */
+                "Idempotency-Key": components["parameters"]["WorkflowIdempotencyKey"];
+            };
+            path: {
+                /** @description The Request. A caller who is not a party gets the same 404 as for an id that does not exist. */
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new Request, linked to the one resubmitted */
+            202: {
+                headers: {
+                    /** @description The new Request. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestDetail"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["IdempotencyKeyReuse"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    retryRequestFailedItems: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Makes a retry safe. Honoured for 24 hours per principal and operation; the same key with a different body is refused 422. */
+                "Idempotency-Key": components["parameters"]["WorkflowIdempotencyKey"];
+            };
+            path: {
+                /** @description The Request. A caller who is not a party gets the same 404 as for an id that does not exist. */
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new Request, linked to this one */
+            202: {
+                headers: {
+                    /** @description The new Request. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestDetail"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["IdempotencyKeyReuse"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    withdrawRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a mutating bulk call safe to retry. The same key with a different body is refused. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The Request. A caller who is not a party gets the same 404 as for an id that does not exist. */
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["WithdrawRequestBody"];
+            };
+        };
+        responses: {
+            /** @description The Request after withdrawal */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestDetail"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["IdempotencyKeyReuse"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    getRequestCounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Counts per visible box */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestCounts"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
     claimFirstRunSetup: {
         parameters: {
             query?: never;
@@ -13874,6 +14596,61 @@ export interface operations {
             };
             400: components["responses"]["Validation"];
             401: components["responses"]["SetupRefused"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    getWorkflowSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The switch and its last change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowSettings"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    setWorkflowEnabled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetWorkflowEnabledRequest"];
+            };
+        };
+        responses: {
+            /** @description The switch after the call, and what the call drained */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowSettings"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             413: components["responses"]["PayloadTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["RateLimited"];
