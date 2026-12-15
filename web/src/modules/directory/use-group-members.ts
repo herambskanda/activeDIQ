@@ -12,6 +12,9 @@ export type MembersView = components["schemas"]["GroupMembersView"];
 interface Counts {
   readonly direct: number;
   readonly effective: number;
+  /** A partial count is a lower bound: some members could not be counted. */
+  readonly directPartial: boolean;
+  readonly effectivePartial: boolean;
 }
 
 type Settled = { readonly for: string; readonly group: string } & (
@@ -101,7 +104,12 @@ export function useGroupMembers(
   const counts =
     last === undefined || last.directCount === null || last.effectiveCount === null
       ? undefined
-      : { direct: last.directCount, effective: last.effectiveCount };
+      : {
+          direct: last.directCount,
+          effective: last.effectiveCount,
+          directPartial: last.directPartial === true,
+          effectivePartial: last.effectivePartial === true,
+        };
   const state: MembersState =
     settled !== undefined && settled.for === key
       ? { ...settled, counts }

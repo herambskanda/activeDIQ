@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
@@ -203,7 +204,7 @@ func (r *ChangeFeedReader) Read(ctx context.Context, tid tenant.ID, req FeedRequ
 	} else {
 		creq.Start = &connectorv1.ChangeFeedRequest_Prime{Prime: &connectorv1.FeedPrime{}}
 	}
-	cc, err := r.src.Connector(ctx, string(req.Connection))
+	cc, err := r.src.Connector(authority.WithTenant(ctx, tid.String()), string(req.Connection))
 	if err != nil {
 		return FeedResult{}, err
 	}

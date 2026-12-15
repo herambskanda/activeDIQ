@@ -623,7 +623,12 @@ describe("the library", () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }));
     });
     const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    // aria-controls names the listbox only while it is on the page.
+    expect(input.getAttribute("aria-controls")).toBeNull();
     await setValue(input, "recently logged");
+    await settle(SEARCH_DEBOUNCE_MS);
+    const listId = input.getAttribute("aria-controls")!;
+    expect(document.getElementById(listId)?.getAttribute("role")).toBe("listbox");
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });

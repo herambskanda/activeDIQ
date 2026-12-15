@@ -197,6 +197,20 @@ func (e *Enroller) readyServer() error {
 	return e.Enrollment.ready()
 }
 
+// activeServerCA returns the active server CA and never creates one. The listener creates it at start (ServerPin),
+// so at enrolment its absence is a fault.
+func (e *Enroller) activeServerCA(ctx context.Context, tx store.Tx) (serverCA, error) {
+	cas, err := e.loadServerCAs(ctx, tx)
+	if err != nil {
+		return serverCA{}, err
+	}
+	if len(cas) == 0 || !cas[0].active {
+		e.Alerts.Raise(ctx, Alert{Kind: AlertServerCAMaterial})
+		return serverCA{}, errCAIntegrity
+	}
+	return cas[0], nil
+}
+
 // ensureServerCA returns the active server CA, creating the installation's first one when there is none.
 // Creation is idempotent under concurrency: the partial unique index admits one active CA, the loser re-reads.
 func (e *Enroller) ensureServerCA(ctx context.Context, tx store.Tx) (serverCA, error) {
@@ -208,15 +222,8 @@ func (e *Enroller) ensureServerCA(ctx context.Context, tx store.Tx) (serverCA, e
 		if _, err := createServerCA(ctx, tx, e.InstallationKeys, e.now()); err != nil {
 			return serverCA{}, err
 		}
-		if cas, err = e.loadServerCAs(ctx, tx); err != nil {
-			return serverCA{}, err
-		}
 	}
-	if len(cas) == 0 || !cas[0].active {
-		e.Alerts.Raise(ctx, Alert{Kind: AlertServerCAMaterial})
-		return serverCA{}, errCAIntegrity
-	}
-	return cas[0], nil
+	return e.activeServerCA(ctx, tx)
 }
 
 // createServerCA generates the server CA key and certificate, seals the key under the installation DEK
