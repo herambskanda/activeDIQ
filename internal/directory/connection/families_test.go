@@ -139,6 +139,26 @@ func TestForcedTier0RootNeverVerifies(t *testing.T) {
 	})
 }
 
+// B15: a root that verified and later reads Tier-0 gives no evidence any more.
+func TestStoredRootTurnedTier0NotChecked(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := newRootSvc(t, s)
+		c := e.draft(t)
+		e.seedRoots(t, e.a, c.ID, rootOU1)
+		e.verify(t, e.a, c.ID, judged(rootOU1))
+		allFamilies(t, health(t, e.env, e.a, c.ID), rightstate.Verified)
+
+		turned := judged(rootOU1)
+		turned.Roots[0].Outcome = connection.RootTier0Skipped
+		e.verify(t, e.a, c.ID, turned)
+		h := health(t, e.env, e.a, c.ID)
+		allFamilies(t, h, rightstate.NotChecked)
+		if h.ReportsRead != rightstate.NotChecked {
+			t.Fatalf("reports = %s", h.ReportsRead)
+		}
+	})
+}
+
 // A5b: a run is asked about the stored roots.
 func TestRunAsksAboutStoredManagedRoots(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {

@@ -54,10 +54,12 @@ func (r *routesAudit) AppendPlatform(ctx context.Context, tx store.Tx, ev audit.
 type routesConnector struct {
 	res   connection.VerifyResult
 	calls int
+	last  connection.VerifyRequest
 }
 
-func (c *routesConnector) VerifyConnection(context.Context, connection.VerifyRequest) (connection.VerifyResult, error) {
+func (c *routesConnector) VerifyConnection(_ context.Context, r connection.VerifyRequest) (connection.VerifyResult, error) {
 	c.calls++
+	c.last = r
 	return c.res, nil
 }
 
@@ -105,7 +107,7 @@ func (a routesAuthz) FactsQuery(_ authority.Chain, _ authz.Permission, t authori
 }
 
 func (a routesAuthz) Authorize(_ context.Context, _ authority.Chain, p authz.Permission, _ authority.TargetRef, _ authority.Facts) error {
-	if (p == connections.ManagePermission || p == fleetsql.PermissionIssue) && !a.s.runnerRefuses {
+	if (p == connections.ManagePermission || p == fleetsql.PermissionIssue || p == operation.PermApprove) && !a.s.runnerRefuses {
 		return nil
 	}
 	return errors.New("not granted")
@@ -151,6 +153,10 @@ type routesEnv struct {
 	hook  *routesHook
 	rec   *routesAudit
 	api   http.Handler
+
+	runner *operation.Runner
+	probe  *routesProbe
+	gate   *routesGate
 }
 
 func newRoutesEnv(t *testing.T, s *storetest.Server) *routesEnv {
@@ -158,7 +164,7 @@ func newRoutesEnv(t *testing.T, s *storetest.Server) *routesEnv {
 	d := s.NewMigratedDatabase(t)
 	e := &routesEnv{d: d, a: tenanttest.Seed(t, d.ExecOwner, "A"), b: tenanttest.Seed(t, d.ExecOwner, "B"),
 		refs: &routesRefs{owner: map[string]string{}}, conn: &routesConnector{res: routesPass()},
-		hook: &routesHook{}, rec: &routesAudit{}}
+		hook: &routesHook{}, rec: &routesAudit{}, probe: &routesProbe{}, gate: &routesGate{}}
 	db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 	if err != nil {
 		t.Fatal(err)
@@ -175,12 +181,21 @@ func newRoutesEnv(t *testing.T, s *storetest.Server) *routesEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	areg, err := operation.NewRegistry(act, tokenAct)
+	setRoots, err := connections.UpdateManagedRootsAction()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoreRoots, err := connections.RestoreManagedRootsAction()
+	if err != nil {
+		t.Fatal(err)
+	}
+	areg, err := operation.NewRegistry(act, tokenAct, setRoots, restoreRoots)
 	if err != nil {
 		t.Fatal(err)
 	}
 	runner, err := operation.NewRunner(operation.Config{SecretAttr: secretattr.IsStatic, DB: db, Audit: e.rec, PlatformAudit: e.rec,
-		Authz: routesAuthz{e.ports}, Registry: areg})
+		Authz: routesAuthz{e.ports}, Registry: areg,
+		Gate: e.gate, Provenance: routesProvenance{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +206,8 @@ func newRoutesEnv(t *testing.T, s *storetest.Server) *routesEnv {
 	late := &connection.LateService{}
 	late.Bind(svc)
 	h := &connections.AttestHandlers{Registry: e.reg, Lifecycle: late, Inventory: inventory.NewReader(db, nil),
-		Runner: runner, StepUp: routesHandlerStepUp{e.ports}}
+		Runner: runner, StepUp: routesHandlerStepUp{e.ports}, Roots: e.probe}
+	e.runner = runner
 	doc, err := apihost.LoadDocument()
 	if err != nil {
 		t.Fatal(err)
@@ -218,6 +234,7 @@ type routesAnswer struct {
 	code int
 	raw  string
 	body map[string]any
+	op   string // ActiveDIQ-Operation-Id
 }
 
 func (e *routesEnv) do(t *testing.T, method, path, key, body string) routesAnswer {
@@ -232,7 +249,7 @@ func (e *routesEnv) do(t *testing.T, method, path, key, body string) routesAnswe
 	}
 	w := httptest.NewRecorder()
 	e.api.ServeHTTP(w, r)
-	out := routesAnswer{code: w.Code, raw: w.Body.String()}
+	out := routesAnswer{code: w.Code, raw: w.Body.String(), op: w.Header().Get("ActiveDIQ-Operation-Id")}
 	if err := json.Unmarshal(w.Body.Bytes(), &out.body); err != nil {
 		t.Fatalf("%s %s: %d, not JSON: %q", method, path, w.Code, out.raw)
 	}
