@@ -119,3 +119,6 @@ tenants	tenant	system
 tier0_designations	inventory	config
 tier0_verdicts	tier0	system
 update_verifier_floor	updateverify	system
+workflow_approval_decisions	workflow	system
+workflow_requests	workflow	system
+workflow_settings	workflow	system
