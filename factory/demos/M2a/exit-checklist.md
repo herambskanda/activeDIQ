@@ -1,0 +1,30 @@
+---
+title: M2a exit checklist
+date: 2026-12-15
+status: draft
+owner: factory-director
+---
+
+# M2a exit checklist
+
+Runs in order. **NEEDS NIGHT LOCK** = needs Docker or dc1, so it takes `flock /home/khushi/AD/workflow/.docker.lock` (dc1 also `lab/windows/bin/with-dc1-lock`), in the controller's slot. Daytime Docker runs are banned. dc1 power-on needs the user's yes relayed by the controller. Never start containers or `go run ./tools/fitness/*` outside the lock. Run commands in the demo tree (detached worktree of main; record its `git rev-parse HEAD`).
+
+State at writing (1decf9867, landed 15 Dec 05:38 IST; `make ci` passed during the landing, log `logs/m2a-land8.log`): 30/34 pieces merged; F1 dc1 and F4 dc1 PASS; F2 S3-S5 and exit not done.
+
+| # | Step | Who | Command / action | Docker or dc1? | Evidence to keep |
+|---|---|---|---|---|---|
+| 1 | Pin the demo SHA | director | `git -C <demo tree> rev-parse HEAD`; write it into `demo-script.md` | no | SHA in demo-script |
+| 2 | Finish builds not yet on main: F2 S3-S5 (first-sync profile, fix if conditional), then re-review | builders (Sonnet) | per plan M2a-F2 S3 | S3 NEEDS NIGHT LOCK (Samba lab 5,022-user tier) | `factory/demos/evidence/T-2627/first-sync-profile.md` (plan F2 S3) |
+| 3 | Each deferral names a milestone | director | fill the `?` rows in `known-limitations.md` | no | the file |
+| 4 | `make ci` on main | night runner | `flock /home/khushi/AD/workflow/.docker.lock make ci` (landings use `ACTIVEDIQ_CI_HEADROOM=12`) | NEEDS NIGHT LOCK | `logs/m2a-exit-ci.log`, last line and EXIT |
+| 4b | Fitness nightly on main | night runner | `flock .../.docker.lock make fitness-nightly` | NEEDS NIGHT LOCK | `logs/m2a-exit-fitness-nightly.log` |
+| 5 | Search 50k latency on main | night runner | `ACTIVEDIQ_SEARCH_LARGE_OBJECTS=50000 go test -run '^TestSearchLatency50k$' -timeout 90m ./internal/modules/directory/latency` (the full profile test too, only if the timeout cause is fixed) | NEEDS NIGHT LOCK | log; replaces the m2a-land2b numbers in demo-script scene 3 |
+| 6 | F1 on dc1 (rehearsal copy, optional: it already passed 15 Dec 07:08) | night runner, after the user's yes | `DC_MAC=BC:24:11:6E:FD:32 WIN_LAB_ENV=/home/khushi/AD/activeDIQ/lab/windows/.win-lab.env lab/windows/bin/with-dc1-lock -- lab/windows/bin/connector-redial-lab --restart-dc1` (the noauto copy that never runs `dc1-policy restore`; keytab backup `.leads/m2a-f1-backup`) | NEEDS NIGHT LOCK (dc1) | `logs/m2a-dc1-f1/run.log` already holds PASS; tell the controller to restart the live app on 35007 afterwards (the run invalidates its keytab) |
+| 7 | Lab proofs re-run on main: add-a-directory, history, mail | night runner | `lab/prod-add-directory.sh` (prod-add); history: `bin/m2a-lock11.sh` pieces (history Go pg16+18, history UI); mail: `make lab-up && lab/e2e/mail-e2e.sh <evidence dir>` | NEEDS NIGHT LOCK | each log with EXIT line and screenshots; passes so far are on pre-landing trees (`m2a-lock12`, `m2a-lock11`, `m2a-lock7`) |
+| 8 | Report proof (run plan 3.1): `reportsgt` lab ground-truth tests; real-browser run of the 16 specified reports; the 91-preset count; reports-2a section 5 timing budget; record `listReportRunPolicyTargets` and replication-threshold 501s as 2b | Haiku runs commands, Sonnet QA walks the UI | commands are not written in the run plan: the QA agent must find them (`web/e2e/reports-coverage.spec.ts`, `live-reports.spec.ts`) | NEEDS NIGHT LOCK for the lab parts | NOT YET PROVEN: no result exists |
+| 9 | Rehearsal on the CEO's build | director + Sonnet QA | walk `demo-script.md` scene by scene on the demo SHA with screenshots; same-screen mockup comparison where a route exists (`workflow/context/mockup-reference.md`) | NEEDS NIGHT LOCK (Samba lab; dc1 only for scene 1) | `factory/demos/evidence/M2a/<date>/` with a README listing what passed |
+| 10 | `m2a-exit.js` | orchestrator | run the flow `flows/m2a-exit.js` (Sonnet inline); it reads the evidence above | no | its report |
+| 11 | Housekeeping | director | doc reconcile (audit section E); DC_MAC permanent setting (dc1 task); P2-msi expiry 2027-01-30 noted; spend re-measured (`bin/m2a-cost.py`; stop $200, cap $250) | DC_MAC: dc1 | notes in tracker |
+| 12 | CEO sitting and acceptance | director relays | live walk; record accepted or redirect | no | decision in `knowledge/memory/decisions-log.md` |
+
+Targeted date for the sitting: the user's answer Q15 was 2026-12-20 [tracker Q14 line]; the tracker at 14 Dec 06:40 also says "demo aim 22 Dec". Confirm with the controller.
