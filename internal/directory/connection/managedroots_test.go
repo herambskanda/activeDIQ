@@ -11,9 +11,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
-	"github.com/skenzeriq/activediq/internal/platform/audit"
+	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
@@ -26,33 +27,38 @@ const (
 	rootLeaf = "11111111-aaaa-4bbb-8ccc-0000000000ee" // a user or group
 )
 
-type fakeProbe struct {
-	err    error
-	probed []string
-}
-
-func (p *fakeProbe) ProbeRoot(_ context.Context, _ tenant.ID, _ connection.Connection, guid string) (connection.RootState, error) {
-	p.probed = append(p.probed, guid)
-	if p.err != nil {
-		return connection.RootState{}, p.err
-	}
-	return connection.RootState{Exists: guid != rootGone, Tier0: guid == rootHead, Container: guid != rootLeaf}, nil
-}
-
-func newRootSvc(t *testing.T, s *storetest.Server, probe connection.RootProbe) *svcEnv {
+func newRootSvc(t *testing.T, s *storetest.Server) *svcEnv {
 	t.Helper()
 	e := newSvc(t, s)
-	var opts []connection.Option
-	if probe != nil {
-		opts = append(opts, connection.WithRootProbe(probe))
-	}
-	svc, err := connection.NewService(e.reg, e.cl, e.rec, opts...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.svc = svc
 	e.cl.set(passing(), nil)
 	return e
+}
+
+// seedRoots puts a set in the two tables. The product writes them only through the Action
+// connections.managed_roots.set; these tests are about what reads the set.
+func (e *svcEnv) seedRoots(t *testing.T, tid tenant.ID, id connection.ID, roots ...string) {
+	t.Helper()
+	at := time.Now().Truncate(time.Microsecond)
+	exec := func(q string, args ...any) {
+		if _, err := e.raw(tid, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`DELETE FROM public.connection_managed_roots WHERE connection_id = $1::uuid`, string(id))
+	for _, g := range roots {
+		exec(`INSERT INTO public.connection_managed_roots (tenant_id, connection_id, root_guid, added_by, added_at)
+			VALUES ($1::uuid, $2::uuid, $3, 'alice', $4)`, tid.String(), string(id), g, at)
+	}
+	exec(`INSERT INTO public.connection_managed_root_state (tenant_id, connection_id, roots_changed_at)
+		VALUES ($1::uuid, $2::uuid, $3)
+		ON CONFLICT (tenant_id, connection_id) DO UPDATE SET roots_changed_at = EXCLUDED.roots_changed_at`, tid.String(), string(id), at)
+}
+
+// setRoots seeds the set and then does what follows a committed change of it.
+func (e *svcEnv) setRoots(t *testing.T, id connection.ID, roots ...string) error {
+	t.Helper()
+	e.seedRoots(t, e.a, id, roots...)
+	return e.svc.VerifyAfterRootsChange(context.Background(), e.a, id, human("alice"))
 }
 
 func (e *svcEnv) roots(t *testing.T, id connection.ID) []string {
@@ -64,212 +70,72 @@ func (e *svcEnv) roots(t *testing.T, id connection.ID) []string {
 	return m.Roots
 }
 
-func (e *svcEnv) rootEvents() []audit.Event {
-	e.rec.mu.Lock()
-	defer e.rec.mu.Unlock()
-	var out []audit.Event
-	for _, ev := range e.rec.evs {
-		if ev.Kind == connection.AuditManagedRootsChanged {
-			out = append(out, ev)
+// B8: the writer takes only the runner's Step.
+func TestReplaceManagedRootsZeroStep(t *testing.T) {
+	err := connection.Store{}.ReplaceManagedRoots(context.Background(), step.Step{}, connection.ID(rootOU2),
+		[]string{rootOU1}, nil, time.Now())
+	if !errors.Is(err, step.ErrZeroStep) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestCanonRoots(t *testing.T) {
+	got, err := connection.CanonRoots([]string{strings.ToUpper(rootOU2), rootOU1, rootOU2})
+	if err != nil || !slices.Equal(got, []string{rootOU1, rootOU2}) {
+		t.Fatalf("%v %v", got, err)
+	}
+	many := make([]string, connection.MaxManagedRoots+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("22222222-aaaa-4bbb-8ccc-%012d", i+1)
+	}
+	if _, err := connection.CanonRoots(many); !errors.Is(err, connection.ErrTooManyRoots) {
+		t.Errorf("over cap: %v", err)
+	}
+	for _, bad := range []string{"OU=x,DC=corp", "00000000-0000-0000-0000-000000000000", ""} {
+		if _, err := connection.CanonRoots([]string{bad}); !errors.Is(err, connection.ErrInvalid) {
+			t.Errorf("%q: %v", bad, err)
 		}
 	}
-	return out
 }
 
-func TestSetManagedRootsStoresAndAudits(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		e := newRootSvc(t, s, &fakeProbe{})
-		ctx := context.Background()
-		c := e.draft(t)
-
-		before, err := e.reg.ManagedRoots(ctx, e.a, c.ID)
-		if err != nil || len(before.Roots) != 0 || before.ChangedAt != nil {
-			t.Fatalf("fresh connection: %+v %v", before, err)
+func TestRootsSettable(t *testing.T) {
+	for _, st := range []connection.State{connection.StateDraft, connection.StateVerifying, connection.StateActive, connection.StateSuspended} {
+		if err := connection.RootsSettable(connection.Connection{Kind: connection.KindADForest, State: st}); err != nil {
+			t.Errorf("%s: %v", st, err)
 		}
-		// Upper case and duplicates are canonicalised to one set.
-		got, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, []string{strings.ToUpper(rootOU2), rootOU1, rootOU2}, human("alice"))
-		if err != nil {
+	}
+	for _, c := range []connection.Connection{
+		{Kind: connection.KindEntraTenant, State: connection.StateActive},
+		{Kind: connection.KindADForest, State: connection.StateDiscarded},
+	} {
+		if err := connection.RootsSettable(c); !errors.Is(err, connection.ErrRootsNotSettable) || !errors.Is(err, connection.ErrInvalid) {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+}
+
+// The set stands although the verification that should follow cannot run: the caller is told.
+func TestVerifyAfterRootsChangeNotStarted(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := newRootSvc(t, s)
+		c := e.draft(t)
+		if _, err := e.reg.Transition(context.Background(), e.a, c.ID, connection.StateDraft, connection.StateVerifying); err != nil {
 			t.Fatal(err)
 		}
-		if want := []string{rootOU1, rootOU2}; !slices.Equal(got.Roots, want) || !slices.Equal(e.roots(t, c.ID), want) || got.ChangedAt == nil {
-			t.Fatalf("set = %+v stored = %v", got, e.roots(t, c.ID))
-		}
-		// A verification is requested after the commit.
-		if e.cl.calls != 1 || e.cl.reqs[0].Kind != connection.KindOnboarding {
-			t.Fatalf("verify calls = %d %+v", e.cl.calls, e.cl.reqs)
-		}
-		second, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, []string{rootOU2}, human("bob"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !second.ChangedAt.After(*got.ChangedAt) || !slices.Equal(e.roots(t, c.ID), []string{rootOU2}) {
-			t.Fatalf("replace: %+v after %v", second, got.ChangedAt)
-		}
-		evs := e.rootEvents()
-		if len(evs) != 2 {
-			t.Fatalf("events = %d", len(evs))
-		}
-		ev := evs[1]
-		if ev.Outcome != audit.Success || ev.Actor.Requester.ID != "bob" || ev.Target.GUID != string(c.ID) || len(ev.Changes) != 1 ||
-			!slices.Equal(ev.Changes[0].Before, []string{rootOU1, rootOU2}) || !slices.Equal(ev.Changes[0].After, []string{rootOU2}) {
-			t.Fatalf("event = %+v", ev)
-		}
-		// An empty list is allowed and means no roots.
-		if _, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, nil, human("alice")); err != nil || len(e.roots(t, c.ID)) != 0 {
-			t.Fatalf("clear: %v %v", err, e.roots(t, c.ID))
-		}
-	})
-}
-
-// Whichever slice lands second removes the ErrV7eNotBuilt refusal; V7e is built (S1b), so a non-empty
-// list is accepted.
-func TestSetManagedRootsAcceptsAfterV7e(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		e := newRootSvc(t, s, &fakeProbe{})
-		c := e.draft(t)
-		if _, err := e.svc.SetManagedRoots(context.Background(), e.a, c.ID, []string{rootOU1}, human("alice")); err != nil {
-			t.Fatalf("non-empty list refused: %v", err)
-		}
-	})
-}
-
-func refusedRoot(t *testing.T, root string, want error) {
-	t.Helper()
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		e := newRootSvc(t, s, &fakeProbe{})
-		ctx := context.Background()
-		c := e.draft(t)
-		if _, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, []string{rootOU1}, human("alice")); err != nil {
-			t.Fatal(err)
-		}
-		calls := e.cl.calls
-		// One bad root refuses the whole list.
-		if _, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, []string{rootOU2, root}, human("alice")); !errors.Is(err, want) {
-			t.Fatalf("err = %v, want %v", err, want)
-		}
-		if !slices.Equal(e.roots(t, c.ID), []string{rootOU1}) || e.cl.calls != calls {
-			t.Fatalf("stored = %v, calls %d", e.roots(t, c.ID), e.cl.calls)
-		}
-		evs := e.rootEvents()
-		if len(evs) != 2 || evs[1].Outcome != audit.Denied || evs[1].Reason == "" {
-			t.Fatalf("events = %+v", evs)
-		}
-	})
-}
-
-func TestSetManagedRootsRefusesTier0(t *testing.T) {
-	refusedRoot(t, rootHead, connection.ErrRootTier0)
-}
-
-func TestSetManagedRootsRefusesMissing(t *testing.T) {
-	refusedRoot(t, rootGone, connection.ErrRootNotFound)
-}
-
-func TestSetManagedRootsRefusesLeaf(t *testing.T) {
-	refusedRoot(t, rootLeaf, connection.ErrRootNotContainer)
-}
-
-func TestSetManagedRootsFailsClosed(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		probe := &fakeProbe{}
-		e := newRootSvc(t, s, probe)
-		ctx := context.Background()
-		c := e.draft(t)
-		many := make([]string, connection.MaxManagedRoots+1)
-		for i := range many {
-			many[i] = fmt.Sprintf("22222222-aaaa-4bbb-8ccc-%012d", i+1)
-		}
-		for name, tc := range map[string]struct {
-			roots []string
-			actor string
-			want  error
-		}{
-			"not a GUID": {[]string{"OU=x,DC=corp"}, "alice", connection.ErrInvalid},
-			"zero GUID":  {[]string{"00000000-0000-0000-0000-000000000000"}, "alice", connection.ErrInvalid},
-			"over cap":   {many, "alice", connection.ErrTooManyRoots},
-		} {
-			if _, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, tc.roots, human(tc.actor)); !errors.Is(err, tc.want) {
-				t.Errorf("%s: %v", name, err)
-			}
-		}
-		if _, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, []string{rootOU1}, human("")); err == nil {
-			t.Error("no actor accepted")
-		}
-		if len(probe.probed) != 0 {
-			t.Errorf("probed %v for refused input", probe.probed)
-		}
-		probe.err = errors.New("dc unreachable")
-		if _, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, []string{rootOU1}, human("alice")); !errors.Is(err, probe.err) {
-			t.Errorf("probe error: %v", err)
-		}
-		entra, err := e.reg.Create(ctx, e.a, connection.New{Kind: connection.KindEntraTenant, DisplayName: "cloud", CredentialID: c.CredentialID})
-		if err != nil {
-			t.Fatal(err)
-		}
-		probe.err = nil
-		if _, err := e.svc.SetManagedRoots(ctx, e.a, entra.ID, []string{rootOU1}, human("alice")); !errors.Is(err, connection.ErrInvalid) {
-			t.Errorf("entra: %v", err)
-		}
-		if _, err := e.reg.Transition(ctx, e.a, c.ID, connection.StateDraft, connection.StateDiscarded); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, []string{rootOU1}, human("alice")); !errors.Is(err, connection.ErrInvalid) {
-			t.Errorf("discarded: %v", err)
-		}
-		if len(e.roots(t, c.ID)) != 0 || len(e.rootEvents()) != 0 || e.cl.calls != 0 {
-			t.Errorf("state changed: %v %d %d", e.roots(t, c.ID), len(e.rootEvents()), e.cl.calls)
-		}
-	})
-}
-
-// Without a probe nothing can be checked, so no root is accepted; clearing still works.
-func TestSetManagedRootsWithoutProbeRefuses(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		e := newRootSvc(t, s, nil)
-		c := e.draft(t)
-		ctx := context.Background()
-		if _, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, []string{rootOU1}, human("alice")); !errors.Is(err, connection.ErrNoRootProbe) {
-			t.Fatalf("err = %v", err)
-		}
-		if _, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, nil, human("alice")); err != nil {
-			t.Fatalf("clear: %v", err)
-		}
-	})
-}
-
-// The set is committed even if the verification that should follow cannot run: the caller is told.
-func TestSetManagedRootsReportsUnstartedVerification(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		e := newRootSvc(t, s, &fakeProbe{})
-		c := e.draft(t)
-		ctx := context.Background()
-		if _, err := e.reg.Transition(ctx, e.a, c.ID, connection.StateDraft, connection.StateVerifying); err != nil {
-			t.Fatal(err)
-		}
-		got, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, []string{rootOU1}, human("alice"))
-		if !errors.Is(err, connection.ErrRootsNotVerified) || !slices.Equal(got.Roots, []string{rootOU1}) || !slices.Equal(e.roots(t, c.ID), got.Roots) {
-			t.Fatalf("got %+v err %v", got, err)
+		if err := e.setRoots(t, c.ID, rootOU1); !errors.Is(err, connection.ErrRootsNotVerified) || !slices.Equal(e.roots(t, c.ID), []string{rootOU1}) || e.cl.calls != 0 {
+			t.Fatalf("err %v, roots %v, calls %d", err, e.roots(t, c.ID), e.cl.calls)
 		}
 	})
 }
 
 func TestManagedRootsTenantIsolation(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		e := newRootSvc(t, s, &fakeProbe{})
+		e := newRootSvc(t, s)
 		ctx := context.Background()
 		c := e.draft(t)
-		if _, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, []string{rootOU1}, human("alice")); err != nil {
-			t.Fatal(err)
-		}
-		n := len(e.rootEvents())
-		if _, err := e.svc.SetManagedRoots(ctx, e.b, c.ID, []string{rootOU2}, human("mallory")); !errors.Is(err, connection.ErrNotFound) {
-			t.Fatalf("other tenant set: %v", err)
-		}
+		e.seedRoots(t, e.a, c.ID, rootOU1)
 		if _, err := e.reg.ManagedRoots(ctx, e.b, c.ID); !errors.Is(err, connection.ErrNotFound) {
 			t.Fatalf("other tenant read: %v", err)
-		}
-		if len(e.rootEvents()) != n {
-			t.Fatal("other tenant wrote an event")
 		}
 		for _, q := range []string{`SELECT 1 FROM public.connection_managed_roots`, `SELECT 1 FROM public.connection_managed_root_state`} {
 			if got, err := e.raw(e.a, q); err != nil || got != 1 {
@@ -295,7 +161,7 @@ func TestManagedRootsTenantIsolation(t *testing.T) {
 
 // A12: no SQL, GUID or DN in the managed-roots code is built by formatting or concatenation.
 func TestManagedRootsNoStringBuilding(t *testing.T) {
-	for _, file := range []string{"managedroots.go", "../client/rootprobe.go"} {
+	for _, file := range []string{"managedroots.go", "../client/rootprobe.go", "../../modules/connections/managedroots.go"} {
 		f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
 		if err != nil {
 			t.Fatal(err)

@@ -44,7 +44,6 @@ type Service struct {
 	sched  Scheduler
 	t0     Tier0Recorder
 	onAct  ActivationHook
-	roots  RootProbe
 }
 
 // NewService binds the registry, the connector client and the audit sink. All three are required: a

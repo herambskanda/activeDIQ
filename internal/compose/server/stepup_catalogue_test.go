@@ -28,6 +28,8 @@ var stepUpTable = map[operation.ActionID]string{
 	// The token admits a connector component and routes the connection's directory traffic to it (M2a-F3 S3).
 	"connections.connector_token.issue": "Directory credential and connection changes: issuing a connector enrolment token (§7.5)",
 	// Lifting a reconcile mass-delete refusal (T-1298) lets one reconcile delete past the 20% safety net.
+	// Managed roots widen what the product may write in the directory (M2b-F11 S2b).
+	"connections.managed_roots.set":       "Directory credential and connection changes: the objects a connection may be written in",
 	"connections.mass_delete.acknowledge": "Acknowledging a reconcile mass-delete refusal (T-1298)",
 	"connections.hybrid_link.confirm":     "HybridLink confirmation (connections.hybrid_link.confirm)",
 	// Declare writes a confirmed link directly, skipping proposed: the same cross-directory authority

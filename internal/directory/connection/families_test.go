@@ -84,7 +84,7 @@ func (e *env) forceRoot(t *testing.T, tid tenant.ID, id connection.ID, root stri
 // A1: with no managed root every write family reads not_checked, whatever the run claims to have judged.
 func TestNoManagedRootsAllWriteFamiliesNotChecked(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		e := newRootSvc(t, s, &fakeProbe{})
+		e := newRootSvc(t, s)
 		ctx := context.Background()
 		a := e.draft(t)
 		b, err := e.reg.Create(ctx, e.b, forest("other"))
@@ -112,7 +112,7 @@ func TestNoManagedRootsAllWriteFamiliesNotChecked(t *testing.T) {
 // A3: a Tier-0 root forced into the table never verifies a family, even if a run claims evidence on it.
 func TestForcedTier0RootNeverVerifies(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		e := newRootSvc(t, s, &fakeProbe{})
+		e := newRootSvc(t, s)
 		c := e.draft(t)
 		e.forceRoot(t, e.a, c.ID, rootHead)
 
@@ -142,9 +142,9 @@ func TestForcedTier0RootNeverVerifies(t *testing.T) {
 // A5b: a run is asked about the stored roots.
 func TestRunAsksAboutStoredManagedRoots(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		e := newRootSvc(t, s, &fakeProbe{})
+		e := newRootSvc(t, s)
 		c := e.draft(t)
-		if _, err := e.svc.SetManagedRoots(context.Background(), e.a, c.ID, []string{rootOU2, rootOU1}, human("alice")); err != nil {
+		if err := e.setRoots(t, c.ID, rootOU1, rootOU2); err != nil {
 			t.Fatal(err)
 		}
 		e.verify(t, e.a, c.ID, judged(rootOU1, rootOU2))
@@ -160,10 +160,10 @@ func TestRunAsksAboutStoredManagedRoots(t *testing.T) {
 // finding's family.
 func TestFindingFamilyStored(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		e := newRootSvc(t, s, &fakeProbe{})
+		e := newRootSvc(t, s)
 		ctx := context.Background()
 		c := e.draft(t)
-		if _, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, []string{rootOU1}, human("alice")); err != nil {
+		if err := e.setRoots(t, c.ID, rootOU1); err != nil {
 			t.Fatal(err)
 		}
 		r := judged(rootOU1)
@@ -210,10 +210,10 @@ func pbGUID(t *testing.T, s string) *connectorv1.Guid {
 func TestExcessFindingStoresNoFamily(t *testing.T) {
 	const run = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		e := newRootSvc(t, s, &fakeProbe{})
+		e := newRootSvc(t, s)
 		ctx := context.Background()
 		c := e.draft(t)
-		if _, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, []string{rootOU1}, human("alice")); err != nil {
+		if err := e.setRoots(t, c.ID, rootOU1); err != nil {
 			t.Fatal(err)
 		}
 		var checks []*connectorv1.CheckResult
@@ -272,11 +272,11 @@ func TestExcessFindingStoresNoFamily(t *testing.T) {
 // A10: evidence older than the last change of the roots says nothing, even for the same set.
 func TestRootsChangedInvalidatesEvidence(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		e := newRootSvc(t, s, &fakeProbe{})
+		e := newRootSvc(t, s)
 		ctx := context.Background()
 		c := e.draft(t)
 		e.cl.set(judged(rootOU1), nil)
-		if _, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, []string{rootOU1}, human("alice")); err != nil {
+		if err := e.setRoots(t, c.ID, rootOU1); err != nil {
 			t.Fatal(err)
 		}
 		allFamilies(t, health(t, e.env, e.a, c.ID), rightstate.Verified)
@@ -285,7 +285,7 @@ func TestRootsChangedInvalidatesEvidence(t *testing.T) {
 		if _, err := e.reg.Transition(ctx, e.a, c.ID, connection.StateDraft, connection.StateVerifying); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, []string{rootOU1}, human("alice")); !errors.Is(err, connection.ErrRootsNotVerified) {
+		if err := e.setRoots(t, c.ID, rootOU1); !errors.Is(err, connection.ErrRootsNotVerified) {
 			t.Fatalf("err = %v", err)
 		}
 		h := health(t, e.env, e.a, c.ID)
@@ -305,11 +305,11 @@ func TestRootsChangedInvalidatesEvidence(t *testing.T) {
 // A connection taken out of service reads every family not_checked, although its last run verified them.
 func TestOutOfServiceConnectionNotVerified(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		e := newRootSvc(t, s, &fakeProbe{})
+		e := newRootSvc(t, s)
 		ctx := context.Background()
 		c := e.draft(t)
 		e.cl.set(judged(rootOU1), nil)
-		if _, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, []string{rootOU1}, human("alice")); err != nil {
+		if err := e.setRoots(t, c.ID, rootOU1); err != nil {
 			t.Fatal(err)
 		}
 		allFamilies(t, health(t, e.env, e.a, c.ID), rightstate.Verified) // control: the draft's run
@@ -335,11 +335,11 @@ func TestOutOfServiceConnectionNotVerified(t *testing.T) {
 // The evidence and root-outcome rows of one tenant are invisible to, and unwritable by, another.
 func TestVerificationEvidenceTenantIsolation(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		e := newRootSvc(t, s, &fakeProbe{})
+		e := newRootSvc(t, s)
 		ctx := context.Background()
 		c := e.draft(t)
 		e.cl.set(judged(rootOU1), nil)
-		if _, err := e.svc.SetManagedRoots(ctx, e.a, c.ID, []string{rootOU1}, human("alice")); err != nil {
+		if err := e.setRoots(t, c.ID, rootOU1); err != nil {
 			t.Fatal(err)
 		}
 		h := health(t, e.env, e.a, c.ID)

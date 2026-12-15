@@ -11,6 +11,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/module"
+	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 )
 
@@ -104,6 +105,15 @@ func (m *Module) Register(r *module.Registrar) error {
 	}
 	if err := r.Action(cr); err != nil {
 		return err
+	}
+	for _, build := range []func() (operation.Action, error){SetManagedRootsAction, RestoreManagedRootsAction} {
+		mr, err := build()
+		if err != nil {
+			return err
+		}
+		if err := r.Action(mr); err != nil {
+			return err
+		}
 	}
 	ct, err := ConnectorTokenAction()
 	if err != nil {

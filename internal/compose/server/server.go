@@ -121,7 +121,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	// SetManagedRoots checks each candidate root with a live read; a missing probe fails startup.
+	// A change of managed roots checks each candidate root with a live read; a missing probe fails startup.
 	rootProbe, err := client.NewRootProbe(reads)
 	if err != nil {
 		return fmt.Errorf("server: root probe: %w", err)
@@ -185,6 +185,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	dirSvc.Lifecycle = &connection.LateService{}
 	dirSvc.Credentials = sealed.NewConnectionRefs()
 	dirSvc.Source, dirSvc.Reads = csrc, reads // the connector transport the directory module's user search reads over
+	dirSvc.Roots = rootProbe
 	perDCTr, err := client.NewGRPCPerDCTransport(csrc)
 	if err != nil {
 		return fmt.Errorf("server: per-DC transport: %w", err)
@@ -300,8 +301,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 		return err
 	}
 	connKernel, err := buildConnections(db, ok.Chainer, dirClient, jreg,
-		connection.WithActivationHook(connection.ActivationHooks{grant, syncKernel.Jobs}),
-		connection.WithRootProbe(rootProbe))
+		connection.WithActivationHook(connection.ActivationHooks{grant, syncKernel.Jobs}))
 	if err != nil {
 		return err
 	}
