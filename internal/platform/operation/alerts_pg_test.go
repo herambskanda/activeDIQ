@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
+	"github.com/skenzeriq/activediq/internal/platform/audit/audittest"
 	"github.com/skenzeriq/activediq/internal/platform/jobs/jobstest"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -188,10 +189,8 @@ func (s *srig) platform() Request {
 	}
 	ch := s.r.cfg.Audit.(*audit.Chainer)
 	s.r.cfg.Registry, s.r.cfg.Alerts, s.r.cfg.PlatformAudit = reg, rowWriter{}, ch
-	// Appending needs the chain's head only; no checkpoint is signed here, so no installation key source.
-	if err := s.db.WithTenant(context.Background(), s.tn, audit.NewPlatformCheckpointer(ch, nil).InitHead); err != nil {
-		s.t.Fatal(err)
-	}
+	// Appending needs the chain's head only; no checkpoint is signed here, so no installation key.
+	audittest.InsertHead(s.t, s.d)
 	return Request{Tenant: s.tn, Actor: human("alice"), Action: "thing.item.setstrict", Operation: newOpID(), FreshStepUp: true,
 		Input: Input(`{"Name":"k","Value":"v","External":false}`)}
 }

@@ -39,7 +39,7 @@ func TestBootstrapInitialisesPlatformChain(t *testing.T) {
 		}
 		ch := audit.NewChainer(db)
 		for _, boot := range []string{"first", "second"} {
-			if _, err := bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, db, ch, kek, jobs.NewRegistry()); err != nil {
+			if _, err := bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, db, ch, kek, jobs.NewRegistry(), nil); err != nil {
 				t.Fatalf("%s boot: %v", boot, err)
 			}
 			err := db.WithPlatform(ctx, "test: append to the platform chain", func(ctx context.Context, tx store.Tx) error {
@@ -77,7 +77,7 @@ func TestExistingInstallTakesAPlatformOverride(t *testing.T) {
 		if got := audittest.Count(t, r.d); got.Heads != 0 {
 			t.Fatalf("the old install already has %d platform heads", got.Heads)
 		}
-		if _, err := bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, r.db, r.ch, r.kek, jobs.NewRegistry()); err != nil {
+		if _, err := bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, r.db, r.ch, r.kek, jobs.NewRegistry(), nil); err != nil {
 			t.Fatal(err)
 		}
 		ev := audit.Event{ID: "test.override", Kind: audit.KindPlatformExported, At: time.Now(),
@@ -191,7 +191,7 @@ func TestInitPlatformConcurrentAndSmallPool(t *testing.T) {
 // installation key and auditor, with the fingerprint of the chain's checkpoint key.
 func (r *platformRig) boot(ctx context.Context) (tenant.ID, *audit.PlatformCheckpointer, string) {
 	r.t.Helper()
-	tid, err := bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, r.db, r.ch, r.kek, jobs.NewRegistry())
+	tid, err := bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, r.db, r.ch, r.kek, jobs.NewRegistry(), nil)
 	if err != nil {
 		r.t.Fatal(err)
 	}

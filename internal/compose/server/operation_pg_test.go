@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
+	"github.com/skenzeriq/activediq/internal/platform/audit/audittest"
 	"github.com/skenzeriq/activediq/internal/platform/audit/chain"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
@@ -170,10 +171,8 @@ func TestBuildOperationRecordsAnAlertRow(t *testing.T) {
 		if err := e.db.WithTenant(ctx, e.ten, func(ctx context.Context, tx store.Tx) error { return cp.InitTenant(ctx, tx, e.ten) }); err != nil {
 			t.Fatal(err)
 		}
-		// Appending needs the chain's head only; no checkpoint is signed here, so no installation key source.
-		if err := e.db.WithTenant(ctx, e.ten, audit.NewPlatformCheckpointer(k.Chainer, nil).InitHead); err != nil {
-			t.Fatal(err)
-		}
+		// Appending needs the chain's head only; no checkpoint is signed here, so no installation key.
+		audittest.InsertHead(t, e.d)
 		if _, err := k.Runner.RunStore(ctx, operation.Request{Tenant: e.ten, Operation: "op-alert", Action: "settings.thing.set", FreshStepUp: true,
 			Input: operation.Input(`{"Name":"n"}`), Actor: authority.Chain{Requester: authority.Principal{ID: "u1", Kind: authority.Human}}}); err != nil {
 			t.Fatal(err)
