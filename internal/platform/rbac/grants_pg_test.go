@@ -248,6 +248,18 @@ SELECT $1::uuid, id, 'automation', $3::uuid, 'test' FROM public.authz_roles WHER
 			})
 		}
 		_ = root
+		// Exact-name entry and a family the 0037 array lacked.
+		for i, p := range []authz.Permission{WorkflowDefine, "audit.read"} {
+			name := []string{"workflow-definer", "trail-reader"}[i]
+			if err := e.do(t, func(ctx context.Context, tx store.Tx) error {
+				return g.CreateRole(ctx, tx, owner, gid(7+i), name, Tier1, []authz.Permission{p})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := ins(name, "group", ""); store.SQLState(err) != "AD403" {
+				t.Errorf("%s to group: want AD403, got %v", name, err)
+			}
+		}
 		for _, c := range []struct{ role, kind, extra string }{
 			{TenantOwnerRole, "group", "group_connection_id, group_guid"},
 			{TenantOwnerRole, "automation", "automation_policy_id"},
@@ -276,20 +288,6 @@ SELECT $1::uuid, id, 9, false, 'tenant', $2::uuid, $2::uuid FROM public.authz_as
 			t.Error("tenant root naming another id accepted")
 		}
 	})
-}
-
-// The SQL trigger's prefixes and authz.NeverCrosses are one list.
-func TestGuardPrefixesMatchNeverCrosses(t *testing.T) {
-	for _, p := range []string{"rbac.x", "authz.x", "delegation.x", "scope.x", "connections.x", "tenant.x", "inventory.tier0_x"} {
-		if !authz.NeverCrosses(authz.Permission(p)) {
-			t.Errorf("%s: trigger prefix not in NeverCrosses", p)
-		}
-	}
-	for _, p := range []string{"objects.user.delete", "inventory.user.read", "reports.run"} {
-		if authz.NeverCrosses(authz.Permission(p)) {
-			t.Errorf("%s: NeverCrosses but not guarded by the trigger", p)
-		}
-	}
 }
 
 // T-0250 (TM-D1): a role listing a platform-scope-only permission can be neither created, edited to
