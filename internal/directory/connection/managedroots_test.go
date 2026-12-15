@@ -115,6 +115,33 @@ func TestRootsSettable(t *testing.T) {
 	}
 }
 
+// A draft runs an onboarding check after a change; a connection in service runs a manual one.
+func TestVerifyAfterRootsChangeKind(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := newRootSvc(t, s)
+		c := e.draft(t)
+		e.cl.set(judged(rootOU1), nil)
+		wantKind := func(kind connection.VerificationKind) {
+			t.Helper()
+			n := len(e.cl.reqs)
+			if err := e.setRoots(t, c.ID, rootOU1); err != nil {
+				t.Fatal(err)
+			}
+			if len(e.cl.reqs) != n+1 || e.cl.reqs[n].Kind != kind {
+				t.Fatalf("runs = %+v, want one more of kind %s", e.cl.reqs, kind)
+			}
+		}
+		wantKind(connection.KindOnboarding)
+		e.bind(t, e.a, c.ID) // DM-10.I3: the database wants a binding before active
+		for _, step := range [][2]connection.State{{connection.StateDraft, connection.StateActive}, {connection.StateActive, connection.StateSuspended}} {
+			if _, err := e.reg.Transition(context.Background(), e.a, c.ID, step[0], step[1]); err != nil {
+				t.Fatal(err)
+			}
+			wantKind(connection.KindManual)
+		}
+	})
+}
+
 // The set stands although the verification that should follow cannot run: the caller is told.
 func TestVerifyAfterRootsChangeNotStarted(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {

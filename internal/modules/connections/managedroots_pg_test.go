@@ -171,6 +171,12 @@ func TestManagedRootsRouteStoresAuditsAndVerifies(t *testing.T) {
 		if second.op == got.op {
 			t.Fatal("two changes share an operation ID")
 		}
+		// Each change through the product writer advances the marker that voids older evidence.
+		first, err1 := time.Parse(time.RFC3339Nano, got.str("changedAt"))
+		next, err2 := time.Parse(time.RFC3339Nano, second.str("changedAt"))
+		if err := errors.Join(err1, err2); err != nil || !next.After(first) {
+			t.Fatalf("changedAt %v then %v (%v)", first, next, err)
+		}
 		var ok []audit.Event
 		for _, ev := range e.rootEvents() {
 			if ev.Outcome == audit.Success {
