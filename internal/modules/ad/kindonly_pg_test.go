@@ -27,6 +27,18 @@ func (noFacts) Facts(context.Context, authority.Pins, authority.FactsQuery) (aut
 	return authority.Facts{}, nil
 }
 
+// knownScope is an inventory that knows every object, in the naming context the request names (the ref's
+// own), with a complete ancestry: these tests are about the write, not the sync.
+type knownScope struct{}
+
+func (knownScope) InventoryFacts(_ context.Context, _ store.Tx, _ tenant.ID, qs []authority.FactsQuery) ([]operation.InventoryFacts, error) {
+	out := make([]operation.InventoryFacts, len(qs))
+	for i, q := range qs {
+		out[i] = operation.InventoryFacts{Found: true, NC: q.Target.NC, Facts: authority.Facts{Exists: true, AncestorsComplete: true}}
+	}
+	return out, nil
+}
+
 type onePin struct{}
 
 func (onePin) Pin(context.Context, string, authority.NamingContextID, string) (operation.DCPin, error) {
@@ -62,7 +74,7 @@ func newKernel(t *testing.T, s *storetest.Server, act operation.Action) *kernel 
 	jr := jobs.NewRegistry()
 	k := &kernel{sk: &sink{}, tn: tenanttest.Seed(t, d.ExecOwner, "A")}
 	k.r, err = operation.NewRunner(operation.Config{SecretAttr: secretattr.IsStatic, DB: db, Audit: k.sk, Authz: &scopeAuthz{}, Registry: reg,
-		Facts: noFacts{}, Jobs: jr, Pinner: onePin{}, Credentials: oneCredential{}})
+		Facts: noFacts{}, Jobs: jr, Pinner: onePin{}, Credentials: oneCredential{}, Scope: knownScope{}})
 	if err != nil {
 		t.Fatal(err)
 	}

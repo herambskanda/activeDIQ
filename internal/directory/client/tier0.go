@@ -13,6 +13,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/directory/writechange"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
@@ -286,7 +287,7 @@ func (b *tier0Builder) fresh(ctx context.Context, ref inventory.Ref, cs inventor
 	if b.Refresh == nil {
 		return nil, time.Time{}, ctxErr(ReasonStaleFacts, nil)
 	}
-	read, err := b.Refresh.RefreshCorrelations(ctx, b.Tenant, ref)
+	read, err := b.Refresh.RefreshCorrelations(ctx, b.Tenant, ref, authority.PinsFrom(ctx))
 	if err != nil {
 		return nil, time.Time{}, ctxErr(ReasonSourceUnavailable, err)
 	}

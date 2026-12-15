@@ -225,6 +225,9 @@ func Actions(r client.AccountReader, w client.AccountWriter) ([]operation.Action
 
 func build[In any](p ports, sp spec, target func(In) Target, mustChange func(In) bool) (operation.Action, error) {
 	return operation.Define(operation.Typed[In, payload, Outcome]{
+		Addressed: func(in In) []operation.AddressedRef {
+			return []operation.AddressedRef{{Ref: target(in).refAs(sp.liveClass())}}
+		},
 		Descriptor: operation.Descriptor{
 			ID: sp.id, Version: 1, Permission: sp.perm, ScopeClass: authz.ScopeTenant, Input: sp.schema,
 			Target: operation.TargetAD, TargetClass: sp.liveClass(), Reversibility: sp.reversibility,

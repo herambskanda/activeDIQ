@@ -49,7 +49,9 @@ type claimed struct {
 	claimedAt time.Time
 	plan      StepPlan
 	conn, dc  string
-	cred      bool
+	// stored is the step row's outcome, for the deferred read-back.
+	stored Outcome
+	cred   bool
 	// credentialID is the DM-11 row of the connection's bound credential, resolved once at claim time
 	// before the write and stored on the step row (T-1629). It is stamped on the audit event of a
 	// directory-write step, never the bind name.
@@ -190,8 +192,9 @@ func (r *Runner) RunChunk(ctx context.Context, t tenant.ID, tx txFunc, a chunkAr
 
 func (r *Runner) mintFor(c *claimed, attempt int, sec secret.Secret) (step.Step, func(), error) {
 	q := r.cfg.Authz.FactsQuery(c.op.Chain, c.d.Permission, c.plan.Target)
+	pin := r.pinFromOp(c.op, c.d)
 	return minter.Mint(step.Spec{
-		Key: c.key, Attempt: attempt, Actor: c.op.Chain, NC: c.plan.Target.NC, Pins: c.op.Pins, DSAs: c.op.DSAs, Query: q, Digest: stepDigest(c.plan), Secret: sec,
+		Key: c.key, Attempt: attempt, Actor: c.op.Chain, NC: c.plan.Target.NC, Pins: pin.Pins(), DSAs: pin.DSAs(), Query: q, Digest: stepDigest(c.plan), Secret: sec,
 		Recheck: func(ctx context.Context, f authority.Facts) error {
 			return r.recheck(ctx, c.op.Tenant, c.op.Chain, c.d.Permission, c.plan.Target, f)
 		},
@@ -223,8 +226,9 @@ func (r *Runner) execute(ctx context.Context, t tenant.ID, tx txFunc, c *claimed
 			return err
 		}
 	}
-	// The Action's directory calls resolve their connection under the tenant on the context.
-	wctx, cancel := context.WithCancelCause(authority.WithTenant(ctx, c.op.Tenant.String()))
+	// The Action's directory calls resolve their connection under the tenant on the context, and read on
+	// the operation's pinned DC.
+	wctx, cancel := context.WithCancelCause(r.pinFromOp(c.op, c.d).StepCtx(ctx))
 	defer cancel(nil)
 	r.renewLoop(wctx, cancel, t, tx, c)
 	tries := 1
@@ -304,7 +308,8 @@ func (r *Runner) renewLoop(ctx context.Context, cancel context.CancelCauseFunc, 
 // after-state in place means the write landed and the step is applied, not failed; the before-state
 // means it did not; anything unreadable leaves the step claimed for the reconciler.
 func (r *Runner) afterRetries(ctx context.Context, t tenant.ID, tx txFunc, c *claimed) error {
-	obs, err := c.act.(Observer).Observe(authority.WithTenant(ctx, c.op.Tenant.String()), c.op.Pins, c.plan, c.claimedAt)
+	pin := r.pinFromOp(c.op, c.d)
+	obs, err := c.act.(Observer).Observe(pin.StepCtx(ctx), pin.Pins(), c.plan, c.claimedAt)
 	switch {
 	case err != nil:
 		return nil // stays applying; the lease lapses and the reconciler decides
@@ -326,7 +331,8 @@ func (r *Runner) verifyAndRecord(ctx context.Context, t tenant.ID, tx txFunc, c 
 	var verr error
 	stp, revoke, merr := r.mintFor(c, c.attempt, secret.Secret{})
 	if merr == nil {
-		v, verr = c.act.Verify(authority.WithTenant(ctx, c.op.Tenant.String()), stp, c.plan, out)
+		v, verr = c.act.Verify(r.pinFromOp(c.op, c.d).StepCtx(ctx), stp, c.plan, out)
+		v.Reason = cleanReason(v.Reason)
 		revoke()
 	}
 	// Source 1, the connector's step-9 report: it counts at once and outranks every other reason,
@@ -361,7 +367,7 @@ func (r *Runner) verifyAndRecord(ctx context.Context, t tenant.ID, tx txFunc, c 
 			base.t0 = &tier0Report{findings: v.Tier0, source: Tier0SourceAction, dc: c.op.Pins[c.plan.Target.NC]}
 		}
 	default:
-		base.verified = true
+		base.verified, base.object = true, v.Object
 	}
 	return r.record(ctx, t, tx, c, base)
 }
@@ -373,6 +379,7 @@ type recordSpec struct {
 	notRun       bool // applying -> not_run (a cancelled operation's step that never wrote)
 	applied      bool // applying -> applied, then onward below
 	verified     bool
+	object       string // the confirmed Verdict.Object; set only with verified
 	verifyFailed string
 	deferred     bool
 	recovered    bool
@@ -441,8 +448,8 @@ func (r *Runner) noCredential(ctx context.Context, t tenant.ID, tx txFunc, c *cl
 // fenced by the attempt. A superseded attempt records nothing.
 func (r *Runner) record(ctx context.Context, t tenant.ID, tx txFunc, c *claimed, s recordSpec) error {
 	rctx := context.WithoutCancel(ctx) // a recorded outcome is never lost to a shutdown
-	err := tx(rctx, func(ctx context.Context, q store.Tx) error {
-		return r.recordIn(ctx, q, t, c, s)
+	err := r.alerted(rctx, t, tx, func(ctx context.Context, q store.Tx, raise raiser) error {
+		return r.recordIn(ctx, q, t, c, s, raise)
 	})
 	if errors.Is(err, errSuperseded) {
 		// A superseded attempt changes no step or item state, but a Tier-0 signal it saw is the
@@ -452,17 +459,14 @@ func (r *Runner) record(ctx context.Context, t tenant.ID, tx txFunc, c *claimed,
 		}
 		return nil
 	}
-	if err == nil && s.verifyFailed == ReasonTier0AfterWrite {
-		r.tier0Alert(rctx, c, s.t0)
-	}
 	return err
 }
 
-func (r *Runner) recordIn(ctx context.Context, q store.Tx, t tenant.ID, c *claimed, s recordSpec) error {
+func (r *Runner) recordIn(ctx context.Context, q store.Tx, t tenant.ID, c *claimed, s recordSpec, raise raiser) error {
 	opID := string(c.key.Operation)
 	var outJSON []byte
 	if s.applied {
-		outJSON, _ = json.Marshal(struct{ AlreadyApplied bool }{s.out.AlreadyApplied}, json.Deterministic(true))
+		outJSON = encodeStoredOutcome(s.out)
 	}
 	own := func(from, to StepState, reason string, recovered bool, out []byte) error {
 		ok, err := recordStep(ctx, q, t, c.key, c.attempt, from, to, reason, recovered, out)
@@ -514,6 +518,9 @@ func (r *Runner) recordIn(ctx context.Context, q store.Tx, t tenant.ID, c *claim
 			if err := own(StepApplied, StepVerified, "", false, nil); err != nil {
 				return err
 			}
+			if err := recordRef(ctx, q, t, c, s.object); err != nil {
+				return err
+			}
 			item, ev = ItemSucceeded, c.event(r, audit.Success, "applied", s.recovered)
 		case s.verifyFailed != "":
 			if err := own(StepApplied, StepVerifyFailed, s.verifyFailed, false, nil); err != nil {
@@ -542,11 +549,36 @@ func (r *Runner) recordIn(ctx context.Context, q store.Tx, t tenant.ID, c *claim
 		}
 	}
 	if s.verifyFailed == ReasonTier0AfterWrite {
-		if err := r.cancelOnTier0(ctx, q, t, c, false); err != nil {
+		if err := r.cancelOnTier0(ctx, q, t, c, s.t0, false, raise); err != nil {
 			return err
 		}
 	}
 	return r.settle(ctx, q, t, opID)
+}
+
+// recordRef writes the directory ref of a verified create, move or restore, in the transaction that records
+// the step (P7): a failed commit leaves neither. Only a verified step reaches it.
+func recordRef(ctx context.Context, q store.Tx, t tenant.ID, c *claimed, object string) error {
+	rr, ok := c.act.(RefRecorder)
+	if !ok || object == "" {
+		return nil
+	}
+	ref, ok := rr.Ref(c.plan, object)
+	if !ok {
+		return nil
+	}
+	var container any
+	if ref.Container != "" {
+		container = ref.Container
+	}
+	if _, err := q.Exec(ctx, `INSERT INTO public.operation_directory_refs
+  (tenant_id, operation_id, item_no, step_no, connection_id, naming_context, object_guid, container_guid, class, kind)
+VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::uuid, $8::uuid, $9, $10)
+ON CONFLICT DO NOTHING`, t.String(), string(c.key.Operation), c.key.Item, c.key.Step, c.plan.Target.Connection,
+		string(c.plan.Target.NC), object, container, ref.Class, ref.Kind); err != nil {
+		return fmt.Errorf("operation: recording the directory ref: %w", err)
+	}
+	return nil
 }
 
 // ReasonTier0AfterWrite is the Verify reason for a step whose write left a touched object in Tier-0
@@ -554,9 +586,10 @@ func (r *Runner) recordIn(ctx context.Context, q store.Tx, t tenant.ID, c *claim
 const ReasonTier0AfterWrite = "tier0_after_write"
 
 // cancelOnTier0 requests cancel of a running operation in the transaction that records the step
-// (running -> cancelling, so no further item is started) and audits the signal. An operation that is
+// (running -> cancelling, so no further item is started), audits the whole finding and raises the
+// critical alert. An operation that is
 // no longer running (already settled, or already cancelling) is not moved: the signal is only audited.
-func (r *Runner) cancelOnTier0(ctx context.Context, q store.Tx, t tenant.ID, c *claimed, superseded bool) error {
+func (r *Runner) cancelOnTier0(ctx context.Context, q store.Tx, t tenant.ID, c *claimed, rep *tier0Report, superseded bool, raise raiser) error {
 	opID := string(c.key.Operation)
 	op, err := loadOp(ctx, q, t, opID, true)
 	if err != nil {
@@ -576,7 +609,13 @@ func (r *Runner) cancelOnTier0(ctx context.Context, q store.Tx, t tenant.ID, c *
 	} else {
 		ev.Details = detail("cancel_requested", false, "operation_state", op.State, "superseded", superseded)
 	}
-	return r.emit(ctx, q, ev)
+	found := c.reportFor(rep)
+	ev.Details = mergeDetails(ev.Details, mergeDetails(found.details(c), alertDetails(SeverityCritical, ReasonTier0AfterWrite)))
+	if err := r.emit(ctx, q, ev); err != nil {
+		return err
+	}
+	return raise(ctx, q, Alert{Key: id, Severity: SeverityCritical, Reason: ReasonTier0AfterWrite, Operation: opID,
+		Objects: found.findings, Source: found.source, DC: found.dc, Step: c.key, Attempt: c.attempt, Initiator: c.op.Chain})
 }
 
 // tier0Superseded handles a tier0_after_write verdict from an attempt that no longer owns the step:
@@ -584,13 +623,9 @@ func (r *Runner) cancelOnTier0(ctx context.Context, q store.Tx, t tenant.ID, c *
 // (event id distinct per attempt, superseded=true), a running operation is moved to cancelling and the
 // critical alert is raised. Detection must not fail open on the attempt that happened to be superseded.
 func (r *Runner) tier0Superseded(ctx context.Context, t tenant.ID, tx txFunc, c *claimed, rep *tier0Report) error {
-	if err := tx(ctx, func(ctx context.Context, q store.Tx) error {
-		return r.cancelOnTier0(ctx, q, t, c, true)
-	}); err != nil {
-		return err
-	}
-	r.tier0Alert(ctx, c, rep)
-	return nil
+	return r.alerted(ctx, t, tx, func(ctx context.Context, q store.Tx, raise raiser) error {
+		return r.cancelOnTier0(ctx, q, t, c, rep, true, raise)
+	})
 }
 
 // settle looks at the whole operation in the recording transaction and, when nothing is left to do,
@@ -731,6 +766,9 @@ func (r *Runner) Cancel(ctx context.Context, t tenant.ID, actor authority.Chain,
 				return err
 			}
 			if err := deleteOperationSecrets(ctx, q, t, opID); err != nil {
+				return err
+			}
+			if err := clearPlanningDeadline(ctx, q, t, opID); err != nil {
 				return err
 			}
 			ev.Reason = "cancelled"

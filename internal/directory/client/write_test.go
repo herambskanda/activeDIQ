@@ -758,3 +758,30 @@ func TestGM5GroupMemberClassAssertion(t *testing.T) {
 		}
 	}
 }
+
+// The guard's facts read carries the step's DSA on its ctx as well as the host pin, so the wire read goes
+// to the DSA the write goes to (P4c, write guard).
+func TestWriteGuardFactsOnStepDsa(t *testing.T) {
+	tr := &transport{}
+	var gotDSA authority.DSAPins
+	var gotPins authority.Pins
+	c := New(WithTransport(tr), WithFacts(ctxFactsFunc(func(ctx context.Context, p authority.Pins) {
+		gotDSA, gotPins = authority.DSAPinsFrom(ctx), authority.PinsFrom(ctx)
+		_ = p
+	})), WithTier0Builder(&builder{}))
+	withStep(t, func(ctx context.Context, s step.Step) {
+		if _, err := c.Write(ctx, s, goodOp()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if len(gotDSA) != 1 || gotDSA[ncGUID] != dsaGUID || gotPins[ncGUID] != "dc1.corp.example" {
+		t.Errorf("guard ctx carries dsas=%v pins=%v", gotDSA, gotPins)
+	}
+}
+
+type ctxFactsFunc func(context.Context, authority.Pins)
+
+func (f ctxFactsFunc) Facts(ctx context.Context, p authority.Pins, _ authority.FactsQuery) (authority.Facts, error) {
+	f(ctx, p)
+	return authority.Facts{Exists: true}, nil
+}

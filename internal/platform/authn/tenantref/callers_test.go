@@ -48,6 +48,7 @@ var permitted = map[string]string{
 	"internal/platform/fleet/fleetsql/withdraw.go":   "p.Tenant (authenticated principal) compared to the tid argument",
 	"internal/platform/notify/syslog/http.go":        "p.Tenant (session principal)",
 	"internal/platform/rbac/grants.go":               "app.tenant_id set by store.WithTenant",
+	"internal/platform/securityalerts/http.go":       "p.Tenant (authenticated console session principal from apihost.PrincipalFrom; token principals refused, every refusal returns the zero tenant; both handlers resolve it only via caller(); security-reviewed in M2b)",
 }
 
 // scanRoots are the trees the T5 fitness check walks (tools/fitness/tenancy/static/run.go); cmd/ may

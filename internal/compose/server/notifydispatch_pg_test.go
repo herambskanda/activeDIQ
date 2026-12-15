@@ -28,7 +28,7 @@ func (notifyRenderer) Render(context.Context, store.Tx, delivery.Delivery) (deli
 	return delivery.Content{Subject: "Report", Text: "body"}, nil
 }
 
-// notifyRig runs the wired path (buildNotifyDispatch + startNotifyDispatch + a worker) over one
+// notifyRig runs the wired path (buildNotifyDispatch + Jobs.Schedule + a worker) over one
 // Delivery per given purpose and returns each Delivery's final-ish state once settle says so.
 func runNotifyDispatch(t *testing.T, allow bool, renderers map[string]delivery.Renderer, purposes []string,
 	settle func(map[string]delivery.Delivery) bool, check func(*testing.T, map[string]delivery.Delivery, *mailtest.Server)) {
@@ -82,7 +82,7 @@ func runNotifyDispatch(t *testing.T, allow bool, renderers map[string]delivery.R
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := startNotifyDispatch(ctx, db, jb, ten); err != nil {
+		if err := db.WithTenant(ctx, ten, func(ctx context.Context, tx store.Tx) error { return jb.Schedule(ctx, tx, ten) }); err != nil {
 			t.Fatal(err)
 		}
 		adm := func(q string, a ...any) ([]string, error) { return d.OwnerStrings(ctx, q, a...) }
@@ -128,7 +128,7 @@ func runNotifyDispatch(t *testing.T, allow bool, renderers map[string]delivery.R
 
 // AC 1, 2: an empty Renderers map registers, and a due Delivery fails closed with no_renderer.
 func TestNotifyDispatchEmptyRenderersFailsClosed(t *testing.T) {
-	runNotifyDispatch(t, true, notifyRenderers(nil, nil), []string{"unknown.purpose"},
+	runNotifyDispatch(t, true, notifyRenderers(nil, nil, nil), []string{"unknown.purpose"},
 		func(m map[string]delivery.Delivery) bool { return m["unknown.purpose"].State == delivery.GivenUp },
 		func(t *testing.T, got map[string]delivery.Delivery, srv *mailtest.Server) {
 			if g := got["unknown.purpose"]; g.LastErrorCode != delivery.CodeNoRenderer || g.Attempts != 1 {

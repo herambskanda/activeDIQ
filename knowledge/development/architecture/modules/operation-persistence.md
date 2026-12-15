@@ -98,3 +98,10 @@ If any blocked item has a technical reason, the outcome is `failure`/`plan_faile
 SIEM guidance: alert on `outcome=denied` for `operation.refused` and `operation.rejected` (attempted
 out-of-scope or Tier-0 changes); a `denied` `operation.completed` with no target is the same signal at
 operation level, so correlate by operation id and use `operation.refused` for the per-object detail.
+
+## Single-object write kernel: pin, preauth, jobs (ADR-0005 amendment M2b-F4K)
+
+- Pin: `firstPin` chooses the DC; every pipeline read goes through the sealed `Pinned` handle (`pin.go`).
+- Preauth: scope is decided from the inventory and the requester's recorded refs before any pin (`preauth.go`).
+- Jobs: the kernel owns plan, verify, sweep and plan-expiry jobs; `SeedSweep` seeds every tenant.
+- Gate: `make fitness-pinscan` (allow-lists beside it in `tools/fitness/pinscan`).

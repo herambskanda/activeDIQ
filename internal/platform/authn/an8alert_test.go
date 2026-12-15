@@ -215,7 +215,7 @@ func TestAN8ChannelDownDoesNotTouchSignInAndGiveUpIsLoud(t *testing.T) {
 	read := func() {
 		_ = e.db.WithTenant(context.Background(), e.ten, func(ctx context.Context, tx store.Tx) error {
 			var err error
-			banners, err = e.drain.AlertBanners(ctx, tx, e.ten)
+			banners, err = e.drain.AlertBanners(ctx, tx, e.ten, nil, "")
 			return err
 		})
 	}
@@ -223,16 +223,14 @@ func TestAN8ChannelDownDoesNotTouchSignInAndGiveUpIsLoud(t *testing.T) {
 	if len(banners) != 1 || banners[0].Event != EventBreakGlassUsed {
 		t.Fatalf("banners = %+v, want the given-up alert", banners)
 	}
-	var cleared bool
+	// A reader's acknowledged ids are left out; the notice itself is never cleared.
 	_ = e.db.WithTenant(context.Background(), e.ten, func(ctx context.Context, tx store.Tx) error {
-		var err error
-		cleared, err = e.drain.AcknowledgeAlert(ctx, tx, e.ten, banners[0].ID)
-		return err
+		hidden, err := e.drain.AlertBanners(ctx, tx, e.ten, []string{banners[0].ID}, "")
+		if err != nil || len(hidden) != 0 {
+			t.Errorf("hidden banners = %+v, %v", hidden, err)
+		}
+		return nil
 	})
-	read()
-	if !cleared || len(banners) != 0 {
-		t.Fatalf("acknowledge cleared=%v, banners left %d", cleared, len(banners))
-	}
 }
 
 // A Delivery still retrying (some not given up) is not a give-up.
@@ -345,7 +343,7 @@ func TestAN8GiveUpIsRaisedAfterMoreThanABatchOfSentAlerts(t *testing.T) {
 	var banners []AlertBanner
 	_ = e.db.WithTenant(ctx, e.ten, func(ctx context.Context, tx store.Tx) error {
 		var err error
-		banners, err = e.drain.AlertBanners(ctx, tx, e.ten)
+		banners, err = e.drain.AlertBanners(ctx, tx, e.ten, nil, "")
 		return err
 	})
 	if len(banners) != 1 || banners[0].ID != newestID {

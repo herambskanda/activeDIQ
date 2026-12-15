@@ -269,11 +269,11 @@ func TestTenantOwnerRoleGrantsReconfirmAndOtherRolesDoNot(t *testing.T) {
 			t.Errorf("role %q: want denied, got %v", r.Name, err)
 		}
 	}
-	want := []authz.Permission{reconfirmPerm, "agentfleet.policy.edit", "agentfleet.keyset.rotate"}
+	want := []authz.Permission{reconfirmPerm, "agentfleet.policy.edit", "agentfleet.keyset.rotate", "security.alerts.read", "security.alerts.ack"}
 	got := slices.Clone(builtIn(t, TenantOwnerRole).Permissions)
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
-		t.Errorf("tenant-owner holds %v; migrations 0043 and 0090 allow-list exactly %v", got, want)
+		t.Errorf("tenant-owner holds %v; migrations 0043, 0090 and 0132 allow-list exactly %v", got, want)
 	}
 }

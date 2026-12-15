@@ -9275,6 +9275,166 @@
         "writeOnly": true,
         "x-activediq-secret": true
       },
+      "SecurityAlert": {
+        "additionalProperties": false,
+        "properties": {
+          "acknowledge": {
+            "$ref": "#/components/schemas/SecurityAlertPermit"
+          },
+          "attempt": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dc": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/SecurityAlertFinding"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "initiatorIds": {
+            "items": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
+          "item": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SecurityAlertKind"
+          },
+          "operation": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "reason": {
+            "description": "A reason code, for example platform_action or break_glass_used.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/SecurityAlertSeverity"
+          },
+          "source": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "step": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "subjectPrincipalId": {
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "severity",
+          "reason",
+          "createdAt",
+          "initiatorIds",
+          "findings",
+          "acknowledge"
+        ],
+        "type": "object",
+        "x-activediq-tag": "platform.securityalerts"
+      },
+      "SecurityAlertFinding": {
+        "additionalProperties": false,
+        "properties": {
+          "bases": {
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
+          "object": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "object",
+          "bases"
+        ],
+        "type": "object",
+        "x-activediq-tag": "platform.securityalerts"
+      },
+      "SecurityAlertKind": {
+        "description": "operation is an alert of the operation pipeline; sign_in is a break-glass owner alert that could not be mailed.",
+        "enum": [
+          "operation",
+          "sign_in"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "platform.securityalerts"
+      },
+      "SecurityAlertList": {
+        "additionalProperties": false,
+        "properties": {
+          "hasMore": {
+            "description": "More unacknowledged alerts exist than are listed.",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SecurityAlert"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "hasMore"
+        ],
+        "type": "object",
+        "x-activediq-tag": "platform.securityalerts"
+      },
+      "SecurityAlertPermit": {
+        "description": "Whether the caller may acknowledge this alert, and whether it takes a fresh second factor.",
+        "enum": [
+          "allowed",
+          "step_up",
+          "refused"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "platform.securityalerts"
+      },
+      "SecurityAlertSeverity": {
+        "enum": [
+          "high",
+          "critical"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "platform.securityalerts"
+      },
       "SessionInfo": {
         "description": "What the calling session may do, as permission names only.",
         "properties": {
@@ -24386,6 +24546,105 @@
         "x-permission": "reports.schedule"
       }
     },
+    "/security/alerts": {
+      "get": {
+        "description": "Returns the tenant's alerts that the caller has not acknowledged, critical first and then newest first, at most 100. hasMore says that more are waiting behind them; they appear as the listed ones are acknowledged. Each alert states whether the caller may acknowledge it. Permission security.alerts.read, tenant owners only, console session only.",
+        "operationId": "listSecurityAlerts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecurityAlertList"
+                }
+              }
+            },
+            "description": "The unacknowledged alerts"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "List the security alerts the caller has not acknowledged",
+        "tags": [
+          "platform.securityalerts"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-stability": "preview",
+        "x-permission": "security.alerts.read"
+      }
+    },
+    "/security/alerts/{alertId}/acknowledgement": {
+      "put": {
+        "description": "Hides the alert from the caller only; other owners keep seeing it and nothing is deleted. Repeating it changes nothing. 403 when the caller is one of the principals a critical alert is about and another owner exists. 401 step-up-required when the caller is such a principal and the only owner, until they confirm a second factor.",
+        "operationId": "acknowledgeSecurityAlert",
+        "parameters": [
+          {
+            "description": "The alert.",
+            "in": "path",
+            "name": "alertId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The alert is acknowledged for the caller"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Acknowledge a security alert for yourself",
+        "tags": [
+          "platform.securityalerts"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 16
+        },
+        "x-activediq-stability": "preview",
+        "x-permission": "security.alerts.ack"
+      }
+    },
     "/setup/claim": {
       "post": {
         "description": "The first-run setup gate (TM-TB16-T7). A fresh install writes a one-time setup secret where only the installing administrator can read it (`activediq-server setup show`). Presenting it here claims setup: in one step the secret is consumed and the first tenant-owner account is created and granted the tenant-owner role (a failure creating the owner leaves the secret unconsumed). The secret never works again. The new account has no credential yet and cannot sign in until one is enrolled. Success answers 204 and no body. A second claim is refused like any other failure. Every failure has one shape, 401 /problems/setup-refused: wrong secret, expired secret, already-used secret, and an install that is not in first-run state are indistinguishable. The source-IP limiter may answer 429. No default account exists before or after.",
@@ -24497,6 +24756,10 @@
     {
       "description": "Notification sinks. SIEM syslog destinations; TLS by default, plaintext only by an audited opt-in. No destination can be deleted.",
       "name": "platform.notify"
+    },
+    {
+      "description": "The tenant owners' security alerts. One list and a per-owner acknowledgement; console session only. Permissions security.alerts.read and security.alerts.ack.",
+      "name": "platform.securityalerts"
     },
     {
       "description": "First-run setup. The one-time setup secret claims setup once; it expires and is consumed on first use.",

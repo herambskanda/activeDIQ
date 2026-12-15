@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -62,8 +63,14 @@ type failedRow struct{ err error }
 
 func (r failedRow) Scan(...any) error { return r.err }
 
+// NoRows is the row of a query that found nothing, for a fake QueryRow outside this package's FakeTx.
+func NoRows() pgx.Row { return failedRow{pgx.ErrNoRows} }
+
 // ReadOnlyError is the error PostgreSQL returns (SQLSTATE 25006) for a write in a READ ONLY
 // transaction, for fakes that refuse one the same way.
 func ReadOnlyError(stmt string) error {
 	return &pgconn.PgError{Severity: "ERROR", Code: "25006", Message: "cannot execute " + stmt + " in a read-only transaction"}
 }
+
+// Affected is the command tag of a statement that changed n rows, for a fake Exec.
+func Affected(n int) pgconn.CommandTag { return pgconn.NewCommandTag("UPDATE " + strconv.Itoa(n)) }

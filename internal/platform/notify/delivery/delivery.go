@@ -253,6 +253,22 @@ func (s *Deliveries) Enqueue(ctx context.Context, tx store.Tx, nd NewDelivery, b
 	return d, nil
 }
 
+// EnqueueEach queues one Delivery of nd to each account, in tx. nd names no recipient; each Delivery's
+// dedup key is nd.DedupKey + ":" + account, so a repeated fan-out queues nothing again.
+func (s *Deliveries) EnqueueEach(ctx context.Context, tx store.Tx, nd NewDelivery, accounts []string, by authority.Chain) error {
+	if nd.Recipient != (Recipient{}) {
+		return ErrInvalid
+	}
+	for _, a := range accounts {
+		one := nd
+		one.DedupKey, one.Recipient = nd.DedupKey+":"+a, Recipient{Account: a}
+		if _, err := s.Enqueue(ctx, tx, one, by); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func recipientKind(r Recipient) string {
 	if r.Account != "" {
 		return "account"

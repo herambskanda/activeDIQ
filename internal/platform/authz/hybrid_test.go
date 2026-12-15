@@ -55,7 +55,7 @@ func TestHybridGateCandidateDenied(t *testing.T) {
 }
 
 func TestHybridGateNeverCrossesTenantOwner(t *testing.T) {
-	for _, p := range []authz.Permission{"rbac.assign", "delegation.scope.edit", "connections.hybrid_link.confirm", "connections.takeover.attest"} {
+	for _, p := range []authz.Permission{"rbac.assign", "delegation.scope.edit", "connections.hybrid_link.confirm", "connections.takeover.attest", "security.alerts.read", "security.alerts.ack"} {
 		d := evaluator().Authorize(derived(matched(), p), nil, p, obj("u1", "ou-sales", domain))
 		if d.Allowed || d.Reason != authz.ReasonHybridNeverCrosses {
 			t.Fatalf("%s crossed: %+v", p, d)

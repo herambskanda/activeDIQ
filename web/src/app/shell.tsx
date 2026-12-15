@@ -25,6 +25,7 @@ import {
 } from "./session";
 import { SignInPage } from "./sign-in";
 import { navigate } from "./location";
+import { SecurityBanner } from "./security-banner";
 import {
   buildPaletteGroups,
   hitHref,
@@ -390,6 +391,8 @@ export function Shell({
         </button>
       </header>
 
+      {permissions.has("security.alerts.read") && <SecurityBanner client={client} />}
+
       <div className="diq-shell__body">
         <nav className="diq-shell__nav" aria-label="Main">
           <ul>
@@ -418,7 +421,7 @@ export function Shell({
               })}
           </ul>
         </nav>
-        <main className="diq-shell__content">
+        <main className="diq-shell__content" tabIndex={-1}>
           {!route ? (
             <div style={{ padding: "var(--diq-space-5)" }}>
               <h1>Page not found</h1>

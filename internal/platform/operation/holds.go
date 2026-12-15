@@ -8,6 +8,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
+	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
@@ -113,26 +114,28 @@ type Provenance interface {
 	Tied(ctx context.Context, actor, subject authority.PrincipalID, since time.Time) (bool, error)
 }
 
-// Alerter raises a security alert to the tenant-owner accounts and the EP-9 sinks.
+// Alerter records a security alert for the tenant-owner accounts, in the transaction that decides what
+// the alert is about. It only inserts: delivery is somebody else's job, and no owner is looked up here.
+// An alert whose Key is already recorded is not an error.
 type Alerter interface {
-	Alert(ctx context.Context, a Alert)
+	Alert(ctx context.Context, tx store.Tx, t tenant.ID, a Alert) error
 }
 
 // Alert is one security alert. It carries identifiers and reason codes, never values.
 type Alert struct {
-	Severity  string // "high", "critical"
+	Key       string // dedupe key: one row per key
+	Severity  string // SeverityHigh, SeverityCritical
 	Reason    string
 	Operation string
-	Principal authority.PrincipalID
-	// Tenant is the tenant the alert is about; the alerter reaches that tenant's owners (platform_action).
-	Tenant tenant.ID
+	Principal authority.PrincipalID // the refused approver, or who ran the operation
 	// The fields below are set by the tier0_after_write alert (ADR-0005 rule 7): the objects with
 	// their bases (empty = unclassified), which source found them, the DC the finding was read on,
-	// the step, and the initiator chain behind the write.
+	// the step and its attempt, and the initiator chain behind the write.
 	Objects   []step.Tier0Finding
 	Source    string // Tier0SourceConnector, Tier0SourceServer or Tier0SourceAction
 	DC        string
 	Step      step.Key
+	Attempt   int
 	Initiator authority.Chain
 }
 

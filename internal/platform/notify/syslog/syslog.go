@@ -1,5 +1,6 @@
-// Package syslog is the SIEM syslog forwarder (EP-9 notification sink, TM-TB15-T7). It carries
-// notifications to a customer's SIEM; it is not the audit chain and holds none of its content.
+// Package syslog is the SIEM syslog forwarder (EP-9 notification sink, TM-TB15-T7). It carries the
+// audit chain's events and checkpoints to a customer's SIEM (Forwarder, the sink of audit.forward); the
+// chain itself stays in platform/audit.
 //
 // Transport rules:
 //   - A destination that states no transport is TLS (RFC 5425) with certificate verification.
@@ -137,8 +138,10 @@ type Message struct {
 	Text               string
 }
 
-// Send delivers m to d over its transport, using RFC 6587 octet-counting framing.
-func Send(ctx context.Context, dl Dialer, d Destination, m Message) error {
+// Send delivers the messages to d in order over one connection of its transport, using RFC 6587
+// octet-counting framing. It returns nil only when every frame was written; syslog has no
+// acknowledgement, so a connection that then fails can still lose a record.
+func Send(ctx context.Context, dl Dialer, d Destination, msgs ...Message) error {
 	d, err := d.Normalize()
 	if err != nil {
 		return err
@@ -153,9 +156,11 @@ func Send(ctx context.Context, dl Dialer, d Destination, m Message) error {
 	} else {
 		_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
 	}
-	frame := Format(m)
-	if _, err := fmt.Fprintf(conn, "%d %s", len(frame), frame); err != nil {
-		return fmt.Errorf("syslog: write to %s:%d: %w", d.Host, d.Port, err)
+	for _, m := range msgs {
+		frame := Format(m)
+		if _, err := fmt.Fprintf(conn, "%d %s", len(frame), frame); err != nil {
+			return fmt.Errorf("syslog: write to %s:%d: %w", d.Host, d.Port, err)
+		}
 	}
 	return nil
 }
