@@ -191,11 +191,15 @@ func (p *labProd) startProd(t *testing.T, o *opens) (*prodRun, error) {
 	}
 }
 
-// call sends one Describe over the tunnel with a deadline of limit.
+// call sends one Describe over the tunnel with a deadline of limit. A cached answer with health
+// UNAVAILABLE (CC-DESC-05: no DC reachable) is a failure here, not an answer.
 func (p *labProd) call(r *prodRun, limit time.Duration) error {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	_, err := r.cl.Describe(ctx, p.describe)
+	resp, err := r.cl.Describe(ctx, p.describe)
+	if err == nil && resp.GetHealth() == v1.HealthState_HEALTH_STATE_UNAVAILABLE {
+		return errors.New("Describe answered from the cache with health UNAVAILABLE")
+	}
 	return err
 }
 

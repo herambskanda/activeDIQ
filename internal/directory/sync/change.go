@@ -254,85 +254,45 @@ func (cm *ChangeMapper) numbers(pt *inventory.Patch, set attrSet) error {
 		}
 		has := len(vs) > 0
 		pt.HasSPN = inventory.Some(&has)
+		spns, _, err := texts(set, "servicePrincipalName", 1024)
+		if err != nil {
+			return err
+		}
+		cluster := inventory.IsClusterSPN(spns)
+		pt.ClusterSPN = inventory.Some(&cluster)
 	}
 	return nil
 }
 
-// bag reads the generic attributes. A named attribute with no value is removed from the stored bag.
+// bag reads the generic attributes through the same definition as the full read (bagAttrs). A named attribute
+// with nothing to store is removed from the stored bag. Without objectClass in the change the kind is not known
+// here, so printer attributes go to PrintQueueAttributes, which the inventory applies to a print queue only.
 func (cm *ChangeMapper) bag(pt *inventory.Patch, set attrSet, state inventory.ObjectState) error {
-	put := func(name string, v any, present bool) {
-		if !present {
-			return
+	all := map[string]any{}
+	for _, a := range bagAttrs {
+		if _, named := set.get(a.attr); !named || a.scope == goneOnly && state == inventory.ObjLive ||
+			a.scope == printQueueOnly && pt.Class.Set && pt.Class.Value.Kind != inventory.KindPrintQueue {
+			continue
+		}
+		v, err := a.encode(set, a.attr)
+		if err != nil {
+			return err
 		}
 		if v == nil {
-			pt.ClearAttributes = append(pt.ClearAttributes, name)
-			return
+			pt.ClearAttributes = append(pt.ClearAttributes, a.key)
+			continue
 		}
-		if pt.Attributes == nil {
-			pt.Attributes = map[string]any{}
+		all[a.key] = v
+		dst := &pt.Attributes
+		if a.scope == printQueueOnly {
+			dst = &pt.PrintQueueAttributes
 		}
-		pt.Attributes[name] = v
-	}
-	for _, name := range []string{"mail", "company", "dNSHostName", "operatingSystem", "operatingSystemVersion"} {
-		s, present, err := text(set, name, 1024)
-		if err != nil {
-			return err
+		if *dst == nil {
+			*dst = map[string]any{}
 		}
-		put(name, nonEmpty(s), present)
+		(*dst)[a.key] = v
 	}
-	s, present, err := firstText(set, "description", 4096)
-	if err != nil {
-		return err
-	}
-	put("description", nonEmpty(s), present)
-	for _, d := range []string{"managedBy"} {
-		dv, present, err := dnValue(set, d)
-		if err != nil {
-			return err
-		}
-		var s string
-		if dv != nil {
-			if s, err = cleanText(d, dv.DisplayDn, maxDN); err != nil {
-				return err
-			}
-		}
-		put(d, nonEmpty(s), present)
-	}
-	if list, present, err := texts(set, "msDS-AllowedToDelegateTo", 1024); err != nil {
-		return err
-	} else if present && len(list) == 0 {
-		put("msDS-AllowedToDelegateTo", nil, true)
-	} else {
-		put("msDS-AllowedToDelegateTo", anyOrNil(list), present)
-	}
-	if state != inventory.ObjLive {
-		dv, present, err := dnValue(set, "lastKnownParent")
-		if err != nil {
-			return err
-		}
-		var s string
-		if dv != nil {
-			if s, err = cleanText("lastKnownParent", dv.DisplayDn, maxDN); err != nil {
-				return err
-			}
-		}
-		put("lastKnownParent", nonEmpty(s), present)
-	}
-	return nil
-}
-
-func nonEmpty(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
-func anyOrNil(l []string) any {
-	if l == nil {
-		return nil
-	}
-	return l
+	return checkBagSize(all)
 }
 
 // memberOps collects the member changes of one object.
@@ -390,6 +350,7 @@ func (cm *ChangeMapper) entryOf(ch *connectorv1.ObjectChange, object inventory.G
 	e := &connectorv1.DirectoryEntry{ObjectGuid: ch.GetObjectGuid(), Dn: ch.GetDn(), ParentGuid: ch.GetParentGuid()}
 	ops := &memberOps{}
 	var memberAttr *connectorv1.Attribute
+	links := map[string]*connectorv1.Attribute{}
 	for _, c := range ch.GetAttributes() {
 		if c == nil {
 			continue
@@ -456,8 +417,21 @@ func (cm *ChangeMapper) entryOf(ch *connectorv1.ObjectChange, object inventory.G
 			}
 			e.Attributes = append(e.Attributes, &connectorv1.Attribute{Name: name, Values: c.GetValues(), Complete: true})
 		default:
-			// Incremental values are a link-attribute encoding; no other attribute on the closed list has one.
-			return nil, nil, refuse(closedSpellingOrBlank(name), CodeType)
+			// Incremental values are a link-attribute encoding. A single-valued link's new value is the added
+			// one; a removal with nothing added leaves it empty.
+			low := strings.ToLower(name)
+			if !isSingleLink(low) {
+				return nil, nil, refuse(closedSpellingOrBlank(name), CodeType)
+			}
+			a := links[low]
+			if a == nil {
+				a = &connectorv1.Attribute{Name: name, Complete: true}
+				links[low] = a
+				e.Attributes = append(e.Attributes, a)
+			}
+			if c.GetOp() == connectorv1.ChangeOp_CHANGE_OP_VALUES_ADDED {
+				a.Values = append(a.Values, c.GetValues()...)
+			}
 		}
 	}
 	if memberAttr != nil {
@@ -550,6 +524,11 @@ func (cm *ChangeMapper) carriesCreation(ch *connectorv1.ObjectChange, set attrSe
 		return has("objectSid") && has("sAMAccountName") && has("groupType")
 	}
 	return true
+}
+
+// isSingleLink names the single-valued forward links on the closed list, which DirSync reports as link values.
+func isSingleLink(name string) bool {
+	return strings.EqualFold(name, "manager") || strings.EqualFold(name, "managedBy")
 }
 
 // isMandatory names the identity and system attributes AD never removes from a live object.

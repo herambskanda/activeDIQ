@@ -85,6 +85,14 @@ func membersBody(v MembersView) (api.GroupMembers, error) {
 		direct, effective := int64(m.DirectCount), int64(m.EffectiveCount)
 		out.DirectCount, out.EffectiveCount = &direct, &effective
 	}
+	if m.DirectPartial {
+		t := true
+		out.DirectPartial = &t
+	}
+	if m.EffectivePartial {
+		t := true
+		out.EffectivePartial = &t
+	}
 	if m.Ambiguous {
 		t := true
 		out.Ambiguous = &t

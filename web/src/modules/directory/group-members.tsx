@@ -91,6 +91,10 @@ export function GroupMembersTab({
   // The counts come with either view, so the last answer keeps them on the toggle while the other loads.
   const counts = state.counts;
   const tooLarge = state.status === "done" && state.page.directCount === null;
+  // A partial count never reads as exact: the labels say "at least" and a line says why.
+  const partial =
+    state.status === "done" &&
+    (view === "direct" ? state.page.directPartial : state.page.effectivePartial) === true;
   let body: ReactNode;
   if (state.status === "loading") {
     body = <Skeleton label={t("memLoading")} rows={5} />;
@@ -103,7 +107,12 @@ export function GroupMembersTab({
       </StatePanel>
     );
   } else if (state.page.items.length === 0) {
-    body = <StatePanel>{t(view === "direct" ? "memEmptyDirect" : "memEmptyEffective")}</StatePanel>;
+    body = (
+      <StatePanel>
+        {t(view === "direct" ? "memEmptyDirect" : "memEmptyEffective")}
+        {partial && <p>{t("memPartial")}</p>}
+      </StatePanel>
+    );
   } else {
     const total = view === "direct" ? state.page.directCount : state.page.effectiveCount;
     body = (
@@ -115,8 +124,14 @@ export function GroupMembersTab({
           rowKey={(m) => m.objectGuid}
         />
         {state.page.more && total !== null && (
-          <p className="obj-note">{t("memShowing", { shown: state.page.items.length, total })}</p>
+          <p className="obj-note">
+            {t(partial ? "memShowingAtLeast" : "memShowing", {
+              shown: state.page.items.length,
+              total,
+            })}
+          </p>
         )}
+        {partial && <p className="obj-note">{t("memPartial")}</p>}
       </>
     );
   }
@@ -135,14 +150,21 @@ export function GroupMembersTab({
               label:
                 counts === undefined
                   ? t("memViewDirect")
-                  : t("memViewDirectCount", { count: counts.direct }),
+                  : t(counts.directPartial ? "memViewDirectAtLeast" : "memViewDirectCount", {
+                      count: counts.direct,
+                    }),
             },
             {
               value: "effective",
               label:
                 counts === undefined
                   ? t("memViewEffective")
-                  : t("memViewEffectiveCount", { count: counts.effective }),
+                  : t(
+                      counts.effectivePartial ? "memViewEffectiveAtLeast" : "memViewEffectiveCount",
+                      {
+                        count: counts.effective,
+                      },
+                    ),
             },
           ]}
         />

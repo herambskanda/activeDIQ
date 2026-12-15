@@ -119,6 +119,11 @@
       "name": "auditverify",
       "tier": "A",
       "package": "./cmd/auditverify"
+    },
+    {
+      "name": "migration-parser",
+      "tier": "S",
+      "package": "./cmd/migration-parser"
     }
   ],
   "denylist": [
@@ -288,6 +293,16 @@
   ],
   "exceptions": {
     "platformAdapters": [
+      {
+        "path": "internal/platform/proc",
+        "adr": "0002-deployment-model.md",
+        "reason": "parser process start and both OS sandboxes (ADR-0002 parser-process amendment, note of 2026-12-10): parser_linux.go, stage_linux.go, seccomp_linux.go and parser_windows.go, with *_other.go stubs returning a typed unsupported error"
+      },
+      {
+        "path": "internal/modules/migration/parserhost",
+        "adr": "0002-deployment-model.md",
+        "reason": "tests only: probe_linux_test.go and sandbox_linux_test.go prove the Linux sandbox (ADR-0002 parser-process amendment item 3); the production files are OS-neutral"
+      },
       {
         "path": "tools/fitness/host",
         "adr": "0002-deployment-model.md",

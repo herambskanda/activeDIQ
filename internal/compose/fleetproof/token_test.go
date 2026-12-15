@@ -17,6 +17,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/fleetsql"
 	"github.com/skenzeriq/activediq/internal/platform/keys"
+	"github.com/skenzeriq/activediq/internal/platform/keys/keystest"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -59,6 +60,16 @@ type tokenEnv struct {
 	svc *fleetsql.Enrollment
 }
 
+type quietInstallation struct{}
+
+func (quietInstallation) RecordInstallationKey(context.Context, keys.InstallationEvent) error {
+	return nil
+}
+
+type quietServerCerts struct{}
+
+func (quietServerCerts) RecordServerCert(context.Context, fleetsql.ServerCertEvent) error { return nil }
+
 func setupTokens(t *testing.T, s *storetest.Server) *tokenEnv {
 	t.Helper()
 	d := s.NewMigratedDatabase(t)
@@ -74,6 +85,18 @@ func setupTokens(t *testing.T, s *storetest.Server) *tokenEnv {
 		Limiter: fleetsql.NewMemoryLimiter(fleetsql.MemoryLimiterConfig{Burst: 1000})}
 	enr := &fleetsql.Enroller{Enrollment: svc, Keys: dekSource{dek}, Alerts: quietAlerts{}, Audit: auditSink{},
 		Endpoints: []fleetsql.Endpoint{{Host: "fleet.example.test", Port: 8443}}}
+	// As the listener does at start: the installation server CA exists before anything enrols.
+	ik, err := keys.NewInstallationKeys(keystest.New("kek-1"), quietInstallation{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enr.InstallationKeys, enr.ServerAudit = ik, quietServerCerts{}
+	if err := db.WithTenant(context.Background(), tid, func(ctx context.Context, tx store.Tx) error {
+		_, err := enr.ServerPin(ctx, tx)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	return &tokenEnv{d: d, tid: tid, enr: enr, svc: svc}
 }
 

@@ -5,7 +5,9 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 
+	"github.com/skenzeriq/activediq/internal/migrationparser/wire"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 )
@@ -54,14 +56,26 @@ func insertFidelity(ctx context.Context, s step.Step, tenantID, jobID string, ro
 			pConfig, pGrants = append(pConfig, string(c.Proposal.Config)), append(pGrants, string(g))
 		}
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO public.migration_fidelity
+	// The job's state is re-checked by the statement that saves: a job ended since Plan gets no row. A
+	// quarantined job takes a column report only, which carries no proposal.
+	states := []string{"running"}
+	if !slices.ContainsFunc(rows, func(c Classified) bool { return c.Item.Kind != wire.KindColumn }) {
+		states = append(states, "quarantined")
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO public.migration_fidelity
 		(tenant_id, job_id, item_seq, item_ref, item_kind, item_name, class, reason, diff, detail)
 		SELECT $1::uuid, $2::uuid, u.seq, u.ref, u.kind, u.name, u.class, u.reason, u.diff::jsonb, u.detail
 		FROM unnest($3::int[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[])
-		  AS u(seq, ref, kind, name, class, reason, diff, detail)`,
-		tenantID, jobID, seq, ref, kind, name, class, reason, diff, detail)
+		  AS u(seq, ref, kind, name, class, reason, diff, detail)
+		JOIN public.migration_jobs j ON j.tenant_id = $1::uuid AND j.job_id = $2::uuid
+		WHERE j.state = ANY($11::text[])
+		FOR SHARE OF j`,
+		tenantID, jobID, seq, ref, kind, name, class, reason, diff, detail, states)
 	if err != nil {
 		return recordErr("fidelity", err)
+	}
+	if tag.RowsAffected() != int64(n) {
+		return ErrJobNotActive
 	}
 	if len(pSeq) == 0 {
 		return nil

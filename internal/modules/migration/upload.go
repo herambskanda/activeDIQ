@@ -19,7 +19,7 @@ import (
 // QuarantineSink receives the bytes of an upload. The migration module never parses them; a later stage
 // scans and releases them. Begin opens the destination of one job.
 type QuarantineSink interface {
-	Begin(ctx context.Context, tenantID, jobID string) (QuarantineWriter, error)
+	Begin(ctx context.Context, tenantID tenant.ID, jobID string) (QuarantineWriter, error)
 }
 
 // QuarantineWriter is one quarantined object. Abort discards it and is valid before and after Commit
@@ -119,7 +119,7 @@ func (s *Service) Upload(ctx context.Context, t tenant.ID, actor authority.Chain
 	if err != nil {
 		return UploadResult{}, err
 	}
-	qw, err := sink.Begin(ctx, t.String(), jobID)
+	qw, err := sink.Begin(ctx, t, jobID)
 	if err != nil {
 		jk.destroy()
 		return UploadResult{}, fmt.Errorf("migration: open quarantine: %w", err)

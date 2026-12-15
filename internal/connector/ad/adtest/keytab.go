@@ -4,6 +4,7 @@
 package adtest
 
 import (
+	"bytes"
 	"errors"
 
 	"github.com/go-krb5/krb5/iana/etypeID"
@@ -33,6 +34,23 @@ func AESOnlyKeytab(path string) ([]byte, error) {
 		return nil, errNoAES
 	}
 	return b, nil
+}
+
+// FlipKeyBytes returns a copy of the serialised keytab raw with every entry's key bytes inverted
+// against a fixed mask: the same principals, versions and encryption types, so a KDC is asked the same
+// question and refuses the answer. A test gets a refused keytab without setting a wrong password on the
+// directory.
+func FlipKeyBytes(raw []byte) ([]byte, error) {
+	kt := keytab.New()
+	if err := kt.Unmarshal(bytes.Clone(raw)); err != nil {
+		return nil, err
+	}
+	for i := range kt.Entries {
+		for j := range kt.Entries[i].Key.KeyValue {
+			kt.Entries[i].Key.KeyValue[j] ^= 0xA5
+		}
+	}
+	return kt.Marshal()
 }
 
 var errNoAES = errors.New("adtest: keytab has no AES entry")
