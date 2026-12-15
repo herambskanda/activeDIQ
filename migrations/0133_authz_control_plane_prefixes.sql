@@ -1,4 +1,4 @@
--- 0131_authz_control_plane_prefixes: the control-plane list of the 0037 guard becomes a function
+-- 0133_authz_control_plane_prefixes: the control-plane list of the 0037 guard becomes a function
 -- (M2d-F1 S0c; DM-36.I4, TM-D17 rule 5). Owner: internal/platform/rbac.
 --
 -- The guard's own array had drifted from authz.NeverCrosses: siem., notify., audit. and agentfleet. were
