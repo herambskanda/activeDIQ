@@ -75,9 +75,8 @@
     }
   ],
   "platformPaths": [
-    {"package": "internal/compose/server", "function": "installationAudit.record", "reason": "Installation-scope records of the fleet gateway (installation DEK access and server certificates) belong to no tenant and go on the registered-global platform audit chain, each in its own transaction so a failure record survives the caller's rollback. Reached only from startup and the certificate renewal timer; no request value is read (ADR-0008 item 7, ADR-0009 section 6, M2a-F3 S4).", "withPlatform": true},
+    {"package": "internal/compose/server", "function": "installationAudit.record", "reason": "Installation-scope records of the fleet gateway (installation DEK access and server certificates) belong to no tenant and go on the registered-global platform audit chain, each in its own transaction so a failure record survives the caller's rollback. Reached from boot, the platform checkpoint job and export, the fleet listener start and the certificate renewal timer; it takes identifiers and codes only, no principal or request value (ADR-0008 item 7, ADR-0009 section 6, M2a-F3 S4).", "withPlatform": true},
     {"package": "internal/compose/server", "function": "startFleet", "reason": "Reads the public pin of the installation server CA (registered-global) once at startup, for the log line operators copy into enrolment material. No tenant, no request value (ADR-0008 item 3, M2a-F3 S4).", "withPlatform": true},
-    {"package": "internal/compose/server", "function": "initPlatformChain", "reason": "Creates the registered-global platform audit chain head and its checkpoint key at startup of an install that runs the fleet listener. Idempotent; no tenant and no request value (ADR-0009 section 6, M2a-F3 S4).", "withPlatform": true},
     {
       "package": "internal/directory/inventory/invtest",
       "function": "Setup",
@@ -139,6 +138,27 @@
       "reason": "The operator CLI (activediq-server tenant provision, T-1490; the call moved into this helper by T-2556) provisions a tenant by calling the registered provision.NewTenant, which refuses unless the process has the tenant-provisioning capability. It runs on the server host under the operator's own credentials, takes the tenant from the call's result and never from a request (ADR-0002 rule 5).",
       "withPlatform": false,
       "mintsTenantID": true
+    },
+    {
+      "package": "internal/compose/server",
+      "function": "TestInstallationAuditorRecords",
+      "reason": "Test: opens the installation key in a platform-scope transaction and rolls it back, to prove the records survive. It is in a _test.go file and ships in no binary.",
+      "withPlatform": true,
+      "mintsTenantID": false
+    },
+    {
+      "package": "internal/compose/server",
+      "function": "TestBootstrapInitialisesPlatformChain",
+      "reason": "Test: appends a platform event in a platform-scope transaction to prove the chain has a head after boot. It is in a _test.go file and ships in no binary.",
+      "withPlatform": true,
+      "mintsTenantID": false
+    },
+    {
+      "package": "internal/compose/server",
+      "function": "TestInitPlatformRepairsOnlyAnUnusedChain",
+      "reason": "Test: appends a key event with no key row in a platform-scope transaction to prove genesis refuses to replace the key. It is in a _test.go file and ships in no binary.",
+      "withPlatform": true,
+      "mintsTenantID": false
     },
     {
       "package": "internal/compose/server",
@@ -247,7 +267,14 @@
     },
     {
       "package": "internal/platform/audit",
-      "function": "PlatformCheckpointer.Sign",
+      "function": "PlatformCheckpointer.InitPlatform",
+      "reason": "Boot-time genesis of the installation-scope platform audit chain (ADR-0009 section 6, T-2180), which belongs to no tenant: its head in one platform transaction and its first checkpoint key in a second. It takes no principal or request value.",
+      "withPlatform": true,
+      "mintsTenantID": false
+    },
+    {
+      "package": "internal/platform/audit",
+      "function": "PlatformCheckpointer.sign",
       "reason": "The installation-scope platform audit chain (ADR-0009 section 6, T-0829) belongs to no tenant, so its checkpoint signing and export run outside a tenant context under WithPlatform. They read and write only the platform chain's own rows under the reserved platform scope ID and take no principal or request value; only a platform-registered caller reaches them.",
       "withPlatform": true,
       "mintsTenantID": false
@@ -265,20 +292,6 @@
       "reason": "Parses the reserved platform scope constant (PlatformScopeID, a compile-time value, never a request value or identity input) into the tenant.ID the installation-scope key context and chain rows are keyed by (ADR-0009 section 6, ADR-0002 rule 5).",
       "withPlatform": false,
       "mintsTenantID": true
-    },
-    {
-      "package": "internal/platform/audit",
-      "function": "rig.platformSetup",
-      "reason": "Test helper: opens a platform-scope transaction to seed the platform chain's installation key for the audit tests. It is in a _test.go file and ships in no binary.",
-      "withPlatform": true,
-      "mintsTenantID": false
-    },
-    {
-      "package": "internal/platform/audit",
-      "function": "TestPlatformChainGuards",
-      "reason": "Test: reads the platform chain under WithPlatform to prove its guards refuse tampering. It is in a _test.go file and ships in no binary.",
-      "withPlatform": true,
-      "mintsTenantID": false
     },
     {
       "package": "internal/directory/connection",
