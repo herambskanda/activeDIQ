@@ -322,14 +322,17 @@ rm -rf "$opt/internal/modules" "$opk" "$opt/internal/platform/operation/record.g
 must_pass "fitness-operation O9 on the repository itself" "$opbin" -root "$root"
 
 # --- pinscan (ADR-0005 amendment M2b-F4K O-F4K.pin): the real CLI on a throw-away tree ----------
-# The ten planted violations are the TestOPinFixture* tests of tools/fitness/pinscan.
+# The CLI demands that every root and sink spec matches, so the tree is a copy of the repository's own
+# sources. The other planted violations are the TestOPinFixture* tests of tools/fitness/pinscan.
 psbin="$tmp/pinscan"; go build -o "$psbin" ./tools/fitness/pinscan
-pst="$tmp/pin"; cp -r tools/fitness/pinscan/testdata/fixture "$pst"
-printf 'module github.com/skenzeriq/activediq\n\ngo 1.27.0\n' >"$pst/go.mod"  # the testdata tree carries none (ADR-0001 F1)
-must_pass "pinscan on the clean fixture" "$psbin" -root "$pst" -enforce
-printf 'package m\n\nimport (\n\t"context"\n\n\t"github.com/skenzeriq/activediq/internal/platform/authority"\n\t"github.com/skenzeriq/activediq/internal/platform/operation"\n)\n\nfunc Raw(ctx context.Context, pc operation.PlanContext, r authority.Reader) {\n\t_, _ = r.Facts(ctx, nil, authority.FactsQuery{})\n}\n' >"$pst/internal/modules/m/planted.go"
-must_fail_with "pinscan on a Plan read with nil pins" 'UNPINNED read' "$psbin" -root "$pst" -enforce
-go test -count=1 -run '^TestOPinFixture' ./tools/fitness/pinscan
+pst="$tmp/pin"; mkdir -p "$pst"
+git ls-files -z -co --exclude-standard -- go.mod go.sum cmd internal migrations 'web/*.go' tools/fitness/pinscan |
+  tar --null -T - -cf - | tar -xf - -C "$pst"
+must_pass "pinscan on the repository's sources" "$psbin" -root "$pst" -enforce
+mkdir -p "$pst/internal/modules/proofplanted"
+printf 'package proofplanted\n\nimport (\n\t"context"\n\n\t"github.com/skenzeriq/activediq/internal/directory/client"\n\t"github.com/skenzeriq/activediq/internal/platform/authority"\n\t"github.com/skenzeriq/activediq/internal/platform/operation"\n)\n\nfunc Raw(ctx context.Context, pc operation.PlanContext, r client.FactsReader) {\n\t_, _ = r.Facts(ctx, nil, authority.FactsQuery{})\n}\n' >"$pst/internal/modules/proofplanted/planted.go"
+must_fail_with "pinscan on a Plan read with nil pins" 'proofplanted\.Raw FactsReader\.Facts: UNPINNED read' "$psbin" -root "$pst" -enforce
+must_pass "pinscan's planted fixtures" go test -count=1 -run '^TestOPinFixture' ./tools/fitness/pinscan
 
 # --- fitness-proto (the connector contract), the real CLI on throw-away trees ------------------
 pr="$tmp/proto"
