@@ -12,7 +12,7 @@ Source: `/home/khushi/AD/workflow/trackers/M2a.md` (entries named in brackets) a
 ## Object history (F4)
 | What | Impact | Target |
 |---|---|---|
-| Deleted and purged marks written by reconcile, rewrites of descendant DNs when a parent moves, and clearing of the primary group write no history row [14 Dec 20:05 carry-in] | Those changes are missing from the timeline | ? |
+| Deleted and purged marks written by reconcile, rewrites of descendant DNs when a parent moves, and clearing of the primary group write no history row [14 Dec 20:05 carry-in]; the dc1 run deleted its test user but delete is not claimed on the timeline | Those changes are missing from the timeline | ? |
 | Who made a change is not recorded: the page says "who: not recorded" [dc1 F4 summary; plan F4 section 1] | No actor on a row | M3 (plan F4: actors for native changes) |
 | Only users, groups, computers and contacts have a page; OUs and other kinds do not; no editing from the page; tabs Groups, Devices, Cloud, Member of, Who can manage not built; Home and AD Explorer are M2b [plan F4 section 1] | Smaller page than the mockup | M2b for Home and AD Explorer; others ? |
 | F4's 8 information-architecture cuts, and palette recents (T-1697) [tracker 9 Dec 14:5x] | Fewer palette and nav extras | M2b (palette recents); the 8 cuts ? |
@@ -21,9 +21,9 @@ Source: `/home/khushi/AD/workflow/trackers/M2a.md` (entries named in brackets) a
 ## Sync and feed
 | What | Impact | Target |
 |---|---|---|
-| The sync feed does not apply the domain-head policy attributes (reported by the lead, 15 Dec; no tracker line found: confirm wording) | Domain policy values are not shown from sync | ? |
-| First-sync speed is not measured or improved: F2 S3-S5 are not run; the "17 objects/s" figure is unproven [audit section 5; tracker 15 Dec 06:2x] | A big first read is slow | F2 S3 profile on the night lock |
-| Sync lease x20 stress test unproven [tracker 14 Dec 06:40] | Possible flaky test | ? |
+| The sync feed does not apply the domain-head policy attributes (carried in from the orchestrator's list in the tracker handoff, 15 Dec) | Domain policy values are not shown from sync | M3 (no earlier target in plans F1/F3/F4) |
+| First-sync speed is measured, not improved: the database part of a 5k first sync is about 2 min (about 40/s); the lab first sync took 6 min 15 s (13/s); no small fix found, S4 not built [`factory/demos/evidence/T-2627/first-sync-profile.md`, tracker 15 Dec] | A big first read is slow | follow-up ticket: split the upsert time out of the unattributed 70%, check the directory read and per-user reads; milestone ? (director to name) |
+| Sync lease x20 stress test unproven [tracker 14 Dec 06:40] | Possible flaky test | ? (director to name) |
 
 ## Mail and reports (F5)
 | What | Impact | Target |
@@ -36,11 +36,11 @@ Source: `/home/khushi/AD/workflow/trackers/M2a.md` (entries named in brackets) a
 ## Directories and connector (F1, F3)
 | What | Impact | Target |
 |---|---|---|
-| The connections list has no "connector attached" column (lead, 15 Dec; confirm in the build) | Admin cannot see at a glance which connection has its connector | ? |
+| The connections list has no "connector attached" column (carried in from the orchestrator's list in the tracker handoff, 15 Dec; the plan M2a-F3 section on the list specifies the column, so it is a gap against the plan; no later target written there) | Admin cannot see at a glance which connection has its connector | M3 |
 | Single administrator: no role management in 2a [run plan 3.1, 6b] | One admin role only | M2b ? |
 | A keytab the DC refuses latches until the keytab or `connector.json` changes (about 1 s check) or the process restarts; a refused first open exits 78 and leaves `DataDir/refused.mark`; a silent network cut is noticed in about 25 s idle, at most the 30 s request timeout [tracker F1 S6 note] | Supervisor must not restart on exit 78 | stays |
-| Enrolment on Windows (installer, `dial.ForAccount`) is not proven; only Samba lab [tracker 14 Dec 06:40] | | M2b/installer ? |
-| Network-cut case on dc1 not run | | ? |
+| Enrolment on Windows (installer, `dial.ForAccount`) is not proven; only Samba lab [tracker 14 Dec 06:40] | | ? (director to name) |
+| Network-cut case on dc1 was not run; reconnect on dc1 is proven for two hard power cycles and a bad keytab only | Silent network cut on Windows: NOT YET PROVEN | ? (director to name) |
 
 ## Search (F2)
 | What | Impact | Target |
