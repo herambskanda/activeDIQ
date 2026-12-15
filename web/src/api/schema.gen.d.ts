@@ -3857,8 +3857,12 @@ export interface components {
             asOf: string | null;
             /** @description Direct members the caller may see. Null when the membership is too large to list; items is then empty and nothing was counted. */
             directCount: number | null;
+            /** @description Present and true when directCount is a lower bound, not exact, because the group has members outside the covered domains. */
+            directPartial?: boolean;
             /** @description Effective (nested) members the caller may see. Null when the membership is too large to list; items is then empty and nothing was counted. */
             effectiveCount: number | null;
+            /** @description Present and true when effectiveCount is a lower bound, not exact, because nesting is deeper than 128 levels or the group or a group nested in it has members outside the covered domains. */
+            effectivePartial?: boolean;
             items: components["schemas"]["GroupMember"][];
             /** @description True when members beyond the first 100 exist. */
             more: boolean;

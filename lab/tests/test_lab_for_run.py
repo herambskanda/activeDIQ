@@ -99,6 +99,7 @@ class LabForRun(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, True)
         shutil.copytree(LAB / "bin", self.root / "lab" / "bin")
         shutil.copy(LAB / "lab.mk", self.root / "lab" / "lab.mk")
+        shutil.copy(LAB / "prod-add.mk", self.root / "lab" / "prod-add.mk")  # lab.mk includes it
         (self.root / "Makefile").write_text("include lab/lab.mk\n")
         fake = self.root / "fake"
         fake.mkdir()

@@ -13,3 +13,12 @@ import (
 func AcknowledgeTx(s MassDeleteStore, ctx context.Context, tx store.Tx, conn inventory.ConnectionID, reviewed MassDeleteRefusal, note, by string, at time.Time) (MassDeleteRefusal, error) {
 	return s.acknowledge(ctx, tx, conn, reviewed, note, by, at)
 }
+
+// BagAttrNames are the directory attributes of the bag definition.
+func BagAttrNames() []string {
+	var out []string
+	for _, a := range bagAttrs {
+		out = append(out, a.attr)
+	}
+	return out
+}

@@ -13,6 +13,7 @@ import (
 
 	"encoding/json/jsontext"
 
+	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/modules/connections/api"
@@ -246,6 +247,8 @@ func (h *AttestHandlers) replayRun(ctx context.Context, tid tenant.ID, id connec
 func (h *AttestHandlers) runProblem(what string, err error) error {
 	switch {
 	case errors.Is(err, connection.ErrRunInterrupted):
+		// The answer says nothing about why; the log names the class only, never the error text.
+		h.log().Warn("connections: "+what+" did not complete", "cause", client.CauseLabel(err))
 		return apitypes.DirectoryUnavailable("the verification did not complete; retry with a new Idempotency-Key")
 	case errors.Is(err, connection.ErrIllegalTransition), errors.Is(err, connection.ErrStateConflict):
 		return wrongState()

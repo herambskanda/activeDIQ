@@ -544,221 +544,42 @@ func (m *Mapper) group(out *Mapped, set attrSet) error {
 	return nil
 }
 
-// bag fills Observation.Attributes with the generic attributes the datasets read from the JSON column,
-// and lastKnownParent for a deleted object. Nothing else enters it.
+// bag fills Observation.Attributes from the one definition of the stored attributes (bagAttrs, shared with
+// the ChangeMapper) and the read marker. Nothing else enters it.
 func (m *Mapper) bag(o *inventory.Observation, set attrSet) error {
 	bag := map[string]any{}
-	for _, name := range []string{"mail", "company", "dNSHostName", "operatingSystem", "operatingSystemVersion"} {
-		// dNSHostName's rangeUpper is 2048 (a computer's creator writes it); the others are at most 256.
-		if s, present, err := text(set, name, maxDNSHostName); err != nil {
-			return err
-		} else if present && s != "" {
-			bag[name] = s
+	for _, a := range bagAttrs {
+		if a.scope == printQueueOnly && o.Kind != inventory.KindPrintQueue || a.scope == goneOnly && o.State == inventory.ObjLive {
+			continue
 		}
-	}
-	if err := searchIdentifiers(bag, set); err != nil {
-		return err
-	}
-	if err := userAttributes(bag, set); err != nil {
-		return err
+		if _, carried := set.get(a.attr); !carried {
+			continue
+		}
+		v, err := a.encode(set, a.attr)
+		if err != nil {
+			return err
+		}
+		if v != nil {
+			bag[a.key] = v
+		}
 	}
 	if o.State == inventory.ObjLive && (o.Kind == inventory.KindUser || o.Kind == inventory.KindInetOrgPerson) {
 		bag[inventory.ReadMarkerKey] = m.readMarker(bag)
 	}
-	if o.Kind == inventory.KindPrintQueue {
-		if err := printQueueAttributes(bag, set); err != nil {
-			return err
-		}
-	}
-	if s, present, err := firstText(set, "description", 4096); err != nil {
-		return err
-	} else if present && s != "" {
-		bag["description"] = s
-	}
-	if d, present, err := dnValue(set, "managedBy"); err != nil {
-		return err
-	} else if present && d != nil {
-		s, err := cleanText("managedBy", d.DisplayDn, maxDN)
-		if err != nil {
-			return err
-		}
-		if s != "" {
-			bag["managedBy"] = s
-		}
-	}
-	if list, present, err := texts(set, "msDS-AllowedToDelegateTo", 1024); err != nil {
-		return err
-	} else if present {
-		bag["msDS-AllowedToDelegateTo"] = list
-	}
-	if o.State != inventory.ObjLive {
-		if d, present, err := dnValue(set, "lastKnownParent"); err != nil {
-			return err
-		} else if present && d != nil {
-			s, err := cleanText("lastKnownParent", d.DisplayDn, maxDN)
-			if err != nil {
-				return err
-			}
-			if s != "" {
-				bag["lastKnownParent"] = s
-			}
-		}
-	}
 	if len(bag) == 0 {
 		return nil
 	}
-	if b, err := json.Marshal(bag, json.Deterministic(true)); err != nil || len(b) > maxBag {
-		return refuse("attributes", CodeAttributesSize)
+	if err := checkBagSize(bag); err != nil {
+		return err
 	}
 	o.Attributes = bag
 	return nil
 }
 
-// The search identifiers (T-1129, ADR-0011 rule 9). Single-valued text attributes and their schema
-// rangeUpper (title 128, department 64, physicalDeliveryOfficeName 128, givenName 64, sn 64,
-// employeeID 16, employeeNumber 512, mailNickname 64; the mapper allows a little more than the schema,
-// and bounds the stored size, not the schema).
-var searchTextAttrs = []struct {
-	name string
-	max  int
-}{
-	{"givenName", 256}, {"sn", 256}, {"title", 256}, {"department", 256}, {"physicalDeliveryOfficeName", 256},
-	{"employeeID", 256}, {"employeeNumber", 512}, {"mailNickname", 256},
-}
-
-// maxSearchValues bounds how many values of a multi-valued search attribute are kept (proxyAddresses,
-// servicePrincipalName, sIDHistory). The first values are kept; the rest are not searchable, so one
-// object with thousands of SPNs cannot push its attribute bag over the store's size limit.
-const maxSearchValues = 64
-
-// searchIdentifiers adds the attributes universal search keys are built from to the bag. An attribute the
-// entry does not carry adds nothing (not read), and a present-but-empty one adds nothing either.
-// No secret or confidential attribute is read here (Test_closed_list_* pin the list).
-func searchIdentifiers(bag map[string]any, set attrSet) error {
-	for _, a := range searchTextAttrs {
-		if s, present, err := firstText(set, a.name, a.max); err != nil {
-			return err
-		} else if present && s != "" {
-			bag[a.name] = s
-		}
-	}
-	for _, name := range []string{"proxyAddresses", "servicePrincipalName"} {
-		list, present, err := texts(set, name, 1024)
-		if err != nil {
-			return err
-		}
-		list = slices.DeleteFunc(list, func(v string) bool { return v == "" })
-		if present && len(list) > 0 {
-			bag[name] = list[:min(len(list), maxSearchValues)]
-		}
-	}
-	if a, ok := set.get("sIDHistory"); ok {
-		vs, err := values(a, "sIDHistory")
-		if err != nil {
-			return err
-		}
-		var list []string
-		for _, v := range vs {
-			t, isSID := v.GetValue().(*connectorv1.AttributeValue_Sid)
-			if !isSID {
-				return refuse("sIDHistory", CodeType)
-			}
-			b, err := sidBytes(t.Sid, "sIDHistory")
-			if err != nil {
-				return err
-			}
-			parsed, err := sid.FromBytes(b)
-			if err != nil {
-				return refuse("sIDHistory", CodeBadSID)
-			}
-			list = append(list, parsed.String())
-		}
-		if len(list) > 0 {
-			bag["sIDHistory"] = list[:min(len(list), maxSearchValues)]
-		}
-	}
-	return nil
-}
-
-// logonHoursLen is the size of the logonHours schedule: 168 bits, one per hour of the week.
-const logonHoursLen = 21
-
-// userAttributes adds the attributes the user-attribute reports read (T-1111, reports-2-second-slice D11).
-// An attribute the entry does not carry adds nothing. Binary values are never stored: a photo becomes
-// the flag hasThumbnailPhoto or hasJpegPhoto, and logonHours becomes its 168 bits as text, bit 0 first
-// (Sunday 00:00 UTC), '1' for an hour the account may log on. No secret is read here.
-func userAttributes(bag map[string]any, set attrSet) error {
-	for _, name := range []string{"msNPAllowDialin", "msRTCSIP-UserEnabled"} {
-		if b, present, err := boolean(set, name); err != nil {
-			return err
-		} else if present {
-			if a, _ := set.get(name); len(a.GetValues()) > 0 {
-				bag[name] = b
-			}
-		}
-	}
-	for _, a := range []struct {
-		name string
-		max  int
-	}{{"scriptPath", 260}, {"telephoneNumber", 64}, {"mobile", 64}} {
-		if s, present, err := text(set, a.name, a.max); err != nil {
-			return err
-		} else if present && s != "" {
-			bag[a.name] = s
-		}
-	}
-	if d, present, err := dnValue(set, "manager"); err != nil {
-		return err
-	} else if present && d != nil {
-		s, err := cleanText("manager", d.DisplayDn, maxDN)
-		if err != nil {
-			return err
-		}
-		if s != "" {
-			bag["manager"] = s
-		}
-	}
-	for _, p := range []struct{ attr, key string }{{"thumbnailPhoto", "hasThumbnailPhoto"}, {"jpegPhoto", "hasJpegPhoto"}} {
-		a, ok := set.get(p.attr)
-		if !ok {
-			continue
-		}
-		// Only whether a value exists: the bytes are dropped here and never leave this function.
-		vs, err := values(a, p.attr)
-		if err != nil {
-			return err
-		}
-		for _, v := range vs {
-			o, isOctets := v.GetValue().(*connectorv1.AttributeValue_Octets)
-			if !isOctets {
-				return refuse(p.attr, CodeType)
-			}
-			if len(o.Octets) > 0 {
-				bag[p.key] = true
-			}
-		}
-	}
-	if a, ok := set.get("logonHours"); ok {
-		v, err := one(a, "logonHours")
-		if err != nil {
-			return err
-		}
-		if v != nil {
-			o, isOctets := v.GetValue().(*connectorv1.AttributeValue_Octets)
-			if !isOctets {
-				return refuse("logonHours", CodeType)
-			}
-			if len(o.Octets) != logonHoursLen {
-				return refuse("logonHours", CodeRange)
-			}
-			bits := make([]byte, 0, logonHoursLen*8)
-			for _, b := range o.Octets {
-				for i := 0; i < 8; i++ {
-					bits = append(bits, '0'+(b>>i)&1)
-				}
-			}
-			bag["logonHours"] = string(bits)
-		}
+// checkBagSize refuses a bag the store would not take, per object, so that it does not fail a whole batch.
+func checkBagSize(bag map[string]any) error {
+	if b, err := json.Marshal(bag, json.Deterministic(true)); err != nil || len(b) > maxBag {
+		return refuse("attributes", CodeAttributesSize)
 	}
 	return nil
 }
@@ -792,31 +613,4 @@ func (mp *Mapper) readMarker(bag map[string]any) map[string]any {
 		m[a.attr] = state
 	}
 	return m
-}
-
-// printQueueAttributes adds the attributes of a published printer (T-1719, reports-2-second-slice 7.2 and D13).
-// They are read for printQueue objects only, so a computer's own location never enters the bag. An
-// attribute the entry does not carry adds nothing; printColor and printDuplexSupported are tri-state
-// (true, false, absent). Nothing here is a secret (D8). description is read by bag().
-func printQueueAttributes(bag map[string]any, set attrSet) error {
-	for _, a := range []struct {
-		name string
-		max  int
-	}{{"printerName", 512}, {"serverName", 512}, {"uNCName", 1024}, {"printShareName", 512}, {"location", 512}, {"driverName", 512}} {
-		if s, present, err := text(set, a.name, a.max); err != nil {
-			return err
-		} else if present && s != "" {
-			bag[a.name] = s
-		}
-	}
-	for _, name := range []string{"printColor", "printDuplexSupported"} {
-		if b, present, err := boolean(set, name); err != nil {
-			return err
-		} else if present {
-			if a, _ := set.get(name); len(a.GetValues()) > 0 {
-				bag[name] = b
-			}
-		}
-	}
-	return nil
 }

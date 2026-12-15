@@ -17,6 +17,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -148,7 +149,8 @@ func (e *Engine) FullCycle(ctx context.Context, tid tenant.ID, id connection.ID,
 // connect resolves the connection's connector, checks that every domain to read is a domain NC of this
 // directory, and returns the page size to ask for.
 func (e *Engine) connect(ctx context.Context, tid tenant.ID, id connection.ID, ref *connectorv1.ConnectionRef, domains []Domain) (client.Reader, uint32, error) {
-	cc, err := e.Source.Reader(ctx, string(id))
+	// The connector source routes under the tenant of ctx, which a job's context does not carry.
+	cc, err := e.Source.Reader(authority.WithTenant(ctx, tid.String()), string(id))
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: connector: %w", ErrSource, err)
 	}
@@ -527,6 +529,10 @@ func errClass(err error) (phase, class string) {
 		return phase, "source"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return phase, "context"
+	}
+	// The SQLSTATE is a fixed code, never the message: it tells a statement timeout (57014) from a deadlock.
+	if state := store.SQLState(err); state != "" {
+		return phase, "database:" + state
 	}
 	return phase, "other"
 }

@@ -1326,6 +1326,12 @@ components:
         more:
           type: boolean
           description: True when members beyond the first 100 exist.
+        directPartial:
+          type: boolean
+          description: Present and true when directCount is a lower bound, not exact, because the group has members outside the covered domains.
+        effectivePartial:
+          type: boolean
+          description: Present and true when effectiveCount is a lower bound, not exact, because nesting is deeper than 128 levels or the group or a group nested in it has members outside the covered domains.
         asOf:
           type: [string, "null"]
           format: date-time

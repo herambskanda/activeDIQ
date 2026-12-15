@@ -2844,9 +2844,13 @@ type GroupMembers struct {
 	AsOf      *apitypes.Timestamp `json:"asOf"`
 	// Direct members the caller may see. Null when the membership is too large to list; items is then empty and nothing was counted.
 	DirectCount *int64 `json:"directCount"`
+	// Present and true when directCount is a lower bound, not exact, because the group has members outside the covered domains.
+	DirectPartial *bool `json:"directPartial,omitzero"`
 	// Effective (nested) members the caller may see. Null when the membership is too large to list; items is then empty and nothing was counted.
-	EffectiveCount *int64        `json:"effectiveCount"`
-	Items          []GroupMember `json:"items"`
+	EffectiveCount *int64 `json:"effectiveCount"`
+	// Present and true when effectiveCount is a lower bound, not exact, because nesting is deeper than 128 levels or the group or a group nested in it has members outside the covered domains.
+	EffectivePartial *bool         `json:"effectivePartial,omitzero"`
+	Items            []GroupMember `json:"items"`
 	// True when members beyond the first 100 exist.
 	More bool `json:"more"`
 
@@ -2892,9 +2896,33 @@ func (v *GroupMembers) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err := json.UnmarshalDecode(d, &v.DirectCount); err != nil {
 				return err
 			}
+		case "directPartial":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.DirectPartial); err != nil {
+				return err
+			}
 		case "effectiveCount":
-			v.p.Mark(3, false)
+			v.p.Mark(4, false)
 			if err := json.UnmarshalDecode(d, &v.EffectiveCount); err != nil {
+				return err
+			}
+		case "effectivePartial":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(5, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.EffectivePartial); err != nil {
 				return err
 			}
 		case "items":
@@ -2902,7 +2930,7 @@ func (v *GroupMembers) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(4, null)
+			v.p.Mark(6, null)
 			if null {
 				continue
 			}
@@ -2914,7 +2942,7 @@ func (v *GroupMembers) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(5, null)
+			v.p.Mark(7, null)
 			if null {
 				continue
 			}
@@ -2945,23 +2973,31 @@ func (v *GroupMembers) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 	if v.DirectCount != nil {
 		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("directCount"), int64((*v.DirectCount)), 0, 100000000)
 	}
+	// directPartial
+	if v.p.Decoded() && v.p.IsNull(3) {
+		errs.NullNotAllowed(at, "directPartial")
+	}
 	// effectiveCount
-	if v.p.Decoded() && !v.p.Has(3) {
+	if v.p.Decoded() && !v.p.Has(4) {
 		errs.Required(at, "effectiveCount")
 	}
 	if v.EffectiveCount != nil {
 		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("effectiveCount"), int64((*v.EffectiveCount)), 0, 100000000)
 	}
+	// effectivePartial
+	if v.p.Decoded() && v.p.IsNull(5) {
+		errs.NullNotAllowed(at, "effectivePartial")
+	}
 	// items
 	if v.p.Decoded() {
-		if !v.p.Has(4) {
+		if !v.p.Has(6) {
 			errs.Required(at, "items")
 		}
-		if v.p.IsNull(4) {
+		if v.p.IsNull(6) {
 			errs.NullNotAllowed(at, "items")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(4) && !v.p.IsNull(4)) {
+	if !v.p.Decoded() || (v.p.Has(6) && !v.p.IsNull(6)) {
 		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("items"), len(v.Items), 0, 100, apitypes.CodeMaxItems)
 		for i := range v.Items {
 			v.Items[i].Validate(apitypes.Index(at.AppendToken("items"), i), errs)
@@ -2969,10 +3005,10 @@ func (v *GroupMembers) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 	}
 	// more
 	if v.p.Decoded() {
-		if !v.p.Has(5) {
+		if !v.p.Has(7) {
 			errs.Required(at, "more")
 		}
-		if v.p.IsNull(5) {
+		if v.p.IsNull(7) {
 			errs.NullNotAllowed(at, "more")
 		}
 	}
