@@ -3,7 +3,6 @@ package client
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -32,6 +31,7 @@ func (p *RootProbe) ProbeRoot(ctx context.Context, tid tenant.ID, conn connectio
 	if err != nil {
 		return connection.RootState{}, err
 	}
-	container := strings.EqualFold(obj.Class, "organizationalUnit") || strings.EqualFold(obj.Class, "container")
+	// Exact match on the schema lDAPDisplayName the directory returns: any other spelling is refused.
+	container := obj.Class == "organizationalUnit" || obj.Class == "container"
 	return connection.RootState{Exists: obj.Exists, Tier0: obj.Tier0, Container: container}, nil
 }

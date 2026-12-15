@@ -318,6 +318,7 @@ func TestOutOfServiceConnectionNotVerified(t *testing.T) {
 			t.Fatal(err)
 		}
 		allFamilies(t, old, rightstate.NotChecked) // stale rights
+		e.bind(t, e.a, c.ID)                       // DM-10.I3: the database wants a binding before active
 		for _, step := range [][2]connection.State{{connection.StateDraft, connection.StateActive}, {connection.StateActive, connection.StateSuspended}} {
 			if _, err := e.reg.Transition(ctx, e.a, c.ID, step[0], step[1]); err != nil {
 				t.Fatal(err)

@@ -375,6 +375,26 @@
   "platformJobs": [],
   "probeValues": [
     {
+      "column": "public.connection_managed_roots.root_guid",
+      "value": "6f9b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d",
+      "reason": "CHECK: root_guid is a canonical lower-case, non-nil objectGUID; a seed value for the isolation probes, not an exemption."
+    },
+    {
+      "column": "public.connection_verification_evidence.root_guid",
+      "value": "6f9b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d",
+      "reason": "CHECK: root_guid is a canonical lower-case, non-nil objectGUID; a seed value for the isolation probes, not an exemption."
+    },
+    {
+      "column": "public.connection_verification_roots.root_guid",
+      "value": "6f9b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d",
+      "reason": "CHECK: root_guid is a canonical lower-case, non-nil objectGUID; a seed value for the isolation probes, not an exemption."
+    },
+    {
+      "column": "public.connection_verification_roots.outcome",
+      "value": "evaluated",
+      "reason": "CHECK: outcome is one of evaluated, tier0_skipped, unreadable, not_found; a seed value for the isolation probes, not an exemption."
+    },
+    {
       "column": "public.sync_settings.incremental_interval_seconds",
       "value": "300",
       "reason": "CHECK: the cadence is 60 to 3600 seconds; the probe row carries the 5 minute default."
