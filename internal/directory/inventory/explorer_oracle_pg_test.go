@@ -339,13 +339,15 @@ func Test_explorer_walk_matches_read_oracle(t *testing.T) {
 
 				// Every parent, hidden ones included: its pages union to its admitted children, or to nothing.
 				for i, n := range w.nodes {
+					// An orphan (its parent is not live) is never returned, so it lists nothing either (spec EX5).
+					placed := n.parent < 0 || live[n.parent]
 					for _, containers := range []bool{false, true} {
 						if containers && !n.ou {
 							continue
 						}
 						var wantKids []string
 						for j, c := range w.nodes {
-							if o.visible[i] && c.parent == i && o.visible[j] && (!containers || c.ou) {
+							if o.visible[i] && placed && c.parent == i && o.visible[j] && (!containers || c.ou) {
 								wantKids = append(wantKids, c.guid)
 							}
 						}
