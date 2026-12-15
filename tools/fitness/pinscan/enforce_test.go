@@ -104,10 +104,7 @@ func planted(t *testing.T, file, src string, want ...string) {
 
 func plantedFiles(t *testing.T, files map[string]string, want ...string) {
 	t.Helper()
-	root := t.TempDir()
-	if err := os.CopyFS(root, os.DirFS("testdata/fixture")); err != nil {
-		t.Fatal(err)
-	}
+	root := moduleCopy(t, "testdata/fixture", fixtureGoMod)
 	for file, src := range files {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, file)), 0o700); err != nil {
 			t.Fatal(err)
@@ -446,7 +443,7 @@ func (r *Runner) RunChunk(ctx context.Context, rd authority.Reader) {
 
 // A root or sink spec that matches nothing is a violation, not silence.
 func TestOPinSpecMatchingNothingFails(t *testing.T) {
-	cfg := defaultConfig("testdata/fixture")
+	cfg := defaultConfig(moduleCopy(t, "testdata/fixture", fixtureGoMod))
 	res, err := scan(cfg)
 	if err != nil {
 		t.Fatal(err)
