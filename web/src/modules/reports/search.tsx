@@ -53,6 +53,9 @@ export function ReportSearch({ client }: { readonly client: ApiClient }) {
   const answered = state.status === "ready" && state.query === sent && sent === trimmed;
   const { hits } = answered ? searchHits(state.items, sent) : { hits: [] as Hit[] };
 
+  // The listbox is on the page only then: aria-controls must never name an element that is not there.
+  const listed = trimmed !== "" && state.status !== "failed" && hits.length > 0;
+
   const go = (hit: Hit) => {
     setOpen(false);
     setText("");
@@ -148,9 +151,9 @@ export function ReportSearch({ client }: { readonly client: ApiClient }) {
         <TextInput
           label={t("searchReports")}
           role="combobox"
-          aria-expanded={hits.length > 0}
-          aria-controls={listId}
-          aria-activedescendant={hits.length > 0 ? `${listId}-${active}` : undefined}
+          aria-expanded={listed}
+          aria-controls={listed ? listId : undefined}
+          aria-activedescendant={listed ? `${listId}-${active}` : undefined}
           aria-autocomplete="list"
           autoComplete="off"
           spellCheck={false}

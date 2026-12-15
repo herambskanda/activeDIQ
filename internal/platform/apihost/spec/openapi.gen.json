@@ -2919,6 +2919,10 @@
               "null"
             ]
           },
+          "directPartial": {
+            "description": "Present and true when directCount is a lower bound, not exact, because the group has members outside the covered domains.",
+            "type": "boolean"
+          },
           "effectiveCount": {
             "description": "Effective (nested) members the caller may see. Null when the membership is too large to list; items is then empty and nothing was counted.",
             "maximum": 100000000,
@@ -2927,6 +2931,10 @@
               "integer",
               "null"
             ]
+          },
+          "effectivePartial": {
+            "description": "Present and true when effectiveCount is a lower bound, not exact, because nesting is deeper than 128 levels or the group or a group nested in it has members outside the covered domains.",
+            "type": "boolean"
           },
           "items": {
             "items": {

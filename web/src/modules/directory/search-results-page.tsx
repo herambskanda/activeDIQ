@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 
+import { objectName } from "../../app/object-name";
 import { api } from "../../api/client";
 import { formatDateTime } from "../../app/i18n";
 import { navigate, useLocation } from "../../app/location";
@@ -341,11 +342,17 @@ function columnsOf(showDomain: boolean): readonly Column<SearchHit>[] {
       header: t("colName"),
       rowHeader: true,
       cell: (h) => {
-        const name = <Marked text={h.displayName} field="displayName" hit={h} />;
+        const name = (
+          <Marked
+            text={objectName(h)}
+            field={h.displayName ? "displayName" : "samAccountName"}
+            hit={h}
+          />
+        );
         const href = hitHref(h);
         return href === undefined ? name : <RouteLink to={href}>{name}</RouteLink>;
       },
-      title: (h) => h.displayName,
+      title: (h) => objectName(h),
     },
     {
       key: "identifiers",

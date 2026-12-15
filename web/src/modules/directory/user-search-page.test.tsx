@@ -304,6 +304,14 @@ describe("UserSearchPage", () => {
     expect(el("tbody th").textContent).toBe("<img src=x onerror=alert(1)>");
   });
 
+  it("names the link by the account name when there is no display name", async () => {
+    respond = () => json(200, answer([user(1, { displayName: "" })]));
+    await mount();
+    await type("test");
+    await settle();
+    expect(el("tbody th a").textContent).toBe(user(1).samAccountName);
+  });
+
   it("opens a deep link with the search already run", async () => {
     window.history.replaceState(null, "", "/directory/users?q=ann");
     respond = () => json(200, answer([user(1)]));

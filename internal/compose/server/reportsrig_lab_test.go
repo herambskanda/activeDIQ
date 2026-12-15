@@ -72,7 +72,7 @@ func newRigFor(t *testing.T, s *storetest.Server, le *testlab.Env, env func(stri
 	}
 	t.Cleanup(r.db.Close)
 	var cancel context.CancelFunc
-	r.ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute)
+	r.ctx, cancel = context.WithTimeout(context.Background(), 30*time.Minute) // two full reads of the lab, minutes each on a loaded disk
 	t.Cleanup(cancel)
 	ctx, db := r.ctx, r.db
 
@@ -147,8 +147,9 @@ func (r *reportsRig) do(method, target, body string) (int, map[string]any) {
 	return w.Code, out
 }
 
-// runKinds executes every queued job of the given kinds, like the worker does.
-func (r *reportsRig) runKinds(kinds ...string) {
+// runKinds executes every queued job of the given kinds, like the worker does, and returns how many completed.
+// A job that ends any other way fails the test.
+func (r *reportsRig) runKinds(kinds ...string) int {
 	r.t.Helper()
 	var offered []jobs.KindLease
 	for _, kl := range r.jreg.TenantLeases() {
@@ -167,6 +168,7 @@ func (r *reportsRig) runKinds(kinds ...string) {
 			r.t.Fatalf("job %s: %v %v", c.Kind, res, err)
 		}
 	}
+	return len(cl)
 }
 
 // report runs a shipped report (preset empty: the definition's default) and returns the finished run.

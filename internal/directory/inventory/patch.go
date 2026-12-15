@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -64,6 +65,7 @@ type Patch struct {
 	UserAccountControl Opt[*int64]
 	PrimaryGroupID     Opt[*int64]
 	HasSPN             Opt[*bool]
+	ClusterSPN         Opt[*bool]
 	// GroupType nil clears the stored judge input.
 	GroupType Opt[*int32]
 
@@ -73,6 +75,10 @@ type Patch struct {
 	// (GroupType has its own field) or a secret name in either is refused.
 	Attributes      map[string]any
 	ClearAttributes []string
+	// PrintQueueAttributes are bag keys to set only when the row is a print queue: the same directory
+	// attributes on another kind (a computer's location) are not stored, and a change does not always say
+	// which kind it is about.
+	PrintQueueAttributes map[string]any
 
 	// Members are member edges to add, RemovedMembers edges to remove: only those edges change. MembersComplete says
 	// Members is the whole current set (a SET of member, or CLEARED with none): edges not named are removed.
@@ -268,6 +274,13 @@ func (p Populator) applyPatches(ctx context.Context, tx store.Tx, c PatchCycle) 
 			} else if pt.NeedsRead {
 				out.NeedsRead = append(out.NeedsRead, pt.Object)
 			}
+			if kind == KindPrintQueue && len(pt.PrintQueueAttributes) > 0 {
+				with := *pt
+				with.Attributes = map[string]any{}
+				maps.Copy(with.Attributes, pt.Attributes)
+				maps.Copy(with.Attributes, pt.PrintQueueAttributes)
+				pt = &with
+			}
 			updates = append(updates, pt)
 		}
 	}
@@ -286,8 +299,15 @@ func (p Populator) applyPatches(ctx context.Context, tx store.Tx, c PatchCycle) 
 			touched = append(touched, creates[i].Object)
 		}
 	}
+	var record bool
+	var newKeys []string
+	if len(updates) > 0 {
+		if record, newKeys, err = historyGate(ctx, tx, c.Connection); err != nil {
+			return out, err
+		}
+	}
 	for _, pt := range updates {
-		n, err := pt.write(ctx, tx, c.Connection, c.Observed, c.ObservedDSA)
+		n, err := pt.write(ctx, tx, c.Connection, c.Observed, c.ObservedDSA, record, newKeys)
 		if err != nil {
 			return out, err
 		}
@@ -569,7 +589,8 @@ func bitIf(o Opt[time.Time], bit InputsRead) InputsRead {
 }
 
 // write applies the patch to its stored row and reports the rows affected (0: the row is newer).
-func (pt *Patch) write(ctx context.Context, tx store.Tx, connection ConnectionID, observed time.Time, dsa string) (int64, error) {
+func (pt *Patch) write(ctx context.Context, tx store.Tx, connection ConnectionID, observed time.Time, dsa string,
+	record bool, newKeys []string) (int64, error) {
 	clear, set, err := pt.bagUpdate()
 	if err != nil {
 		return 0, err
@@ -618,49 +639,13 @@ func (pt *Patch) write(ctx context.Context, tx store.Tx, connection ConnectionID
 		lockSet, lock, pwdSet, pwd, expSet, exp, logSet, logon, int16(read),
 		pt.HasSPN.Set, pt.HasSPN.Value,
 		clear, string(set),
-		observed.UTC(), dsa)
+		observed.UTC(), dsa, record, noiseAttributes, newKeys, credentialAttributes, permissionAttributes,
+		pt.ClusterSPN.Set, pt.ClusterSPN.Value)
 	if err != nil {
 		return 0, writeErr("patch object", err)
 	}
 	return tag.RowsAffected(), nil
 }
-
-// nc_guid moves only on a live change (see applyPatches): a cross-domain move leaves a tombstone in the old
-// domain whose feed can be read after the new domain's, and observation time is no evidence of ownership.
-//
-// patchSQL: every column is written only under its own flag, so a patch that names displayName leaves the
-// rest of the row as it is. A recycled object never goes back to deleted or live (past the deleted-object
-// lifetime it is not restorable), whichever order two reports of it arrive in. The unqualified NC head and the
-// chain are not touched here: settleChain derives them from the stored parent.
-const patchSQL = `UPDATE public.directory_objects d SET
-		nc_guid = $3::uuid,
-		kind = CASE WHEN $4::boolean THEN $5 ELSE d.kind END,
-		object_class = CASE WHEN $4::boolean THEN $6 ELSE d.object_class END,
-		state = CASE WHEN $7::boolean AND NOT (d.state = 'recycled' AND $8::text <> 'recycled') THEN $8::text ELSE d.state END,
-		dn = CASE WHEN $9::boolean THEN $10::text ELSE d.dn END,
-		rdn = CASE WHEN $9::boolean THEN $11::text ELSE d.rdn END,
-		parent_guid = CASE WHEN $12::boolean THEN $13::uuid ELSE d.parent_guid END,
-		sam_account_name = CASE WHEN $14::boolean THEN $15::text ELSE d.sam_account_name END,
-		upn = CASE WHEN $16::boolean THEN $17::text ELSE d.upn END,
-		display_name = CASE WHEN $18::boolean THEN $19::text ELSE d.display_name END,
-		sid = CASE WHEN $20::boolean THEN $21::bytea ELSE d.sid END,
-		consistency_guid = CASE WHEN $22::boolean THEN $23::bytea ELSE d.consistency_guid END,
-		when_created = CASE WHEN $24::boolean THEN $25::timestamptz ELSE d.when_created END,
-		when_changed = CASE WHEN $26::boolean THEN $27::timestamptz ELSE d.when_changed END,
-		user_account_control = CASE WHEN $28::boolean THEN $29::bigint ELSE d.user_account_control END,
-		enabled = CASE WHEN $28::boolean THEN $30::boolean ELSE d.enabled END,
-		primary_group_id = CASE WHEN $31::boolean THEN $32::bigint ELSE d.primary_group_id END,
-		lockout_time = CASE WHEN $33::boolean THEN $34::timestamptz ELSE d.lockout_time END,
-		pwd_last_set = CASE WHEN $35::boolean THEN $36::timestamptz ELSE d.pwd_last_set END,
-		account_expires = CASE WHEN $37::boolean THEN $38::timestamptz ELSE d.account_expires END,
-		last_logon_timestamp = CASE WHEN $39::boolean THEN $40::timestamptz ELSE d.last_logon_timestamp END,
-		inputs_read = d.inputs_read | $41::smallint,
-		spn_present = CASE WHEN $42::boolean THEN $43::boolean ELSE d.spn_present END,
-		attributes = (d.attributes - $44::text[]) || $45::jsonb,
-		observed_at = $46::timestamptz,
-		observed_dsa = CASE WHEN $47::text <> '' THEN $47::text ELSE d.observed_dsa END
-	WHERE d.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND d.connection_id = $1::uuid
-	AND d.object_guid = $2::uuid AND d.observed_at <= $46::timestamptz`
 
 // chainSQL derives the chain of one row from the stored row of its parent, the rule of upsertObjectSQL:
 // the row is complete when it is its naming context's head, or a child of the head with the chain [head], or

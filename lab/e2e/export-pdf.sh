@@ -32,15 +32,5 @@ rc=0
 (cd "$root/web" && npx playwright test export-download --retries=0 --reporter=list) || rc=$?
 cp "$dir/server.log" "$out/export-server.log.txt" 2>/dev/null || true
 [ "$rc" -eq 0 ] || die "the Playwright run failed (exit $rc)"
-for f in csv xlsx pdf; do [ -s "$out/export-$ADIQ_E2E_REPORT.$f" ] || die "no $f file was downloaded"; done
-# The first data row's logon name (second column): one word, so the PDF's cell wrapping cannot split it.
-row="$(python3 -I - "$out/export-$ADIQ_E2E_REPORT.csv" <<'PY'
-import csv, sys
-rows = list(csv.reader(open(sys.argv[1], encoding="utf-8-sig", newline="")))
-print(rows[1][1].strip())
-PY
-)"
-export ADIQ_E2E_PDF="$out/export-$ADIQ_E2E_REPORT.pdf" ADIQ_E2E_PDF_ROW="$row"
-export ADIQ_E2E_PDF_TITLE="${ADIQ_E2E_PDF_TITLE:-Logon activity}"
-(cd "$root" && go test ./internal/platform/export/pdf/ -run TestRealExportedPDF -count=1 -v)
+"$root/lab/e2e/check-pdf.sh" "$out" "$ADIQ_E2E_REPORT"
 echo "export-pdf: ok, files in $out" >&2

@@ -25,8 +25,11 @@ up)
   if [ -z "$(find "$root/internal/webui/dist" -mindepth 1 ! -name .gitkeep -print -quit)" ]; then
     (cd "$root" && make web-embed) >&2   # build noise to stderr: stdout is only the directory (DIR=$(… up))
   fi
-  # 2. The lab build: the only build that has `account add-passkey` (labpasskey_lab.go).
-  (cd "$root" && go build -tags lab -o "$dir/server" ./cmd/server)
+  # 2. The lab build: the only build that has `account add-passkey` (labpasskey_lab.go). ADIQ_E2E_BUILD_TAGS set
+  # to the empty string builds the production profile instead (lab/prod-add-directory.sh).
+  tags="${ADIQ_E2E_BUILD_TAGS-lab}"
+  # shellcheck disable=SC2086 # no tags must add no argument
+  (cd "$root" && go build -p=2 ${tags:+-tags "$tags"} -o "$dir/server" ./cmd/server)
   # 3. PostgreSQL with the install's roles; migrations applied as the owner role, like the installer.
   pgpass="$(openssl rand -hex 16)"; apppass="$(openssl rand -hex 16)"; ownpass="$(openssl rand -hex 16)"
   cid="$(docker run -d --rm -e POSTGRES_PASSWORD="$pgpass" -p 127.0.0.1::5432 "$PG_IMAGE")"

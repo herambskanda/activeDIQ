@@ -1079,6 +1079,19 @@ no entity has a split owner. These findings changed the map:
 | **F5** | `objects` needs a generated password at user create, but DM-52 belongs to `helpdesk`. `objects` composes `helpdesk`'s password-set Action by ID, which generates the password inside `helpdesk` and returns no secret | §5.4 `objects`, `helpdesk` |
 | **F6** (amendment) | The kernel needs directory-owned data: `authz` resolves group-subject membership from inventory (DM-36.I2), and `authn` gates SSO bindings on a `matched` correlation (DM-30.I5 → DM-20.I4). The kernel declares read ports (`authz.Membership`, `authn.DirectoryAnchors`), `directory/inventory` implements them directly, and `compose/server` wires them | §5.1 `authz`, `authn`; §5.2 `inventory`; §7.5 |
 
+### 5.7 The object page reads (M2a-F4)
+
+Three reads behind `web/src/modules/directory` (spec `knowledge/product/specs/directory-object-page.md`),
+all from the synced inventory, none from live LDAP:
+
+- **Object** (`inventory.ObjectReader`) and **group members** run the per-kind and `group_members`
+  datasets through `reportsql.Compile`, so scope is rendered by the one renderer (§10).
+- **History** (`inventory.ObjectHistoryReader`) is the second statement shape on that renderer,
+  `reportsql.CompileObjectHistory`: the object's current row is scope-checked in the same statement
+  as its change rows, so a miss and a hidden object are one answer.
+- **Member counts** cover only what the caller may see. They are flagged as lower bounds
+  (`directPartial`, `effectivePartial`) when members are outside the inventory or nesting is cut at 128 levels.
+
 ---
 
 ## 6. API boundary: the public API is the product boundary

@@ -196,8 +196,11 @@ func hPSOObj(guid, name string) inventory.Observation {
 }
 
 // scopeNC admits the whole naming context; scopeOU only the OU subtree.
-func (e *env) scopeNC(c inventory.ConnectionID) authz.ReadScope {
-	return authztest.ReadScope(authz.ScopeGrant{Include: []authz.ScopeTerm{{Kind: authz.TermNamingContext, Connection: rpID(string(c)), Root: rpID(hDom)}}})
+func (e *env) scopeNC(c inventory.ConnectionID) authz.ReadScope { return e.scopeRoot(c, hDom) }
+
+// scopeRoot admits the whole naming context headed by nc.
+func (e *env) scopeRoot(c inventory.ConnectionID, nc string) authz.ReadScope {
+	return authztest.ReadScope(authz.ScopeGrant{Include: []authz.ScopeTerm{{Kind: authz.TermNamingContext, Connection: rpID(string(c)), Root: rpID(nc)}}})
 }
 
 func (e *env) scopeOU(c inventory.ConnectionID) authz.ReadScope {
