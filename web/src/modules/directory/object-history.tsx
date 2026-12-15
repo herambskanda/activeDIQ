@@ -1,7 +1,7 @@
 import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 
 import { navigate } from "../../app/location";
-import { Button, Select, Skeleton, StatePanel, TextInput } from "../../ds/components";
+import { Button, Card, Select, Skeleton, StatePanel, TextInput } from "../../ds/components";
 import { t } from "./messages";
 import {
   actorLine,
@@ -14,6 +14,7 @@ import {
   HISTORY_TYPE_PARAM,
   historyQueryOf,
   historyTypeOf,
+  isShownChange,
   kindLabel,
   memberCountsLine,
   type ObjectChange,
@@ -85,7 +86,7 @@ function Timeline({
 }) {
   return (
     <ol className="hist-list" aria-label={label} ref={listRef} tabIndex={-1}>
-      {items.map((c) => (
+      {items.filter(isShownChange).map((c) => (
         <Entry key={c.changeId} change={c} />
       ))}
     </ol>
@@ -290,10 +291,5 @@ export function RecentChanges({
       </>
     );
   }
-  return (
-    <section className="obj-card" aria-label={t("histRecent")}>
-      <h2 className="obj-card__title">{t("histRecent")}</h2>
-      {body}
-    </section>
-  );
+  return <Card title={t("histRecent")}>{body}</Card>;
 }

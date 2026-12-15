@@ -5,14 +5,16 @@ import { formatDateTime } from "../../app/i18n";
 import { objectName } from "../../app/object-name";
 import {
   Button,
+  Card,
   Chip,
   type Column,
+  Link,
+  PageHeader,
   Skeleton,
   StatePanel,
   Table,
   TextInput,
 } from "../../ds/components";
-import { RouteLink } from "./route-link";
 import "./search-results.css";
 import { t } from "./messages";
 import {
@@ -67,7 +69,13 @@ export function UserSearchPage({ client = api }: { readonly client?: ApiClient }
 
   return (
     <main className="diq-page">
-      <h1 className="diq-page__title">{t("pageTitle")}</h1>
+      <PageHeader
+        title={t("pageTitle")}
+        breadcrumb={{
+          label: t("objBreadcrumb"),
+          items: [{ label: t("objDirectory") }, { label: t("objKindUsers") }],
+        }}
+      />
       <form role="search" onSubmit={submit}>
         <TextInput
           label={t("searchLabel")}
@@ -158,7 +166,7 @@ function Answer({
   const group = result.groups.find((g) => g.type === "users");
   const users = group?.items ?? [];
   const showDomain = users.some((u) => u.domain !== "");
-  const columns = useMemo(() => columnsOf(showDomain), [showDomain]);
+  const columns = useMemo(() => columnsOf(showDomain, users), [showDomain, users]);
 
   if (users.length === 0) {
     return result.refine ? (
@@ -195,12 +203,14 @@ function Answer({
           <p>{t("tooManyUsersCounts")}</p>
         </StatePanel>
       )}
-      <Table
-        caption={t("tableMatchingUsers")}
-        columns={columns}
-        rows={users}
-        rowKey={(u) => u.objectId}
-      />
+      <Card flush>
+        <Table
+          caption={t("tableMatchingUsers")}
+          columns={columns}
+          rows={users}
+          rowKey={(u) => u.objectId}
+        />
+      </Card>
       {group?.limitReached === true && <p className="diq-hint">{t("limitReached")}</p>}
       {(previous !== undefined || next !== undefined) && (
         <nav className="sr-pages" aria-label={t("resultPages")}>
@@ -229,7 +239,9 @@ function shorten(q: string): string {
   return chars.length <= 60 ? q : `${chars.slice(0, 59).join("")}…`;
 }
 
-function columnsOf(showDomain: boolean): readonly Column<SearchHit>[] {
+function columnsOf(showDomain: boolean, rows: readonly SearchHit[]): readonly Column<SearchHit>[] {
+  const hasStatus = rows.some((r) => r.status.some((c) => chipView(c) !== undefined));
+  const hasDisambiguator = rows.some((r) => disambiguatorOf(r) !== "");
   const cols: Column<SearchHit>[] = [
     {
       key: "name",
@@ -237,11 +249,7 @@ function columnsOf(showDomain: boolean): readonly Column<SearchHit>[] {
       rowHeader: true,
       cell: (u) => {
         const href = hitHref(u);
-        return href === undefined ? (
-          objectName(u)
-        ) : (
-          <RouteLink to={href}>{objectName(u)}</RouteLink>
-        );
+        return href === undefined ? objectName(u) : <Link to={href}>{objectName(u)}</Link>;
       },
       title: (u) => objectName(u),
     },
@@ -284,8 +292,11 @@ function columnsOf(showDomain: boolean): readonly Column<SearchHit>[] {
       title: (u) => u.distinguishedName,
     },
   ];
+  const shown = cols.filter(
+    (c) => (c.key !== "status" || hasStatus) && (c.key !== "disambiguator" || hasDisambiguator),
+  );
   if (showDomain) {
-    cols.push({
+    shown.push({
       key: "domain",
       header: t("colDomain"),
       mono: true,
@@ -293,5 +304,5 @@ function columnsOf(showDomain: boolean): readonly Column<SearchHit>[] {
       title: (u) => u.domain,
     });
   }
-  return cols;
+  return shown;
 }

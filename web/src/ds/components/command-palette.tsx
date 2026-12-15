@@ -50,6 +50,9 @@ export interface PaletteItem {
   readonly expandable?: boolean;
 }
 
+const hasMore = (g: PaletteGroup): boolean =>
+  g.total === undefined ? g.more === true : g.total > g.items.length;
+
 export interface PaletteGroup {
   readonly id: string;
   /** The group's heading and its accessible name. */
@@ -57,6 +60,8 @@ export interface PaletteGroup {
   readonly items: readonly PaletteItem[];
   /** The full count in scope. When it exceeds `items` and `onShowAll` is set, a "Show all N" row ends the group. */
   readonly total?: number;
+  /** There are more than `items` but no count is known: the "Show all" row ends the group, with no number. */
+  readonly more?: boolean;
 }
 
 /**
@@ -248,7 +253,7 @@ function Palette({
     const out: Entry[] = [];
     for (const group of groups) {
       for (const item of group.items) out.push({ key: `i:${group.id}:${item.id}`, group, item });
-      if (onShowAll && group.total !== undefined && group.total > group.items.length) {
+      if (onShowAll && hasMore(group)) {
         out.push({ key: `a:${group.id}`, group });
       }
     }
@@ -531,7 +536,7 @@ function Option({
   if (!item) {
     return (
       <div {...common} className="diq-pal__opt diq-pal__opt--all" data-active={active || undefined}>
-        Show all {group.total}
+        {group.total === undefined ? "Show all" : `Show all ${group.total}`}
         <span className="diq-sr-only"> {group.label}</span>
       </div>
     );

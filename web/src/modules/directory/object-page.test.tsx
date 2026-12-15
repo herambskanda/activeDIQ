@@ -121,7 +121,7 @@ describe("ObjectPage", () => {
 
   it("shows the header from stored fields: name, kind line, status chips, DN, breadcrumb", async () => {
     await mount(`/directory/users/${GUID}`);
-    expect(container.querySelector("h1")?.textContent).toBe("Pat Example");
+    expect(container.querySelector("h1 .obj-title__name")?.textContent).toBe("Pat Example");
     expect(text()).toContain("User");
     expect(text()).toContain("pexample");
     expect(text()).toContain(DN);
@@ -129,7 +129,7 @@ describe("ObjectPage", () => {
     expect(container.querySelector(".obj-chips")?.textContent).toBe("Enabled"); // not locked: no chip
     const crumb = container.querySelector('nav[aria-label="Breadcrumb"]');
     expect(crumb?.textContent).toContain("Users");
-    expect(crumb?.querySelector('[aria-current="page"]')?.textContent).toBe("corp.example.test");
+    expect(crumb?.querySelector('[aria-current="page"]')?.textContent).toBe("Pat Example");
     expect(container.querySelector("title")).toBeNull();
   });
 
@@ -258,7 +258,7 @@ describe("ObjectPage", () => {
       container.querySelector('[role="status"][aria-label="Loading the object"]'),
     ).not.toBeNull();
     await act(async () => release(json(200, pat())));
-    expect(container.querySelector("h1")?.textContent).toBe("Pat Example");
+    expect(container.querySelector("h1 .obj-title__name")?.textContent).toBe("Pat Example");
     expect(container.querySelector('[aria-label="Loading the object"]')).toBeNull();
   });
 
@@ -286,7 +286,7 @@ describe("ObjectPage", () => {
     respond = () => json(200, pat());
     await click(button("Try again"));
     expect(objectCalls()).toHaveLength(2);
-    expect(container.querySelector("h1")?.textContent).toBe("Pat Example");
+    expect(container.querySelector("h1 .obj-title__name")?.textContent).toBe("Pat Example");
   });
 
   it("403 says what permission is missing, 401 offers Sign in, 429 offers Try again, a dropped connection says unreachable", async () => {
@@ -331,7 +331,7 @@ describe("ObjectPage", () => {
     await act(async () =>
       release(json(200, pat({ objectGuid: OTHER, displayName: "Sam Sample" }))),
     );
-    expect(container.querySelector("h1")?.textContent).toBe("Sam Sample");
+    expect(container.querySelector("h1 .obj-title__name")?.textContent).toBe("Sam Sample");
   });
 
   it("has no control that does nothing: every button is a tab, Copy or a recovery action", async () => {

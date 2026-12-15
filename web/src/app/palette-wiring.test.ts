@@ -417,6 +417,31 @@ describe("palette-wiring: matchPages and buildPaletteGroups", () => {
     expect(ghost).toHaveLength(0);
   });
 
+  it("shows no invented count when the server sent none, only that there is more", () => {
+    const hit = (n: number) => ({
+      objectId: `g-${n}`,
+      type: "groups" as const,
+      displayName: `G${n}`,
+      distinguishedName: `CN=G${n},DC=corp,DC=test`,
+      domain: "corp.test",
+      matchClass: "prefix" as const,
+      status: [],
+      highlights: [],
+    });
+    const groups = buildPaletteGroups(
+      {
+        asOf: null,
+        refine: false,
+        groups: [{ type: "groups", more: true, items: [hit(1), hit(2), hit(3)] }],
+      } as DirectorySearchResult,
+      [],
+      [],
+      "g",
+    );
+    expect(groups[0]?.total).toBeUndefined();
+    expect(groups[0]?.more).toBe(true);
+  });
+
   it("builds groups in order: Exact first, then Users, Groups, Computers, Contacts, Pages", () => {
     const mockResult: DirectorySearchResult = {
       asOf: "2026-11-01T15:00:00Z",

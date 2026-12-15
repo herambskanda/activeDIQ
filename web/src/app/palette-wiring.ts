@@ -290,12 +290,13 @@ export function buildPaletteGroups(
     // Filter out items that already appear in the Exact group
     const items = g.items.filter((h) => h.matchClass !== "exact");
     if (items.length > 0) {
-      const total = g.count ?? (g.more ? items.length + 1 : undefined);
       groups.push({
         id: type,
         label: type.charAt(0).toUpperCase() + type.slice(1),
         items: items.slice(0, 5).map(mapHitToPaletteItem),
-        ...(total !== undefined ? { total } : {}),
+        // Only a count the server gave: an invented "shown + 1" is a wrong number.
+        ...(g.count !== undefined ? { total: g.count } : {}),
+        ...(g.count === undefined && g.more === true ? { more: true } : {}),
       });
     }
   }

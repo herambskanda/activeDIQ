@@ -87,6 +87,27 @@ afterEach(async () => {
 });
 
 describe("group page", () => {
+  it("links a member to its object page and leaves a kind with no page as text", async () => {
+    const g = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    members = () =>
+      json(200, {
+        directCount: 2,
+        effectiveCount: 2,
+        items: [
+          member("Ada", { objectGuid: g }),
+          member("Unit", { objectGuid: g.replace("a", "b"), kind: "ou" }),
+        ],
+        more: false,
+        asOf: null,
+      });
+    await mount(`/directory/groups/${GUID}`);
+    const link = container.querySelector<HTMLAnchorElement>(
+      'td a, th a[href*="/directory/users/"]',
+    );
+    expect(link?.textContent).toBe("Ada");
+    expect(link?.getAttribute("href")).toBe(`/directory/users/${g}?connection=${CONN}`);
+    expect(container.querySelectorAll("tbody a")).toHaveLength(1);
+  });
   it("opens on Members with both counts, marks disabled members and switches to effective", async () => {
     await mount(`/directory/groups/${GUID}`);
     expect(tabs()).toEqual(["Members", "Attributes", "History"]);

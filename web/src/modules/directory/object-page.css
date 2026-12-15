@@ -1,13 +1,40 @@
 /* The object page (M2a-F4). Tokens only; controls are design-system components. */
-.obj-head {
-  margin: var(--diq-space-3) 0 var(--diq-space-4);
+.obj-title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-3);
+  align-items: center;
 }
-.obj-head__title {
-  margin: 0 0 var(--diq-space-1);
+.obj-title__name {
+  overflow-wrap: anywhere;
 }
-.obj-head__line {
-  margin: 0 0 var(--diq-space-2);
-  color: var(--diq-text-2);
+.obj-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--diq-space-6);
+  height: var(--diq-space-6);
+  background: var(--diq-signal-soft);
+  border: var(--diq-border) solid var(--diq-signal-border);
+  border-radius: var(--diq-radius-round);
+  color: var(--diq-signal-text);
+  font-size: var(--diq-text-cap);
+  font-weight: var(--diq-weight-semibold);
+}
+.obj-kindtag {
+  padding: var(--diq-space-1) var(--diq-space-2);
+  color: var(--diq-text-3);
+  border: var(--diq-border) solid var(--diq-line);
+  border-radius: var(--diq-radius-1);
+  font-family: var(--diq-font-mono);
+  font-size: var(--diq-text-micro);
+  font-weight: var(--diq-weight-medium);
+  letter-spacing: var(--diq-tracking-label);
+  text-transform: uppercase;
+}
+.diq-page > .diq-panel {
+  margin-bottom: var(--diq-space-4);
 }
 .obj-chips {
   display: flex;
@@ -24,7 +51,11 @@
   overflow-wrap: anywhere;
 }
 .obj-id__label {
-  color: var(--diq-text-2);
+  color: var(--diq-text-3);
+  font-size: var(--diq-text-micro);
+  font-weight: var(--diq-weight-semibold);
+  letter-spacing: var(--diq-tracking-label);
+  text-transform: uppercase;
 }
 .obj-more {
   margin: var(--diq-space-2) 0 0;
@@ -34,30 +65,29 @@
   grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
   gap: var(--diq-space-3);
 }
-.obj-card {
-  min-width: 0;
-  padding: var(--diq-space-3);
-  background: var(--diq-surface);
-  border: var(--diq-border) solid var(--diq-line);
-  border-radius: var(--diq-radius-2);
-}
-.obj-card__title {
-  margin: 0 0 var(--diq-space-2);
-  font-size: var(--diq-text-body);
-  font-weight: var(--diq-weight-semibold);
-}
 .obj-facts {
   display: grid;
   grid-template-columns: minmax(min(8rem, 40%), max-content) minmax(0, 1fr);
-  gap: var(--diq-space-1) var(--diq-space-3);
+  gap: 0 var(--diq-space-3);
   margin: 0;
+}
+.obj-facts dt,
+.obj-facts dd {
+  padding: var(--diq-space-2) 0;
+  border-block-end: var(--diq-border) solid var(--diq-line);
+}
+.obj-facts dt:last-of-type,
+.obj-facts dd:last-of-type {
+  border-block-end: 0;
 }
 .obj-facts dt {
-  color: var(--diq-text-2);
+  color: var(--diq-text-3);
+  font-size: var(--diq-text-cap);
 }
 .obj-facts dd {
+  min-width: 0;
   margin: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .obj-facts__value {
   display: flex;
@@ -86,7 +116,7 @@
 }
 .hist-entry {
   padding: var(--diq-space-2) 0;
-  border-top: 1px solid var(--diq-line);
+  border-top: var(--diq-border) solid var(--diq-line);
   overflow-wrap: anywhere;
 }
 .hist-entry__what {

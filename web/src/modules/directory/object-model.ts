@@ -280,3 +280,34 @@ export function identityLine(kind: ObjectUrlKind, o: DirectoryObject): string {
   };
   return parts[kind].filter((x) => x !== undefined && x !== "").join(" · ");
 }
+
+/** Up to two initials of a name, for the avatar: the first letters of its first two words. */
+export function initialsOf(name: string): string {
+  const words = name.split(/[\s,._-]+/).filter((w) => w !== "");
+  return words
+    .slice(0, 2)
+    .map((w) => Array.from(w)[0] ?? "")
+    .join("")
+    .toUpperCase();
+}
+
+const MEMBER_ROUTE: Readonly<Record<string, ObjectUrlKind | undefined>> = {
+  user: "users",
+  inetorgperson: "users",
+  group: "groups",
+  computer: "computers",
+  contact: "contacts",
+};
+
+/** Where a group member opens: its object page, on the connection the group was read on. Kinds with no page (gMSA, OU, ...) have none. */
+export function memberHref(
+  m: { readonly kind: string; readonly objectGuid: string },
+  connection: string | undefined,
+): string | undefined {
+  const kind = MEMBER_ROUTE[m.kind];
+  if (kind === undefined || objectRouteOf(`/directory/${kind}/${m.objectGuid}`) === undefined) {
+    return undefined;
+  }
+  const q = connection === undefined ? "" : `?connection=${encodeURIComponent(connection)}`;
+  return `/directory/${kind}/${m.objectGuid.toLowerCase()}${q}`;
+}
