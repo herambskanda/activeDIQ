@@ -173,3 +173,9 @@ test("an old /?q= bookmark opens the user search", async ({ page }) => {
   await page.goto("/?q=ada");
   await expect(page).toHaveURL(/\/directory\/users\?q=ada$/);
 });
+
+test("the mockup's address /settings/migration opens the import page", async ({ page }) => {
+  await page.goto("/settings/migration");
+  await expect(page).toHaveURL(/\/migration$/);
+  await expect(page.getByRole("heading", { name: "ADManager Plus import" })).toBeVisible();
+});
