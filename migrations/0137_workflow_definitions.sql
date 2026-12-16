@@ -4,7 +4,7 @@
 --  * One row per version. Version 0 is the one draft of a definition; publishing turns that row into
 --    version n. Requests pin (definition_id, version).
 --  * A published version's content never changes: it can only be archived, and an archived one not at
---    all. A trigger holds this whoever holds the pen.
+--    all. Triggers hold this whoever holds the pen; only a draft can be deleted.
 --  * At most one published version per definition, and no two published definitions share an order
 --    (FR-07), also under concurrent publishes.
 --  * body is the typed definition as JSON; it is never a filter string.
@@ -63,7 +63,17 @@ ALTER TABLE public.workflow_definitions FORCE ROW LEVEL SECURITY;
 CREATE POLICY workflow_definitions_tenant ON public.workflow_definitions
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
--- Versions are never deleted: Requests pin them.
-REVOKE DELETE ON public.workflow_definitions FROM activediq_app;
+-- Versions are never deleted: Requests pin them. Only a draft, which nothing pins, can be.
+CREATE FUNCTION public.workflow_definitions_keep_versions() RETURNS trigger
+  LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+BEGIN
+  IF OLD.state = 'draft' THEN
+    RETURN OLD;
+  END IF;
+  RAISE EXCEPTION 'workflow_definitions: a published version is immutable' USING ERRCODE = 'AD403';
+END $$;
+CREATE TRIGGER workflow_definitions_keep_versions BEFORE DELETE ON public.workflow_definitions
+  FOR EACH ROW EXECUTE FUNCTION public.workflow_definitions_keep_versions();
+ALTER TABLE public.workflow_definitions ENABLE ALWAYS TRIGGER workflow_definitions_keep_versions;
 
 COMMENT ON TABLE public.workflow_definitions IS 'Approval-workflow definition versions (tenant table, RLS). Published versions are immutable.';

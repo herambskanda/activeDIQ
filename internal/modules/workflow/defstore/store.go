@@ -46,8 +46,11 @@ func createDraft(ctx context.Context, tx dbstore.Tx, tenant, id string, body []b
 	if err != nil {
 		return err
 	}
-	const q = `INSERT INTO public.workflow_definitions (tenant_id, definition_id, version, state, name, match_order, body, updated_by)
-  VALUES ($1::uuid, $2::uuid, 0, 'draft', $3, $4, $5::jsonb, $6)`
+	// The revision starts above every earlier one of the definition, so an ETag of a published draft
+	// never matches the next one.
+	const q = `INSERT INTO public.workflow_definitions (tenant_id, definition_id, version, state, name, match_order, body, updated_by, revision)
+  VALUES ($1::uuid, $2::uuid, 0, 'draft', $3, $4, $5::jsonb, $6, 1 + coalesce(
+    (SELECT max(o.revision) FROM public.workflow_definitions o WHERE o.tenant_id = $1::uuid AND o.definition_id = $2::uuid), 0))`
 	if _, err := tx.Exec(ctx, q, tenant, id, d.Name, d.Order, string(body), by); err != nil {
 		if constraint(err, "workflow_definitions_pkey") {
 			return ErrDraftExists
@@ -93,6 +96,27 @@ func updateDraft(ctx context.Context, tx dbstore.Tx, tenant, id string, revision
 	tag, err := tx.Exec(ctx, q, tenant, id, revision, d.Name, d.Order, string(body), by)
 	if err != nil {
 		return fmt.Errorf("workflow definition: update draft: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrStale
+	}
+	return nil
+}
+
+// DeleteDraft removes the draft read at revision. Published and archived versions stay.
+func DeleteDraft(ctx context.Context, st step.Step, tenant, id string, revision int) error {
+	if err := st.Valid(); err != nil {
+		return err
+	}
+	return deleteDraft(ctx, st.Tx(), tenant, id, revision)
+}
+
+func deleteDraft(ctx context.Context, tx dbstore.Tx, tenant, id string, revision int) error {
+	const q = `DELETE FROM public.workflow_definitions
+  WHERE tenant_id = $1::uuid AND definition_id = $2::uuid AND version = 0 AND revision = $3`
+	tag, err := tx.Exec(ctx, q, tenant, id, revision)
+	if err != nil {
+		return fmt.Errorf("workflow definition: delete draft: %w", err)
 	}
 	if tag.RowsAffected() != 1 {
 		return ErrStale

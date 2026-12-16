@@ -66,7 +66,7 @@ func Test_writes_need_a_live_step(t *testing.T) {
 	_, pubErr := Publish(ctx, zero, "t", definitions.Validated{}, "u")
 	for _, err := range []error{
 		CreateDraft(ctx, zero, "t", "d", nil, "u"), UpdateDraft(ctx, zero, "t", "d", 1, nil, "u"),
-		pubErr, Archive(ctx, zero, "t", "d", "u"),
+		pubErr, Archive(ctx, zero, "t", "d", "u"), DeleteDraft(ctx, zero, "t", "d", 1),
 	} {
 		if !errors.Is(err, step.ErrZeroStep) {
 			t.Errorf("got %v", err)
@@ -201,6 +201,59 @@ func Test_definition_pinning_open_requests(t *testing.T) {
 			return archive(ctx, tx, tid, id, "admin")
 		}); !errors.Is(err, ErrNotFound) {
 			t.Errorf("second tenant archive: %v", err)
+		}
+	})
+}
+
+// A draft can be deleted at its revision; a published version cannot.
+func Test_delete_draft_keeps_versions(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		d := s.NewMigratedDatabase(t)
+		tid := tenanttest.Seed(t, d.ExecOwner, "A")
+		const id = "7b2f9c10-5d4e-4a8b-9c31-2e6f8a0b1d24"
+		db, err := dbstore.Open(context.Background(), dbstore.Config{DSN: d.AppDSN()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(db.Close)
+		if err := db.WithTenant(context.Background(), tid, func(ctx context.Context, tx dbstore.Tx) error {
+			tenantID := tid.String()
+			if err := createDraft(ctx, tx, tenantID, id, body(t, 10, "one"), "admin"); err != nil {
+				return err
+			}
+			v, err := review(ctx, tx, tenantID, id)
+			if err != nil {
+				return err
+			}
+			if _, err := publish(ctx, tx, tenantID, v, "admin"); err != nil {
+				return err
+			}
+			if err := createDraft(ctx, tx, tenantID, id, body(t, 10, "two"), "admin"); err != nil {
+				return err
+			}
+			draft, err := GetDraft(ctx, tx, tenantID, id)
+			if err != nil {
+				return err
+			}
+			if draft.Revision <= v.Revision() {
+				t.Errorf("revision %d reuses %d", draft.Revision, v.Revision())
+			}
+			if err := deleteDraft(ctx, tx, tenantID, id, draft.Revision+1); !errors.Is(err, ErrStale) {
+				t.Errorf("stale delete: %v", err)
+			}
+			if err := deleteDraft(ctx, tx, tenantID, id, draft.Revision); err != nil {
+				return err
+			}
+			got, err := Get(ctx, tx, tenantID, id)
+			if err != nil {
+				return err
+			}
+			if got.Draft != nil || got.Published == nil || got.Published.Version != 1 {
+				t.Errorf("after delete: %+v", got)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
 		}
 	})
 }
