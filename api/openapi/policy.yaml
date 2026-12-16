@@ -44,6 +44,8 @@
 #                    rows: one x-permission, session cookie + CSRF only (no bearer scheme), no account or tenant parameter, no step-up,
 #                    not audited (bookkeeping, home-report-widgets.md W5). No row is stale or missing.
 #   workflow.party   the nine TM-WF-PARTY operations: authenticated plus party guard, session only; no other workflow operation is authenticated.
+#   workflow steps   setWorkflowEnabled (workflow.admin) and publishWorkflowDefinition (workflow.define) need step-up, checked in the
+#                    handler. No stepUp row: a row would also put step-up on the reads that share the permission.
 #   helpdesk.*       issueCallerVerification and verifyCallerVerification (T-2145, modules/helpdesk.yaml) are ordinary permissioned operations:
 #                    x-permission helpdesk.caller.verify (not objects.user.reset_password: routing that permission would make it a step-up row, TM-D16), no step-up (the caller's proof stands in for the technician's MFA, TM-D16),
 #                    no anonymous or authenticated row. POST only with CSRF and Idempotency-Key; a token principal is refused in the handler.

@@ -15,7 +15,7 @@
 # Step-up for a decision is the authenticator code (TOTP), not a password (user, 2026-12-14). It is checked by the kernel on an
 # Irreversible or StepUp plan when the session's multi-factor time is stale; the answer is 403 with errors[].code step_up_required.
 #
-# Not here (later slices, same file): definitions (S2), passRequestReview, runRequest and reassignRequestStage (S3).
+# Not here (later slices, same file): the other definition operations (S2), passRequestReview, runRequest and reassignRequestStage (S3).
 paths:
   /workflow/settings:
     get:
@@ -121,8 +121,71 @@ paths:
           $ref: shared/problems.yaml#/components/responses/RateLimited
         "500":
           $ref: shared/problems.yaml#/components/responses/Internal
-        "501":
-          $ref: shared/problems.yaml#/components/responses/NotImplemented
+  /workflow/definitions/{definitionId}/publish:
+    post:
+      tags: [workflow]
+      operationId: publishWorkflowDefinition
+      summary: Publish a workflow definition draft
+      description: >-
+        Makes the draft read at the If-Match revision the next version and archives the version it supersedes, as the Action
+        workflow.definition.publish (ADR-0005 rule 10): permission check, step-up, before and after diff, audit
+        workflow.definition.published. Needs workflow.define (control-plane) and a fresh authenticator code (403 with errors[].code
+        step_up_required otherwise). Refused with 400 and one errors[].code per finding, nothing published, when the review finds any
+        refusal, including a final stage whose assignees cannot all hold operation.approve
+        (final_stage_cannot_release_kernel_hold). This version checks only account assignees and the tenant-owner role, counts only
+        tenant owners as holders of operation.approve, and refuses definitions that name actions, scopes, requester roles or
+        groups, or manager assignees. While approval workflows are off: 404 feature_disabled. Session principals only.
+      x-permission: workflow.define
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 1024
+      x-activediq-parity: [ADM-116]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - name: definitionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: If-Match
+          in: header
+          required: true
+          description: The revision of the draft that was reviewed. A stale value answers precondition-failed.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 32
+      responses:
+        "200":
+          description: The published version
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/PublishedWorkflowDefinition
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "412":
+          $ref: shared/problems.yaml#/components/responses/PreconditionFailed
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "428":
+          $ref: shared/problems.yaml#/components/responses/PreconditionRequired
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
   /requests:
     get:
       tags: [workflow]
@@ -817,6 +880,32 @@ components:
         maxLength: 128
         pattern: ^[A-Za-z0-9._~-]+$
   schemas:
+    PublishedWorkflowDefinition:
+      type: object
+      required: [definitionId, version]
+      properties:
+        definitionId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+    WorkflowDefinitionPublishInput:
+      description: The input of the Action workflow.definition.publish.
+      type: object
+      required: [definitionId, revision]
+      additionalProperties: false
+      properties:
+        definitionId:
+          type: string
+          format: uuid
+        revision:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
     RequestStateQuery:
       description: >-
         A state to filter by. Closed, so an unknown value is a 400. running is no Request state: it matches approved, awaiting_run and
