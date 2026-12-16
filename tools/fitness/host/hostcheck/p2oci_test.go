@@ -110,7 +110,7 @@ func TestBrokenMigrationFailsNamingProfileAndStep(t *testing.T) {
 	}
 	defer pg.Stop()
 	// bootCase stops at the migrations step, before any image is touched.
-	err = bootCase(ctx, ociProfiles()[0], "amd64", "16", "no-such-image", pg, ms, func(string, ...any) {})
+	err = bootCase(ctx, "", ociProfiles()[0], "amd64", "16", "no-such-image", pg, ms, func(string, ...any) {})
 	var se *StepError
 	if !errors.As(err, &se) {
 		t.Fatalf("want a StepError, got %v", err)
