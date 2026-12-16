@@ -1,6 +1,6 @@
 ---
 title: M2a known limitations, cuts and deferrals
-date: 2026-12-15
+date: 2026-12-16
 status: draft
 owner: factory-director
 ---
@@ -42,14 +42,17 @@ Source: `/home/khushi/AD/workflow/trackers/M2a.md` (entries named in brackets) a
 | Enrolment on Windows (installer, `dial.ForAccount`) is not proven; only Samba lab [tracker 14 Dec 06:40] | | ? (director to name) |
 | Network-cut case on dc1 was not run; reconnect on dc1 is proven for two hard power cycles and a bad keytab only | Silent network cut on Windows: NOT YET PROVEN | ? (director to name) |
 
-## Search (F2)
+## Failed or unproven at exit (16 Dec)
 | What | Impact | Target |
 |---|---|---|
-| The 200 ms proof is from tree m2a-land2b (10 Dec), not re-run on main [`m2a-p95-night10.log`] | Must be re-run for exit | exit-checklist step 5 |
-| The diagnostic 50k profile test times out at 90 min (run FAIL line) | Not part of the budget claim | F2 S3 |
+| **Search misses 200 ms at 50,000 objects**: 15 Dec run, pg16 admin exact p95 201.7 ms, scoped exact 220.4 ms; pg18 not measured (90 min timeout, host load about 12 at queue) [`logs/m2a-speed50k.log`]. An older run passed all rows (10 Dec, tree m2a-land2b), but search code changed since | M2a's speed claim cannot be made | ? (rerun per version, then decide) |
+| **Report truth test failed**: 15 Dec `lab-test-reportsgt` (usr-03/never mismatch against a stale known-bug entry, then 30 min timeout); fix af9940e8a not re-run; 16-report browser spec never ran [`logs/m2a-reports-browser/run.log`] | "Numbers match the directory" cannot be claimed | ? |
+| Export and e-mail proven only on the lab build; the built image never sent a mail or wrote an export (plan F5 25, 28; `blob_volume_test.sh` was not written) | Shipped configuration unproven | ? |
+| Group, computer and contact pages never opened against a real server (plan F4 17) | Only user pages are proven live | ? |
+| No test that the connector token stays out of logs (F3 A7), that a fleet listener without a cert dir refuses to start (F3 A9), for the connection screen's loading and 5xx states (F3 A10), or for search right after a first sync (F2 A8) | Gaps in proof, no known defect | ? |
 
 ## Moved or cut
-- **F6 search across domains** moved to M3 (user decision, 10 Dec 15:0x, option 2; run plan 4b). No two-forest or child-domain proof in M2a.
+- **F6 search across domains** moved to M3 (user decision, 10 Dec 15:0x, option 2; run plan 4b). No two-forest or child-domain proof in M2a, so "search across domains" from the checkpoint sentence is not delivered.
 - **F8 Microsoft sign-in test** moved to M2c (tracker 14 Dec 06:40). Not in the M2a demo.
 - Entra deny-list `Exchange.AdminAPI.ManageAsApp` belongs to F8 [plan F7 section 1].
 
