@@ -519,3 +519,20 @@ func (nopSearchSender) Send(*connectorv1.ScopedSearchResponse) error { return er
 type nopSender struct{}
 
 func (nopSender) Send(*connectorv1.ReadResponse) error { return errors.New("streamed") }
+
+// R-CONN-PIN: a read marked pin_required with no pinned DSA is refused before any DC is touched, and with
+// the pin it is served (never by another DC).
+func TestConnectorPinRequiredWithoutDsaRefused(t *testing.T) {
+	s := &src{dsa: dsaA, entry: entry(map[string][][]byte{"cn": {[]byte("x")}})}
+	r := req("", false)
+	r.PinRequired = true
+	ms, err := collect(t, start(t, s), r)
+	if code(err) != connectorv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT || len(ms) != 0 || len(s.calls) != 0 {
+		t.Fatalf("code %v msgs %d calls %v", code(err), len(ms), s.calls)
+	}
+	r = req(dsaA, false)
+	r.PinRequired = true
+	if _, err := collect(t, start(t, s), r); err != nil {
+		t.Fatalf("pinned read refused: %v", err)
+	}
+}

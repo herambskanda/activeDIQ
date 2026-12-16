@@ -1,4 +1,4 @@
-// Package defstore keeps WorkflowDefinition versions (migration 0202). A write takes a step.Step and
+// Package defstore keeps WorkflowDefinition versions (migration 0137). A write takes a step.Step and
 // runs in its transaction (ADR-0005 rule 10): a definition changes only through an Action.
 package defstore
 

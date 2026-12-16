@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -32,6 +33,37 @@ type Typed[In, P, Out any] struct {
 	// at Plan and again immediately before Apply (ADR-0005 rule 7), besides the step's target: a
 	// move's destination parent. Each is refused or allowed exactly like the target, tier0 included.
 	AlsoAuthorize func(p TypedStep[P]) []authority.TargetRef
+	// Addressed names the objects of an input before Plan: the kernel decides from the synced inventory
+	// which of them the requester may touch, and which naming contexts need a DC, before any directory
+	// read (ADR-0005 amendment M2b-F4K P1). REQUIRED for a directory Action; for a create it is the
+	// parent container, since the new object has no GUID yet. A function of the decoded input only.
+	Addressed func(in In) []AddressedRef
+	// NoRefs declares that the Action names no object at all. Only an Action id listed in
+	// addressed-none.json may set it; the registry refuses any other.
+	NoRefs bool
+	// Created marks a create: it returns the GUID Apply reported. The Verify of such an Action must locate
+	// the object itself and answer it in Verdict.Object; the two must be the same object.
+	Created func(o Out) string
+	// Refs is the directory ref a verified create, move or restore leaves (P7), for an object the inventory
+	// has not synced yet. object is the confirmed Verdict.Object. false records nothing.
+	Refs func(p TypedStep[P], object string) (DirectoryRef, bool)
+}
+
+// RefRecorder is an Action whose verified steps may leave a directory ref.
+type RefRecorder interface {
+	Ref(p StepPlan, object string) (DirectoryRef, bool)
+}
+
+// Ref implements RefRecorder.
+func (d defined[In, P, Out]) Ref(p StepPlan, object string) (DirectoryRef, bool) {
+	if d.t.Refs == nil {
+		return DirectoryRef{}, false
+	}
+	ts, err := d.unpack(p)
+	if err != nil {
+		return DirectoryRef{}, false
+	}
+	return d.t.Refs(ts, object)
 }
 
 // TypedStep is a StepPlan with a typed payload.
@@ -52,6 +84,12 @@ func Define[In, P, Out any](t Typed[In, P, Out]) (Action, error) {
 	}
 	if t.Descriptor.Target != TargetStore && t.Observe == nil {
 		return nil, fmt.Errorf("%w: directory action %q needs Observe for reconciliation", ErrInvalid, t.Descriptor.ID)
+	}
+	if t.Descriptor.Target != TargetStore && t.Addressed == nil && !t.NoRefs {
+		return nil, fmt.Errorf("%w: directory action %q needs Addressed (or NoRefs listed in addressed-none.json)", ErrInvalid, t.Descriptor.ID)
+	}
+	if t.Addressed != nil && t.NoRefs {
+		return nil, fmt.Errorf("%w: %q sets both Addressed and NoRefs", ErrInvalid, t.Descriptor.ID)
 	}
 	if t.Observe != nil {
 		return definedObserver[In, P, Out]{defined[In, P, Out]{t}}, nil
@@ -122,6 +160,26 @@ func (d defined[In, P, Out]) Apply(ctx context.Context, s step.Step, p StepPlan)
 	return o, nil
 }
 
+// declaresNoRefs implements noRefsAction.
+func (d defined[In, P, Out]) declaresNoRefs() bool { return d.t.NoRefs }
+
+// Addressed implements Addresser for a single Action: the one unit, first 0 and n 1. A caller-supplied
+// object is resolved by preauth from the inventory, not here, so inv is unused. A bulk Action implements
+// Addresser itself (F5).
+func (d defined[In, P, Out]) Addressed(_ context.Context, in Input, _ InventoryReader, first, n int) ([]Addressed, error) {
+	if first != 0 || n != 1 {
+		return nil, fmt.Errorf("%w: a single action has one unit", ErrInvalid)
+	}
+	var typed In
+	if err := json.Unmarshal(in, &typed, json.RejectUnknownMembers(true)); err != nil {
+		return nil, fmt.Errorf("%w: input does not decode", ErrInvalid)
+	}
+	if d.t.Addressed == nil {
+		return []Addressed{{Unit: 0}}, nil
+	}
+	return []Addressed{{Unit: 0, Refs: d.t.Addressed(typed)}}, nil
+}
+
 // Touched implements Toucher.
 func (d defined[In, P, Out]) Touched(p StepPlan) []authority.TargetRef {
 	if d.t.Touched == nil {
@@ -155,7 +213,35 @@ func (d defined[In, P, Out]) Verify(ctx context.Context, s step.Step, p StepPlan
 	if err != nil {
 		return Verdict{}, err
 	}
-	return d.t.Verify(ctx, s, ts, out)
+	v, err := d.t.Verify(ctx, s, ts, out)
+	if err != nil {
+		return v, err
+	}
+	return d.confirmObject(v, p, out), nil
+}
+
+// confirmObject is the generic half of the created-GUID carrier (P7). A failed verdict carries no object. A
+// non-create's object is the step target. A create's object must be the one Verify located, and the same
+// object Apply reported, compared as parsed UUIDs; a verdict that cannot show both is a verify failure.
+func (d defined[In, P, Out]) confirmObject(v Verdict, p StepPlan, out Out) Verdict {
+	switch {
+	case !v.OK:
+		v.Object = ""
+		return v
+	case d.t.Created == nil:
+		if v.Object == "" {
+			v.Object = p.Target.GUID
+		}
+		return v
+	}
+	located, reported := strings.ToLower(v.Object), strings.ToLower(d.t.Created(out))
+	if !uuidText.MatchString(located) || reported == "" {
+		return Verdict{Reason: "created_object_unknown"}
+	}
+	if reported != located {
+		return Verdict{Reason: "created_object_mismatch"}
+	}
+	return v
 }
 
 func (d defined[In, P, Out]) Inverse(p StepPlan, o Outcome) (Input, error) {

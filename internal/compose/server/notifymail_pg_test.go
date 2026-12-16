@@ -1,6 +1,6 @@
 package server
 
-// Composition tests of the mail path (M2a-F5 S3): buildNotify + startNotifyDispatch, as server.go calls
+// Composition tests of the mail path (M2a-F5 S3): buildNotify + Jobs.Schedule, as server.go calls
 // them, over a real PostgreSQL and the loopback mail catcher.
 
 import (
@@ -67,6 +67,7 @@ func (allowAll) Authorize(context.Context, authority.Chain, authz.Permission, au
 
 type nmRig struct {
 	ctx  context.Context
+	d    *storetest.Database
 	db   *store.DB
 	a, b tenant.ID
 	relA *mailtest.Server
@@ -104,7 +105,7 @@ func nmSetup(t *testing.T, s *storetest.Server) *nmRig {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	r := &nmRig{ctx: ctx, db: db, a: tenanttest.Seed(t, d.ExecOwner, "A"), b: tenanttest.Seed(t, d.ExecOwner, "B"),
+	r := &nmRig{ctx: ctx, d: d, db: db, a: tenanttest.Seed(t, d.ExecOwner, "A"), b: tenanttest.Seed(t, d.ExecOwner, "B"),
 		relA: mailtest.Start(t, mailtest.STARTTLS), reg: jobs.NewRegistry(), scopes: &rbac.LateReadScopes{}}
 	if r.eg, err = egress.New(egress.Config{RootCAs: r.relA.CA(), Allow: mailtest.Loopback()}); err != nil {
 		t.Fatal(err)
@@ -154,7 +155,7 @@ func (r *nmRig) start(t *testing.T, tn tenant.ID, blobDir, origin string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := startNotifyDispatch(r.ctx, r.db, j, tn); err != nil {
+	if err := r.db.WithTenant(r.ctx, tn, func(ctx context.Context, tx store.Tx) error { return j.Schedule(ctx, tx, tn) }); err != nil {
 		t.Fatal(err)
 	}
 	w, err := jobs.NewWorker(r.db, r.reg, jobs.WorkerConfig{Holder: "n1", PollMin: 10 * time.Millisecond, PollMax: 50 * time.Millisecond})
@@ -459,7 +460,7 @@ func TestSchedulePausedNotice_Sends(t *testing.T) {
 func TestNotifyRenderers_FailClosed(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		r := nmSetup(t, s)
-		if m := notifyRenderers(r.moduleMail(t, "", ""), alertjob.Renderer{}); len(m) != 1 || m[alertjob.Purpose] == nil {
+		if m := notifyRenderers(r.moduleMail(t, "", ""), alertjob.Renderer{}, nil); len(m) != 1 || m[alertjob.Purpose] == nil {
 			t.Errorf("renderers without an origin = %v, want the AN-8 alert only", m)
 		}
 		r.schedule(t, "Weekly accounts")

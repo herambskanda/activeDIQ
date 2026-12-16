@@ -60,6 +60,7 @@ func newAccounts() *accounts {
 }
 
 func (a *accounts) Account(_ context.Context, _ authority.Pins, t authority.TargetRef) (client.AccountState, error) {
+	a.dir.Asked(t.GUID)
 	if !a.exists || t.GUID != obj {
 		return client.AccountState{}, nil
 	}

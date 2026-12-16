@@ -33,6 +33,15 @@ func (Owners) TenantOwners(ctx context.Context, tx store.Tx, t tenant.ID) ([]str
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('authz.tenant-owner:' || $1::text, 0))`, t.String()); err != nil {
 		return nil, fmt.Errorf("rbac: owner lock: %w", err)
 	}
+	return Owners{}.Holders(ctx, tx, t)
+}
+
+// Holders is TenantOwners without the owner lock, for a reader that decides nothing from the answer (a
+// poll of the alert list). Whoever writes on the strength of the set takes TenantOwners.
+func (Owners) Holders(ctx context.Context, tx store.Tx, t tenant.ID) ([]string, error) {
+	if t.IsZero() {
+		return nil, fmt.Errorf("rbac: owners: no tenant")
+	}
 	rows, err := tx.Query(ctx, `SELECT DISTINCT a.account_id::text
 FROM public.authz_assignments a
 JOIN public.authz_roles r ON r.tenant_id = a.tenant_id AND r.id = a.role_id

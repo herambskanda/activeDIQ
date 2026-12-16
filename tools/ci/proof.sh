@@ -307,7 +307,32 @@ must_fail_with "fitness-operation O2 on Apply in a non-test file carrying a //li
 rm -rf "$opt/internal/compose"
 rm -rf "$opt/internal/directory"
 rm -rf "$opt/internal/modules"
+# O-F4K.create-verify and O-F4K.verdict (ADR-0005 amendment M2b-F4K). The per-case proofs are TestOpin*.
+mkdir -p "$opt/internal/platform/operation" "$opt/internal/modules/m"
+opk="$opt/internal/platform/operation/typed.go"; opm="$opt/internal/modules/m/m.go"
+printf 'package operation\n\nimport "context"\n\ntype Out struct{ Object string }\n\ntype Typed struct {\n\tVerify  func(ctx context.Context, o Out)\n\tCreated func(o Out) string\n}\n' >"$opk"
+m='package m\n\nimport (\n\t"context"\n\n\t"op.test/internal/platform/operation"\n)\n\nfunc read(context.Context, string) {}\n\nvar T = operation.Typed{\n\tVerify:  func(ctx context.Context, o operation.Out) { read(ctx, %s) },\n\tCreated: func(o operation.Out) string { return o.Object },\n}\n'
+printf "$m" 'o.Object' >"$opm"
+must_fail_with "fitness-operation O-F4K.create-verify on a create whose Verify reads the GUID Apply reported" 'internal/modules/m/m.go:12: O-F4K.create-verify' "$opbin" -root "$opt"
+printf "$m" '"parent"' >"$opm"
+must_pass "fitness-operation O-F4K.create-verify on a create that locates the object itself" "$opbin" -root "$opt"
+printf 'package operation\n\ntype recordSpec struct {\n\tverified bool\n\tobject   string\n}\n\nfunc recordRef(string) {}\n\nfunc record(s recordSpec) { recordRef(s.object) }\n' >"$opt/internal/platform/operation/record.go"
+must_fail_with "fitness-operation O-F4K.verdict on a ref written outside case s.verified" 'record.go:10: O-F4K.verdict' "$opbin" -root "$opt"
+rm -rf "$opt/internal/modules" "$opk" "$opt/internal/platform/operation/record.go"
 must_pass "fitness-operation O9 on the repository itself" "$opbin" -root "$root"
+
+# --- pinscan (ADR-0005 amendment M2b-F4K O-F4K.pin): the real CLI on a throw-away tree ----------
+# The CLI demands that every root and sink spec matches, so the tree is a copy of the repository's own
+# sources. The other planted violations are the TestOPinFixture* tests of tools/fitness/pinscan.
+psbin="$tmp/pinscan"; go build -o "$psbin" ./tools/fitness/pinscan
+pst="$tmp/pin"; mkdir -p "$pst"
+git ls-files -z -co --exclude-standard -- go.mod go.sum cmd internal migrations 'web/*.go' tools/fitness/pinscan |
+  tar --null -T - -cf - | tar -xf - -C "$pst"
+must_pass "pinscan on the repository's sources" "$psbin" -root "$pst" -enforce
+mkdir -p "$pst/internal/modules/proofplanted"
+printf 'package proofplanted\n\nimport (\n\t"context"\n\n\t"github.com/skenzeriq/activediq/internal/directory/client"\n\t"github.com/skenzeriq/activediq/internal/platform/authority"\n\t"github.com/skenzeriq/activediq/internal/platform/operation"\n)\n\nfunc Raw(ctx context.Context, pc operation.PlanContext, r client.FactsReader) {\n\t_, _ = r.Facts(ctx, nil, authority.FactsQuery{})\n}\n' >"$pst/internal/modules/proofplanted/planted.go"
+must_fail_with "pinscan on a Plan read with nil pins" 'proofplanted\.Raw FactsReader\.Facts: UNPINNED read' "$psbin" -root "$pst" -enforce
+must_pass "pinscan's planted fixtures" go test -count=1 -run '^TestOPinFixture' ./tools/fitness/pinscan
 
 # --- fitness-proto (the connector contract), the real CLI on throw-away trees ------------------
 pr="$tmp/proto"

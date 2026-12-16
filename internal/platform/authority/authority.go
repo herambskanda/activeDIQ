@@ -44,6 +44,10 @@ type Chain struct {
 }
 
 // ErrInvalidChain is returned by Validate for a chain with no requester.
+// ErrDenied is wrapped by every authorisation refusal (rbac.ErrDenied is this value). A caller tells a
+// refusal from an infrastructure error with errors.Is(err, ErrDenied); anything else is not a decision.
+var ErrDenied = errors.New("rbac: denied")
+
 var ErrInvalidChain = errors.New("authority: chain has no requester")
 
 // Validate reports whether the chain names a requester.
@@ -209,6 +213,37 @@ type dsaPinsKey struct{}
 // the connector read adapter turns them into DcSelection.pinned_dsa_guid (rule 5).
 func WithDSAPins(ctx context.Context, p DSAPins) context.Context {
 	return context.WithValue(ctx, dsaPinsKey{}, p)
+}
+
+type pinsKey struct{}
+
+// WithPins returns ctx carrying the operation's DC pins (naming context to host) for ports that take no
+// pins parameter (the authorizer's backing-object guard, the Tier-0 refresh). It is called only by the
+// operation package's Pinned handle and by the directory client's write guard, which pins the ctx to
+// its step's own DC (ADR-0005 amendment M2b-F4K P4c); PinsFrom is the one reader.
+func WithPins(ctx context.Context, p Pins) context.Context {
+	return context.WithValue(ctx, pinsKey{}, p)
+}
+
+// PinsFrom returns the pins set by WithPins; nil when none were set.
+func PinsFrom(ctx context.Context) Pins {
+	p, _ := ctx.Value(pinsKey{}).(Pins)
+	return p
+}
+
+type pinRequiredKey struct{}
+
+// WithPinRequired marks ctx as a Plan context: a directory read made on it that carries no pin for the
+// target's naming context must be refused by the read adapter, never sent to a DC the connector picks
+// (M2b-F4K P4a). Apply, Verify and reconcile contexts carry no marker.
+func WithPinRequired(ctx context.Context) context.Context {
+	return context.WithValue(ctx, pinRequiredKey{}, true)
+}
+
+// PinRequiredFrom reports whether ctx carries the marker of WithPinRequired.
+func PinRequiredFrom(ctx context.Context) bool {
+	b, _ := ctx.Value(pinRequiredKey{}).(bool)
+	return b
 }
 
 // DSAPinsFrom returns the DSA pins set by WithDSAPins; nil when none were set.

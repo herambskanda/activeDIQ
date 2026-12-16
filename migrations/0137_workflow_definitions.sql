@@ -1,4 +1,4 @@
--- 0202_workflow_definitions: WorkflowDefinition versions (DM-64; M2d-F1 S2). Owner:
+-- 0137_workflow_definitions: WorkflowDefinition versions (DM-64; M2d-F1 S2). Owner:
 -- internal/modules/workflow. The number is provisional until the slice lands.
 --
 --  * One row per version. Version 0 is the one draft of a definition; publishing turns that row into

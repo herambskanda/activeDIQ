@@ -1,4 +1,4 @@
--- 0201_workflow_requests: the approval-workflow Request, its decisions and the tenant's switch
+-- 0136_workflow_requests: the approval-workflow Request, its decisions and the tenant's switch
 -- (M2d-F1 S1; DM-65, DM-66; plan decisions 9 and 10). Owner: internal/modules/workflow.
 --
 --   workflow_requests            DM-65. One requested change moving through a workflow; it wraps exactly one planned

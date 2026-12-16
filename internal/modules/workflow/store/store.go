@@ -1,5 +1,5 @@
 // Package store is the PostgreSQL store of the approval-workflow Request (DM-65), its append-only
-// decisions (DM-66) and the tenant's switch (workflow_settings). Migration 0201 creates the tables.
+// decisions (DM-66) and the tenant's switch (workflow_settings). Migration 0136 creates the tables.
 //
 // Every read of Request, decision or count rows takes a requests.Viewer (FW-2) and filters in SQL with
 // the party predicate of internal/modules/workflow/requests: a viewer who is not a party gets

@@ -31,10 +31,13 @@ type ObjectCreateInput struct {
 
 func createObjectSpec(c objClass) lifeSpec[ObjectCreateInput] {
 	return lifeSpec[ObjectCreateInput]{
+		addressed: func(in ObjectCreateInput) []operation.AddressedRef {
+			return addressedParent(in.ConnectionID, in.NamingContext, in.ParentGuid)
+		},
 		id: c.id("create"), perm: c.perm("create"), schema: c.schema("Create"), audit: c.audit("created"),
 		// A create is Reversible while the object has no links; once it is a member of or holds members
 		// its delete is Lossy, which the Descriptor's worst case states.
-		reversibility: operation.Lossy, create: true,
+		reversibility: operation.Lossy, create: true, class: c.Live, refKind: "create",
 		plan: planCreateObject(c),
 		satisfied: func(pl lifePayload, st client.ObjectState) bool {
 			return strings.EqualFold(st.Class, c.Live) && st.Parent == pl.Parent && strings.EqualFold(st.RDN, pl.RDN)

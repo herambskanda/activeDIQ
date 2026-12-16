@@ -87,6 +87,15 @@ func (r Renderer) Render(ctx context.Context, tx store.Tx, d delivery.Delivery) 
 			Subject: "activeDIQ: break-glass password accepted",
 			Text:    fmt.Sprintf("The break-glass password was accepted.\n\nAccount: %s\nTime: %s\nSource address: %s\n\nIf this was not you or a colleague, review the audit trail now.\n", who, at, src),
 		}, nil
+	case authn.EventBreakGlassNameFailures:
+		who := m.Account
+		if who == "" {
+			who = "a break-glass account"
+		}
+		return delivery.Content{
+			Subject: "activeDIQ: many failed sign-ins for one account",
+			Text:    fmt.Sprintf("There were more than %d failed password sign-in attempts for one account within 24 hours, counted over all sources.\n\nAccount: %s\nLatest attempt: %s\nSource address: %s\n\nThe account is not locked. Review the audit trail.\n", authn.NameFailureThreshold, who, at, src),
+		}, nil
 	default:
 		return delivery.Content{
 			Subject: "activeDIQ: repeated failed break-glass sign-ins",

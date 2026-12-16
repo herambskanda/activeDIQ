@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
@@ -57,7 +58,8 @@ func (registryScope) VerifyScope(_ context.Context, c connection.Connection) (cl
 }
 
 // verifyOptions wires the VerifyConnection half of the directory client: the gRPC transport over the
-// connector source (the same one reads use) and the registry scope. Without a source it refuses.
+// connector source (the same one reads use, which routes under the tenant of the call's context; the
+// connection service puts the tenant there) and the registry scope. Without a source it refuses.
 func verifyOptions(src client.ConnectorSource) ([]client.Option, error) {
 	if src == nil {
 		return nil, ErrNoVerifySource
@@ -70,19 +72,29 @@ func verifyOptions(src client.ConnectorSource) ([]client.Option, error) {
 }
 
 // bootstrapTenant makes sure the install has its tenant, that tenant's first data key and its audit
-// genesis head and checkpoint key (ADR-0005 rule 11), and registers the audit jobs with the
-// checkpoint cadence started by the initialiser. It runs on every start; every step is idempotent.
+// genesis head and checkpoint key (ADR-0005 rule 11), that the installation's platform audit chain has its
+// head and checkpoint key (ADR-0009 section 6), and registers the audit jobs with the checkpoint cadence
+// started by the initialiser. It runs on every start; every step is idempotent.
 // Nothing here is fabricated: keys come from the unlocked KEK provider, and a failure stops boot.
-func bootstrapTenant(ctx context.Context, cfg config.Config, db *store.DB, ch *audit.Chainer, kekp keys.Provider, jreg *jobs.Registry) (tid tenant.ID, _ error) {
+func bootstrapTenant(ctx context.Context, cfg config.Config, db *store.DB, ch *audit.Chainer, kekp keys.Provider, jreg *jobs.Registry, siem *siemForward) (tid tenant.ID, _ error) {
 	ks := keys.NewStore(kekp)
 	cp := audit.NewCheckpointer(ch, ks.KeySource())
 	holder := cfg.InstanceID
 	if holder == "" {
 		holder = "server"
 	}
-	aj, err := audit.RegisterJobs(audit.JobsConfig{DB: db, Checkpointer: cp, Registry: jreg, Holder: holder})
+	pc, err := newPlatformCheckpointer(db, ch, kekp)
+	if err != nil {
+		return tid, err
+	}
+	jcfg := auditJobsConfig(db, cp, jreg, holder, siem)
+	jcfg.Platform = pc
+	aj, err := audit.RegisterJobs(jcfg)
 	if err != nil {
 		return tid, fmt.Errorf("server: audit jobs: %w", err)
+	}
+	if siem != nil {
+		siem.jobs = aj
 	}
 	cp.StartCadenceOnInit(aj.ScheduleCheckpoint)
 	ictx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -91,6 +103,18 @@ func bootstrapTenant(ctx context.Context, cfg config.Config, db *store.DB, ch *a
 	res, err := provision.FirstRun(ictx, db, firstRunTenantName, ks.Provision, cp.InitTenant)
 	if err != nil {
 		return tid, fmt.Errorf("server: first-run tenant: %w", err)
+	}
+	fingerprint, err := pc.InitPlatform(ictx, db)
+	if err != nil {
+		return tid, fmt.Errorf("server: platform audit chain: %w", err)
+	}
+	// Public: an export verifies against a copy of this held off the server (cmd/auditverify -pin).
+	slog.Info("server: platform audit chain ready", "checkpoint_key_fingerprint", fingerprint)
+	// Seeded for the install tenant only; the chain is the installation's.
+	if err := db.WithTenant(ictx, res.Tenant, func(ctx context.Context, tx store.Tx) error {
+		return aj.SchedulePlatformCheckpoint(ctx, tx, res.Tenant)
+	}); err != nil {
+		return tid, fmt.Errorf("server: schedule platform checkpoint: %w", err)
 	}
 	// Built-in roles and permissions for every tenant, each in its own tenant context: a fresh install
 	// is usable before anyone claims it, and an upgrade delivers permissions added since (T-2556).

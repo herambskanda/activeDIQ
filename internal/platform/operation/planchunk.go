@@ -7,7 +7,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"maps"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -65,7 +64,7 @@ func (r *Runner) startChunkedPlan(ctx context.Context, t tenant.ID, op opRecord,
 		if _, err := tx.Exec(ctx, `DELETE FROM public.operation_plan_chunks WHERE tenant_id = $1::uuid AND operation_id = $2::uuid`, t.String(), op.ID); err != nil {
 			return fmt.Errorf("operation: clearing the plan: %w", err)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE public.operations SET plan_items = $3, approved_by = NULL, approved_plan_hash = NULL, approved_at = NULL
+		if _, err := tx.Exec(ctx, `UPDATE public.operations SET plan_items = $3, approved_by = NULL, approved_plan_hash = NULL, approved_at = NULL, planning_deadline = NULL
 WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), op.ID, n); err != nil {
 			return fmt.Errorf("operation: starting a chunked plan: %w", err)
 		}
@@ -157,14 +156,14 @@ func (r *Runner) PlanChunk(ctx context.Context, t tenant.ID, tx txFunc, a planAr
 		return err
 	}
 
+	pin := r.pinFromOp(op, d)
 	var steps []StepPlan
 	perr := tx(ctx, func(ctx context.Context, q store.Tx) error {
 		if _, err := q.Exec(ctx, "SET TRANSACTION READ ONLY"); err != nil {
 			return fmt.Errorf("plan transaction: %w", err)
 		}
 		var err error
-		steps, err = cp.PlanChunk(ctx, PlanContext{Tx: q, Facts: pinnedReader{port: r.cfg.Facts, ad: d.Target == TargetAD, store: d.Target == TargetStore,
-			pins: maps.Clone(op.Pins), dsas: maps.Clone(op.DSAs), tenant: t}, Pins: op.Pins, Tenant: t, Actor: op.Chain, Templates: r.templateGate(op.Chain, t)}, Input(op.Input), first, n)
+		steps, err = cp.PlanChunk(pin.PlanCtx(ctx), PlanContext{Tx: q, Facts: pin, Pins: pin.Pins(), Tenant: t, Actor: op.Chain, Templates: r.templateGate(op.Chain, t)}, Input(op.Input), first, n)
 		return err
 	})
 	if perr == nil && len(steps) > n {
@@ -177,7 +176,14 @@ func (r *Runner) PlanChunk(ctx context.Context, t tenant.ID, tx txFunc, a planAr
 	if perr != nil {
 		return failed(perr)
 	}
-	items, pins, dsas, err := r.evaluateItems(ctx, t, op, act, d, steps)
+	var cerr error
+	if pin, cerr = r.claimChunkPins(ctx, t, op, d, steps, pin); cerr != nil {
+		if errors.Is(cerr, ErrConflict) {
+			return nil // cancelled or re-planned meanwhile: the chunk does not land (rule 6)
+		}
+		return failed(cerr)
+	}
+	items, pins, _, err := r.evaluateItems(ctx, t, op, act, d, steps, pin)
 	if err != nil {
 		return failed(err)
 	}
@@ -202,26 +208,7 @@ VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6) ON CONFLICT DO NOTHING RETURNING 1`,
 		if err != nil {
 			return fmt.Errorf("operation: recording plan chunk: %w", err)
 		}
-		// One DC per naming context for the whole operation: a sibling chunk that pinned another host
-		// first makes this chunk's authorisation stale, so it plans again against the stored pin.
-		for nc, host := range pins {
-			if prev := cur.Pins[nc]; prev != "" && prev != host {
-				return &jobs.Failure{Code: "pin_changed", Err: fmt.Errorf("naming context %q pinned to another DC by a sibling chunk", nc)}
-			}
-		}
-		merged, mergedDSA := maps.Clone(cur.Pins), maps.Clone(cur.DSAs)
-		if merged == nil {
-			merged, mergedDSA = authority.Pins{}, authority.DSAPins{}
-		}
-		maps.Copy(merged, pins)
-		maps.Copy(mergedDSA, dsas)
-		pinsJSON, _ := json.Marshal(merged, json.Deterministic(true))
-		dsasJSON, _ := json.Marshal(mergedDSA, json.Deterministic(true))
-		if _, err := q.Exec(ctx, `UPDATE public.operations SET pins = $3::jsonb, dsa_guids = $4::jsonb, updated_at = now()
-WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), op.ID, string(pinsJSON), string(dsasJSON)); err != nil {
-			return fmt.Errorf("operation: recording chunk pins: %w", err)
-		}
-		if _, err := r.insertItems(ctx, q, t, op.ID, first, items, merged, nil, 0); err != nil {
+		if _, err := r.insertItems(ctx, q, t, op.ID, first, items, pins, nil, 0); err != nil {
 			return err
 		}
 		if err := r.emitRefused(ctx, q, cur, first, items, chunkHash, authority.TargetRef{}); err != nil {

@@ -89,7 +89,10 @@ type GrantInput struct {
 	Sites []string
 }
 
-func tenantOf(ctx context.Context, tx store.Tx) (t tenant.ID, _ error) {
+// TenantOfTx returns the tenant of the transaction's own context, the one row-level security enforces. It
+// takes no tenant text from a caller, so code that holds only a transaction (an Action's Apply) asks here
+// instead of minting an ID from its payload (ADR-0002 rule 5).
+func TenantOfTx(ctx context.Context, tx store.Tx) (t tenant.ID, _ error) {
 	var s string
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(current_setting('app.tenant_id', true), '')`).Scan(&s); err != nil {
 		return t, fmt.Errorf("rbac: reading tenant: %w", err)
@@ -214,7 +217,7 @@ func (g *Grants) CreateRole(ctx context.Context, tx store.Tx, by authority.Chain
 	if err := ValidateRoles([]Role{{Name: name, Tier: tier, Permissions: perms}}); err != nil {
 		return ErrInvalid
 	}
-	tn, err := tenantOf(ctx, tx)
+	tn, err := TenantOfTx(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -314,7 +317,7 @@ func (g *Grants) SetRolePermissions(ctx context.Context, tx store.Tx, by authori
 	if err := platformOnlyErr(perms); err != nil {
 		return err
 	}
-	tn, err := tenantOf(ctx, tx)
+	tn, err := TenantOfTx(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -440,7 +443,7 @@ func (g *Grants) grant(ctx context.Context, tx store.Tx, by authority.Chain, in 
 		(in.ValidFrom != nil && in.ValidUntil != nil && !in.ValidUntil.After(*in.ValidFrom)) {
 		return ErrInvalid
 	}
-	tn, err := tenantOf(ctx, tx)
+	tn, err := TenantOfTx(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -506,7 +509,7 @@ func (g *Grants) Revoke(ctx context.Context, tx store.Tx, by authority.Chain, id
 	if by.Validate() != nil || !accountIDRe.MatchString(id) {
 		return ErrInvalid
 	}
-	tn, err := tenantOf(ctx, tx)
+	tn, err := TenantOfTx(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -578,7 +581,7 @@ func (g *Grants) Role(ctx context.Context, tx store.Tx, id string) (RoleView, er
 	if !ValidID(id) {
 		return RoleView{}, ErrInvalid
 	}
-	tn, err := tenantOf(ctx, tx)
+	tn, err := TenantOfTx(ctx, tx)
 	if err != nil {
 		return RoleView{}, err
 	}
@@ -594,7 +597,7 @@ func (g *Grants) Assignment(ctx context.Context, tx store.Tx, id string) (Assign
 	if !ValidID(id) {
 		return AssignmentView{}, ErrInvalid
 	}
-	tn, err := tenantOf(ctx, tx)
+	tn, err := TenantOfTx(ctx, tx)
 	if err != nil {
 		return AssignmentView{}, err
 	}

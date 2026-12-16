@@ -99,7 +99,7 @@ type fakeRefresh struct {
 	apply func()
 }
 
-func (f *fakeRefresh) RefreshCorrelations(context.Context, tenant.ID, inventory.Ref) (time.Time, error) {
+func (f *fakeRefresh) RefreshCorrelations(context.Context, tenant.ID, inventory.Ref, authority.Pins) (time.Time, error) {
 	f.calls++
 	if f.apply != nil {
 		f.apply()

@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
-	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
@@ -103,7 +102,8 @@ func (r *Runner) reconcileOne(ctx context.Context, t tenant.ID, tx txFunc, c *cl
 	case !ok:
 		return nil
 	}
-	obs, err := c.act.(Observer).Observe(authority.WithTenant(ctx, c.op.Tenant.String()), c.op.Pins, c.plan, c.claimedAt)
+	pin := r.pinFromOp(c.op, c.d)
+	obs, err := c.act.(Observer).Observe(pin.StepCtx(ctx), pin.Pins(), c.plan, c.claimedAt)
 	if err != nil {
 		return nil // unreadable: the new lease lapses and the next pass tries again
 	}
@@ -137,7 +137,7 @@ func (r *Runner) Verify(ctx context.Context, t tenant.ID, tx txFunc, opID string
 		if !ok {
 			return fmt.Errorf("%w: %q", ErrUnknown, op.Action)
 		}
-		rows, err := q.Query(ctx, `SELECT item_no, step_no, attempt, plan, connection_id, COALESCE(dc_host, ''), credential, credential_id
+		rows, err := q.Query(ctx, `SELECT item_no, step_no, attempt, plan, connection_id, COALESCE(dc_host, ''), credential, credential_id, outcome
 FROM public.operation_steps WHERE tenant_id = $1::uuid AND operation_id = $2::uuid AND state = 'applied' ORDER BY item_no, step_no`, t.String(), opID)
 		if err != nil {
 			return err
@@ -145,13 +145,16 @@ FROM public.operation_steps WHERE tenant_id = $1::uuid AND operation_id = $2::uu
 		defer rows.Close()
 		for rows.Next() {
 			c := &claimed{op: op, act: act, d: act.Describe()}
-			var plan []byte
+			var plan, outcome []byte
 			c.key.Operation = step.OperationID(opID)
-			if err := rows.Scan(&c.key.Item, &c.key.Step, &c.attempt, &plan, &c.conn, &c.dc, &c.cred, &c.credentialID); err != nil {
+			if err := rows.Scan(&c.key.Item, &c.key.Step, &c.attempt, &plan, &c.conn, &c.dc, &c.cred, &c.credentialID, &outcome); err != nil {
 				return err
 			}
 			if err := json.Unmarshal(plan, &c.plan); err != nil {
 				return fmt.Errorf("operation: corrupt plan: %w", err)
+			}
+			if c.stored, err = decodeStoredOutcome(outcome); err != nil {
+				return err
 			}
 			ps = append(ps, c)
 		}
@@ -178,12 +181,14 @@ func (r *Runner) verifyApplied(ctx context.Context, t tenant.ID, tx txFunc, c *c
 	if err != nil {
 		return err
 	}
-	v, verr := c.act.Verify(authority.WithTenant(ctx, c.op.Tenant.String()), stp, c.plan, Outcome{})
+	v, verr := c.act.Verify(r.pinFromOp(c.op, c.d).StepCtx(ctx), stp, c.plan, c.stored)
+	v.Reason = cleanReason(v.Reason)
 	revoke()
 	if errors.Is(verr, ErrDeferVerify) {
 		return nil
 	}
 	to, reason := StepVerified, ""
+	var rep *tier0Report // the Action's own finding (ADR-0005 rule 7)
 	switch {
 	case verr != nil:
 		to, reason = StepVerifyFailed, "verify_error"
@@ -192,9 +197,12 @@ func (r *Runner) verifyApplied(ctx context.Context, t tenant.ID, tx txFunc, c *c
 		if reason == "" {
 			reason = "verify_failed"
 		}
+		if reason == ReasonTier0AfterWrite {
+			rep = &tier0Report{findings: v.Tier0, source: Tier0SourceAction, dc: c.op.Pins[c.plan.Target.NC]}
+		}
 	}
 	recorded := false
-	err = tx(context.WithoutCancel(ctx), func(ctx context.Context, q store.Tx) error {
+	err = r.alerted(context.WithoutCancel(ctx), t, tx, func(ctx context.Context, q store.Tx, raise raiser) error {
 		recorded = false
 		ok, err := recordStep(ctx, q, t, c.key, c.attempt, StepApplied, to, reason, false, nil)
 		if err != nil || !ok {
@@ -212,35 +220,34 @@ func (r *Runner) verifyApplied(ctx context.Context, t tenant.ID, tx txFunc, c *c
 		if reason != "" {
 			ev.Reason = reason
 		}
+		ev.Details = mergeDetails(ev.Details, rep.details(c))
 		if err := r.emit(ctx, q, ev); err != nil {
 			return err
 		}
 		if reason == ReasonTier0AfterWrite {
-			if err := r.cancelOnTier0(ctx, q, t, c, false); err != nil {
+			if err := r.cancelOnTier0(ctx, q, t, c, rep, false, raise); err != nil {
 				return err
 			}
 		}
 		return r.settle(ctx, q, t, string(c.key.Operation))
 	})
-	if err == nil && recorded && reason == ReasonTier0AfterWrite {
-		r.tier0Alert(context.WithoutCancel(ctx), c, nil)
-	}
 	if err == nil && !recorded && reason == ReasonTier0AfterWrite {
 		// Not the owner any more: state is untouched, but the signal is still acted on.
-		return r.tier0Superseded(context.WithoutCancel(ctx), t, tx, c, nil)
+		return r.tier0Superseded(context.WithoutCancel(ctx), t, tx, c, rep)
 	}
 	return err
 }
 
 // Sweep is the backstop for everything a lost job or a crash can leave behind, for one tenant:
 // operations that stopped making progress are re-driven, a finished operation that was never settled is
-// settled, lapsed claims are reconciled, deferred read-backs are re-queued, stale plans are abandoned
-// and expired secrets are deleted. It is the body of operation.sweep, and every action is idempotent.
+// settled, lapsed claims are reconciled, deferred read-backs are re-queued, stale plans are abandoned,
+// plans past their planning deadline are queued for failing, old idempotency fingerprints are nulled, and expired secrets are deleted. It is the body of operation.sweep, and every action is idempotent.
 func (r *Runner) Sweep(ctx context.Context, t tenant.ID, tx txFunc) error {
 	if _, err := r.Reconcile(ctx, t, tx, 50); err != nil {
 		return err
 	}
-	return tx(ctx, func(ctx context.Context, q store.Tx) error {
+	var stuck []planExpireArgs
+	if err := tx(ctx, func(ctx context.Context, q store.Tx) error {
 		// Settle running operations with nothing in flight (the terminal detection of a lost recording).
 		ids, err := scanIDs(q.Query(ctx, `SELECT id::text FROM public.operations WHERE tenant_id = $1::uuid AND state IN ('running', 'cancelling')
 AND NOT EXISTS (SELECT 1 FROM public.operation_items i WHERE i.tenant_id = operations.tenant_id AND i.operation_id = operations.id AND i.state = 'running')`, t.String()))
@@ -272,6 +279,10 @@ AND NOT EXISTS (SELECT 1 FROM public.operation_steps s WHERE s.tenant_id = o.ten
 		}
 		// Re-drive chunked plans whose plan jobs were lost: enqueue the chunks not yet recorded.
 		if err := r.redrivePlanning(ctx, q, t); err != nil {
+			return err
+		}
+		// Inline plans past their deadline.
+		if stuck, err = r.sweepStalePlanning(ctx, q, t); err != nil {
 			return err
 		}
 		// Deferred read-backs.
@@ -313,7 +324,11 @@ AND updated_at < now() - $2 * interval '1 millisecond'`, t.String(), r.cfg.Aband
 SELECT 1 FROM public.operations o WHERE o.tenant_id = s.tenant_id AND o.id = s.operation_id
 AND o.state IN ('no_change', 'plan_failed', 'rejected', 'succeeded', 'partially_succeeded', 'failed', 'cancelled')))`, t.String())
 		return err
-	})
+	}); err != nil {
+		return err
+	}
+	// After the shared commit, one transaction per stuck row: none of them can roll the sweep back.
+	return errors.Join(r.reportStuckPlans(ctx, t, tx, stuck), purgeIdemFp(ctx, t, tx, idemFpSweepBatches))
 }
 
 // scanIDs reads the first column of every row as text; the caller passes the constant query's result.

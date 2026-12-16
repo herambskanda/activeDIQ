@@ -758,9 +758,12 @@ func (h *Handlers) RunReportScheduleNow(ctx context.Context, in api.RunReportSch
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		var rid string
-		_ = sd.DB.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
+		if err := sd.DB.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
 			return tx.QueryRow(ctx, `SELECT COALESCE(run_id::text, '') FROM public.report_schedule_fires WHERE id = $1::uuid`, fid).Scan(&rid)
-		})
+		}); err != nil {
+			// The poll goes on until the deadline; the caller still gets the "queued" answer.
+			h.log().Warn("reports: run-now could not read the schedule fire", "fire", fid, "err", err)
+		}
 		if rid != "" {
 			id, err := run.ParseID(rid)
 			if err != nil {
