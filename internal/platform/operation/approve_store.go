@@ -62,6 +62,9 @@ func (r *Runner) approveStore(ctx context.Context, t tenant.ID, opID, planHash, 
 	case planHash == "" || planHash != op.PlanHash:
 		return Result{}, ErrStalePlanHash
 	}
+	if err := refuseUnclaimedITSM(op); err != nil {
+		return Result{}, err
+	}
 	act, d, err := r.storeAction(op.Action)
 	if err != nil {
 		return Result{}, err

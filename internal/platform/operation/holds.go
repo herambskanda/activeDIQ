@@ -24,6 +24,8 @@ const (
 	HoldStepUp         HoldReason = "step_up"
 	HoldUndoNeededAppr HoldReason = "undo_needed_approval"
 	HoldGate           HoldReason = "gate"
+	// HoldITSMOrigin holds every ITSM-originated write no gate definition claimed (K8).
+	HoldITSMOrigin HoldReason = "itsm_origin"
 )
 
 // PermApprove is the permission the kernel's single approval requires over every item (rule 8).
@@ -39,10 +41,12 @@ const (
 	OriginReport     = "report_results"
 	OriginUndo       = "undo"
 	OriginMigration  = "migration"
+	OriginITSM       = "itsm"
 )
 
 var validOrigins = map[string]bool{OriginConsole: true, OriginAPI: true, OriginCSV: true, OriginWorkflow: true,
-	OriginAutomation: true, OriginReport: true, OriginUndo: true, OriginMigration: true}
+	OriginAutomation: true, OriginReport: true, OriginUndo: true, OriginMigration: true,
+	OriginITSM: true}
 
 // Settings are the tenant settings the kernel's hold rules read.
 type Settings interface {
@@ -72,10 +76,12 @@ func kernelHold(in holdInput) HoldReason {
 		return HoldUndoNeededAppr
 	case !in.req.FreshStepUp && !canStepUp(chain) && in.d.NeedsStepUp(in.input):
 		return HoldStepUp
-	case in.req.MaxObjects > 0 && in.items > in.req.MaxObjects && in.req.Origin == OriginAutomation:
+	case in.req.MaxObjects > 0 && in.items > in.req.MaxObjects && (in.req.Origin == OriginAutomation || in.req.Origin == OriginITSM):
 		return HoldBlastRadius
 	case in.worst == Irreversible && in.irrevSetting:
 		return HoldIrreversible
+	case in.req.Origin == OriginITSM: // last: any other kernel reason keeps its own rules
+		return HoldITSMOrigin
 	}
 	return HoldNone
 }

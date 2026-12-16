@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 // GateID names a registered approval gate.
@@ -41,6 +42,12 @@ type PlanSummary struct {
 	HoldReason HoldReason
 	Origin     string
 	Requester  authority.Principal
+	// Tenant, Operation and Chain (requester and delegates) identify what is being routed; Plan pages
+	// every item of it, where Steps may be a sample.
+	Tenant    tenant.ID
+	Operation string
+	Chain     authority.Chain
+	Plan      PlanItems
 }
 
 // Gate is the approval gate (EP-4, rule 8).

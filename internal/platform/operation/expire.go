@@ -76,9 +76,6 @@ type ExpireCall struct {
 	Connection string
 }
 
-// expireOriginITSM is the Origin a source expiry accepts (K8 adds the exported OriginITSM).
-const expireOriginITSM = "itsm"
-
 // checkExpire applies the K5 rules before any write: a known reason; a request_ref that is present
 // and equal to the operation's (an operation with no request_ref is never expired here); the
 // operation awaits approval; and for the source reasons Origin is itsm, the external_ref connection
@@ -95,7 +92,7 @@ func checkExpire(c ExpireCall, f ExpireFacts) (ExpireActor, error) {
 		return "", ErrExpireNotAwait
 	}
 	if c.Reason.isSource() {
-		if f.Origin != expireOriginITSM || f.Queued || c.Connection == "" || c.Connection != f.ExternalConnection {
+		if f.Origin != OriginITSM || f.Queued || c.Connection == "" || c.Connection != f.ExternalConnection {
 			return "", ErrExpireSource
 		}
 	}

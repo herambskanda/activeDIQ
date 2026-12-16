@@ -414,9 +414,7 @@ func (u *run) exec(ctx context.Context) (Result, error) {
 			// Without a persisted plan there is nothing for an approval to release (rule 8).
 			return Result{}, u.failed("held", ErrHeld)
 		}
-		if hold == HoldNone {
-			hold = HoldGate
-		}
+		hold = recordedHold(hold, route)
 		if err := u.persistHeld(ctx, steps, hold, route.Ref); err != nil {
 			return Result{}, err
 		}
@@ -493,9 +491,12 @@ func (u *run) routeOf(ctx context.Context, steps []StepPlan) (HoldReason, Route,
 			}
 		}
 		hold = kernelHold(holdInput{d: u.d, req: u.req, items: len(steps), worst: worst(steps), irrevSetting: irrev})
+	} else if u.req.Origin == OriginITSM {
+		hold = HoldITSMOrigin // never applied directly: without a persisted plan this is ErrHeld
 	}
 	route, err := u.r.cfg.Gate.Route(ctx, PlanSummary{Action: u.d, Steps: steps, PlanHash: u.planHash,
-		Irreversible: worst(steps) == Irreversible, HoldReason: hold, Origin: u.req.Origin, Requester: u.req.Actor.Requester})
+		Irreversible: worst(steps) == Irreversible, HoldReason: hold, Origin: u.req.Origin, Requester: u.req.Actor.Requester,
+		Items: len(steps), Tenant: u.req.Tenant, Operation: string(u.req.Operation), Chain: u.req.Actor, Plan: plannedItems(steps)})
 	if err != nil {
 		return HoldNone, Route{}, err
 	}

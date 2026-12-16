@@ -730,7 +730,8 @@ func (r *Runner) route(ctx context.Context, t tenant.ID, opID string) (Submissio
 		FreshStepUp: op.StepUpFresh, UndoNeededApproval: op.Hold == HoldUndoNeededAppr}, items: sum.Items,
 		worst: sum.Worst, irrevSetting: irrev})
 	route, gerr := r.cfg.Gate.Route(ctx, PlanSummary{Action: d, Steps: sum.Sample, Items: sum.Items, StepsTruncated: sum.Truncated, PlanHash: op.PlanHash,
-		Irreversible: sum.Worst == Irreversible, HoldReason: hold, Origin: op.Origin, Requester: op.Chain.Requester})
+		Irreversible: sum.Worst == Irreversible, HoldReason: hold, Origin: op.Origin, Requester: op.Chain.Requester,
+		Tenant: t, Operation: opID, Chain: op.Chain, Plan: storedItems{db: r.cfg.DB, t: t, op: opID}})
 	if gerr != nil || (route.Kind != RouteAllow && route.Kind != RouteHold && route.Kind != RouteDeny) {
 		return sub, errors.Join(ErrGate, gerr, r.recordGateError(ctx, t, op))
 	}
@@ -762,10 +763,7 @@ func (r *Runner) route(ctx context.Context, t tenant.ID, opID string) (Submissio
 			sub.State = OpApproved
 			return setOperationState(ctx, tx, t, opID, OpPlanned, OpApproved)
 		case hold != HoldNone || route.Kind == RouteHold:
-			reason := hold
-			if reason == HoldNone {
-				reason = HoldGate
-			}
+			reason := recordedHold(hold, route)
 			sub.State, sub.Hold = OpAwaitingApproval, reason
 			if _, err := tx.Exec(ctx, `UPDATE public.operations SET hold_reason = $3, request_ref = NULLIF($4, '')
 WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, string(reason), route.Ref); err != nil {
@@ -774,7 +772,15 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, string(reason),
 			if err := setOperationState(ctx, tx, t, opID, OpPlanned, OpAwaitingApproval); err != nil {
 				return err
 			}
-			return r.emit(ctx, tx, ev(KindOperationHeld, audit.Success, string(reason), "hold_reason", string(reason)))
+			if err := r.onHeld(ctx, tx, HeldOperation{Tenant: t, Operation: opID, Action: cur.Action, PlanHash: cur.PlanHash,
+				Hold: reason, Origin: cur.Origin, Chain: cur.Chain}, route.Ref); err != nil {
+				return err
+			}
+			kv := []any{"hold_reason", string(reason)}
+			if hold == HoldITSMOrigin {
+				kv = append(kv, "kernel_class", string(hold))
+			}
+			return r.emit(ctx, tx, ev(KindOperationHeld, audit.Success, string(reason), kv...))
 		}
 		sub.State = OpApproved
 		return setOperationState(ctx, tx, t, opID, OpPlanned, OpApproved)

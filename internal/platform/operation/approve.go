@@ -149,6 +149,9 @@ func (r *Runner) approve(ctx context.Context, t tenant.ID, opID, planHash, viaRe
 	if planHash == "" || planHash != op.PlanHash {
 		return Submission{}, ErrStalePlanHash
 	}
+	if err := refuseUnclaimedITSM(op); err != nil {
+		return Submission{}, err
+	}
 	act, _ := r.cfg.Registry.Lookup(op.Action)
 	d := act.Describe()
 	if err := r.checkApprover(ctx, op, ap, d.NeedsStepUp(Input(op.Input)) || sum.Worst == Irreversible); err != nil {
