@@ -121,6 +121,8 @@ paths:
           $ref: shared/problems.yaml#/components/responses/RateLimited
         "500":
           $ref: shared/problems.yaml#/components/responses/Internal
+        "501":
+          $ref: shared/problems.yaml#/components/responses/NotImplemented
   /requests:
     get:
       tags: [workflow]
@@ -384,6 +386,8 @@ paths:
           $ref: shared/problems.yaml#/components/responses/RateLimited
         "500":
           $ref: shared/problems.yaml#/components/responses/Internal
+        "501":
+          $ref: shared/problems.yaml#/components/responses/NotImplemented
   /requests/{requestId}/reject:
     post:
       tags: [workflow]
@@ -445,6 +449,8 @@ paths:
           $ref: shared/problems.yaml#/components/responses/RateLimited
         "500":
           $ref: shared/problems.yaml#/components/responses/Internal
+        "501":
+          $ref: shared/problems.yaml#/components/responses/NotImplemented
   /requests/{requestId}/withdraw:
     post:
       tags: [workflow]
@@ -498,6 +504,8 @@ paths:
           $ref: shared/problems.yaml#/components/responses/RateLimited
         "500":
           $ref: shared/problems.yaml#/components/responses/Internal
+        "501":
+          $ref: shared/problems.yaml#/components/responses/NotImplemented
   /requests/{requestId}/resubmit:
     post:
       tags: [workflow]
@@ -546,6 +554,8 @@ paths:
           $ref: shared/problems.yaml#/components/responses/RateLimited
         "500":
           $ref: shared/problems.yaml#/components/responses/Internal
+        "501":
+          $ref: shared/problems.yaml#/components/responses/NotImplemented
   /requests/{requestId}/retry-failed-items:
     post:
       tags: [workflow]
@@ -594,6 +604,8 @@ paths:
           $ref: shared/problems.yaml#/components/responses/RateLimited
         "500":
           $ref: shared/problems.yaml#/components/responses/Internal
+        "501":
+          $ref: shared/problems.yaml#/components/responses/NotImplemented
 components:
   parameters:
     RequestId:
