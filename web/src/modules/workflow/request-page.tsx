@@ -13,7 +13,13 @@ import {
   Table,
 } from "../../ds/components";
 import { useWorkflowApi } from "./api-context";
-import { DecisionPanel, type DecisionNote, noteBanner } from "./decision-panel";
+import {
+  DecisionButtons,
+  DecisionPanel,
+  type DecisionNote,
+  noteBanner,
+  useDecision,
+} from "./decision-panel";
 import { FailurePanel } from "./failure-panel";
 import { t } from "./messages";
 import { requestPath, REQUESTS_PATH } from "./paths";
@@ -101,7 +107,7 @@ function RequestView({
   readonly crumbs: { label: string; to?: string }[];
 }) {
   const r = d.request;
-  const decided = r.canDecide;
+  const decision = useDecision(d, setNote, reload);
   return (
     <div className="diq-page">
       <Breadcrumb label={t("crumbsLabel")} items={crumbs} />
@@ -112,7 +118,10 @@ function RequestView({
             {t("raisedBy", { at: formatDateTime(r.submittedAt), by: r.requester.displayName })}
           </p>
         </div>
-        <Actions detail={d} reload={reload} />
+        <div>
+          {r.canDecide && <DecisionButtons decision={decision} />}
+          <Actions detail={d} reload={reload} />
+        </div>
       </header>
       <div className="wf-chips">
         <StateChip state={r.state} outcome={d.outcome} />
@@ -133,8 +142,8 @@ function RequestView({
           <ObjectsCard detail={d} />
         </div>
         <div className="wf-stack wf-stack--side">
-          {decided && <DecisionPanel detail={d} onNote={setNote} onDecided={reload} />}
-          {!decided && isOpen(r.state) && r.canWithdraw && (
+          {r.canDecide && <DecisionPanel decision={decision} />}
+          {!r.canDecide && isOpen(r.state) && r.canWithdraw && (
             <section className="wf-card">
               <h2>{t("waitingTitle")}</h2>
               <p>{t("waitingBody")}</p>

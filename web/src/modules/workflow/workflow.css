@@ -125,6 +125,9 @@
   gap: var(--diq-space-2);
   margin-top: var(--diq-space-3);
 }
+.wf-actions--head {
+  margin-top: 0;
+}
 .wf-timeline {
   display: flex;
   flex-direction: column;

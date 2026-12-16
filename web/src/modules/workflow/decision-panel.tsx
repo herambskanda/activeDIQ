@@ -78,30 +78,28 @@ const noteOf = (e: WorkflowError): DecisionNote => {
   }
 };
 
+type Verdict = "approve" | "reject";
+
 /**
- * Approve or Reject. Offered only when the server said the viewer can decide. A reason is required
- * on Reject only (FR-14). When the server asks for a fresh second factor, an authenticator-code
- * field appears inline and the pending decision is confirmed with it.
+ * The state of one Approve or Reject decision, shared by the buttons in the page header and the
+ * reason and code fields beside the plan. A reason is required on Reject only (FR-14). When the
+ * server asks for a fresh second factor, the pending decision is confirmed with an authenticator code.
  */
-export function DecisionPanel({
-  detail,
-  onNote,
-  onDecided,
-}: {
-  readonly detail: RequestDetail;
-  readonly onNote: (n: DecisionNote | null) => void;
-  readonly onDecided: () => void;
-}) {
+export function useDecision(
+  detail: RequestDetail,
+  onNote: (n: DecisionNote | null) => void,
+  onDecided: () => void,
+) {
   const api = useWorkflowApi();
   const [reason, setReason] = useState("");
   const [reasonError, setReasonError] = useState("");
-  const [pending, setPending] = useState<"approve" | "reject" | null>(null);
+  const [pending, setPending] = useState<Verdict | null>(null);
   const [code, setCode] = useState("");
   const [codeError, setCodeError] = useState("");
   const [busy, setBusy] = useState(false);
   const reasonId = useId();
 
-  async function submit(decision: "approve" | "reject", withCode: boolean) {
+  async function submit(decision: Verdict, withCode: boolean) {
     if (decision === "reject" && reason.trim() === "") {
       setReasonError(t("reasonRequired"));
       document.getElementById(reasonId)?.focus();
@@ -139,6 +137,58 @@ export function DecisionPanel({
       setBusy(false);
     }
   }
+
+  return {
+    reason,
+    setReason,
+    reasonError,
+    reasonId,
+    pending,
+    cancel: () => setPending(null),
+    code,
+    setCode,
+    codeError,
+    busy,
+    submit,
+  };
+}
+
+export type Decision = ReturnType<typeof useDecision>;
+
+/**
+ * Approve and Reject, in the page header. Rendered only when the server said the viewer can decide;
+ * while an authenticator code is asked for, the code form's own buttons replace them.
+ */
+export function DecisionButtons({ decision }: { readonly decision: Decision }) {
+  const { pending, busy, submit } = decision;
+  if (pending !== null) return null;
+  return (
+    <div className="wf-actions wf-actions--head">
+      <Button variant="primary" loading={busy} onClick={() => void submit("approve", false)}>
+        {t("approveButton")}
+      </Button>
+      <Button loading={busy} onClick={() => void submit("reject", false)}>
+        {t("rejectButton")}
+      </Button>
+    </div>
+  );
+}
+
+/** The reason field and, when the server wants step-up, the authenticator code. */
+export function DecisionPanel({ decision }: { readonly decision: Decision }) {
+  const {
+    reason,
+    setReason,
+    reasonError,
+    reasonId,
+    pending,
+    cancel,
+    code,
+    setCode,
+    codeError,
+    busy,
+    submit,
+  } = decision;
 
   return (
     <section className="wf-card" aria-labelledby={`${reasonId}-h`}>
@@ -192,19 +242,9 @@ export function DecisionPanel({
             <Button type="submit" variant="primary" loading={busy}>
               {pending === "approve" ? t("confirmApprove") : t("confirmReject")}
             </Button>
-            <Button onClick={() => setPending(null)}>{t("cancel")}</Button>
+            <Button onClick={cancel}>{t("cancel")}</Button>
           </div>
         </form>
-      )}
-      {pending === null && (
-        <div className="wf-actions">
-          <Button variant="primary" loading={busy} onClick={() => void submit("approve", false)}>
-            {t("approveButton")}
-          </Button>
-          <Button loading={busy} onClick={() => void submit("reject", false)}>
-            {t("rejectButton")}
-          </Button>
-        </div>
       )}
       <span className="diq-sr-only" role="status">
         {busy ? t("working") : ""}
