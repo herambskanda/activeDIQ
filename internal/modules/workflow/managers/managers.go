@@ -106,9 +106,9 @@ type Request struct {
 	ITSM                      bool
 	// Barred are further directory objects that are the requester for this purpose and never
 	// approve: a ticket's opened-by and requested-for identities (FR-09, FR-20).
-	Barred []Ref
-	Items                     []Item
-	Fallback                  []Account
+	Barred   []Ref
+	Items    []Item
+	Fallback []Account
 }
 
 // Assignment is who may decide one item and why. It is recorded on the Request (DM-64.I2).

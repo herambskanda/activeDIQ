@@ -94,15 +94,22 @@ func Decide(ctx context.Context, tx dbstore.Tx, v requests.Viewer, n NewDecision
 		return Recorded{}, ErrNotAssignee
 	}
 	const ins = `INSERT INTO public.workflow_approval_decisions
-  (tenant_id, id, request_id, stage, decider, decision, plan_hash, comment)
-  VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''))
+  (tenant_id, id, request_id, stage, decider, decision, plan_hash)
+  VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, NULLIF($7, ''))
   ON CONFLICT DO NOTHING`
-	tag, err := tx.Exec(ctx, ins, v.Tenant, n.ID, req.ID, req.Stage, v.Principal, string(n.Decision), n.PlanHash, comment)
+	tag, err := tx.Exec(ctx, ins, v.Tenant, n.ID, req.ID, req.Stage, v.Principal, string(n.Decision), n.PlanHash)
 	if err != nil {
 		return Recorded{}, fmt.Errorf("workflow store: record decision: %w", err)
 	}
 	if tag.RowsAffected() != 1 {
 		return Recorded{}, ErrAlreadyDecided
+	}
+	if comment != "" {
+		const insComment = `INSERT INTO public.workflow_decision_comments (tenant_id, decision_id, comment)
+  VALUES ($1::uuid, $2::uuid, $3)`
+		if _, err := tx.Exec(ctx, insComment, v.Tenant, n.ID, comment); err != nil {
+			return Recorded{}, fmt.Errorf("workflow store: record comment: %w", err)
+		}
 	}
 	stage, err := stageDecisions(ctx, tx, v.Tenant, req.ID, req.Stage, n.PlanHash)
 	if err != nil {
@@ -187,11 +194,11 @@ func collectDecisions(rows rowSet, qerr error) ([]Decision, error) {
 	return out, nil
 }
 
-// EraseComments blanks the free-text comments of one decider's decisions (X11, erasure of personal
-// data). It is the only update the decision table allows and changes no other column.
+// EraseComments deletes the free-text comments of one decider's decisions (X11, erasure of personal
+// data). The comments live beside the decisions, which are append-only and stay as recorded.
 func EraseComments(ctx context.Context, tx dbstore.Tx, tenant, decider string) (int64, error) {
-	const q = `UPDATE public.workflow_approval_decisions SET comment = NULL
-  WHERE tenant_id = $1::uuid AND decider = $2 AND comment IS NOT NULL`
+	const q = `DELETE FROM public.workflow_decision_comments c USING public.workflow_approval_decisions d
+  WHERE c.tenant_id = $1::uuid AND d.tenant_id = c.tenant_id AND d.id = c.decision_id AND d.decider = $2`
 	tag, err := tx.Exec(ctx, q, tenant, decider)
 	if err != nil {
 		return 0, fmt.Errorf("workflow store: erase comments: %w", err)

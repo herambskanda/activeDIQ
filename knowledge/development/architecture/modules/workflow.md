@@ -35,7 +35,9 @@ Names only; the migration numbers are taken at landing (next free number, not be
 | Table | Entity (DM-nn) | Migration | Partitioned | Retention |
 | --- | --- | --- | --- | --- |
 | `workflow_requests` | DM-65 | `NNNN_workflow_requests.sql` (S1) | no | audit retention (X10); a withdrawal is a state change, never a delete |
-| `workflow_approval_decisions` | DM-66 | same | no | append-only; the comment is erasable under X11, the row is not |
+| `workflow_approval_decisions` | DM-66 | same | no | append-only, no update or delete for the runtime role |
+| `workflow_decision_comments` | DM-66 side record | same | no | a decision's free-text comment; erased by deleting the row (X11) |
+| `workflow_definitions` | DM-64 | `NNNN_workflow_definitions.sql` (S2) | no | published versions are immutable and never deleted |
 | `workflow_settings` | module-owned, one row per tenant | same | no | life of the tenant; carries the last-change columns (direction, actor chain, time, drained count) |
 
 Every table has `tenant_id`, `ENABLE` and `FORCE ROW LEVEL SECURITY`, a tenant policy and a tenancy-harness test.

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 type rec struct {
@@ -25,7 +27,7 @@ func (r *rec) FreshSession(context.Context, Actor) error {
 	r.calls = append(r.calls, "stepup")
 	return r.step
 }
-func (r *rec) Begin(context.Context, string) (Tx, error) {
+func (r *rec) Begin(context.Context, tenant.ID) (Tx, error) {
 	r.calls = append(r.calls, "begin")
 	return r, r.fail["begin"]
 }
@@ -86,7 +88,7 @@ func TestSetWorkflowEnabled(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			r := tc.r
-			res, err := SetWorkflowEnabled(context.Background(), Deps{Auth: &r, StepUp: &r, Store: &r}, Actor{Tenant: "t", Principal: "p"}, tc.want)
+			res, err := SetWorkflowEnabled(context.Background(), Deps{Auth: &r, StepUp: &r, Store: &r}, Actor{Principal: "p"}, tc.want)
 			if !errors.Is(err, tc.wantErr) || (tc.wantErr == nil && err != nil) {
 				t.Fatalf("err = %v, want %v", err, tc.wantErr)
 			}
@@ -102,10 +104,10 @@ func TestSetWorkflowEnabled(t *testing.T) {
 
 func TestAuditEventCarriesDirectionAndDrain(t *testing.T) {
 	r := &rec{admin: true, cur: true, drain: 2}
-	if _, err := SetWorkflowEnabled(context.Background(), Deps{Auth: r, StepUp: r, Store: r}, Actor{Tenant: "t", Principal: "p"}, false); err != nil {
+	if _, err := SetWorkflowEnabled(context.Background(), Deps{Auth: r, StepUp: r, Store: r}, Actor{Principal: "p"}, false); err != nil {
 		t.Fatal(err)
 	}
-	want := Event{Kind: "workflow.settings.changed", Actor: Actor{Tenant: "t", Principal: "p"}, From: true, To: false, Drained: 2}
+	want := Event{Kind: "workflow.settings.changed", Actor: Actor{Principal: "p"}, From: true, To: false, Drained: 2}
 	if r.ev == nil || *r.ev != want {
 		t.Fatalf("event = %+v, want %+v", r.ev, want)
 	}

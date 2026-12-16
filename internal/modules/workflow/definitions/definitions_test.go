@@ -19,6 +19,7 @@ type env struct {
 }
 
 func (e env) KnownAction(_ context.Context, id string) (bool, error) { return id != "nope", e.err }
+
 // Scope, Role and Group know everything but "gone", and fold to lower case.
 func (e env) Scope(_ context.Context, s Scope) (Scope, bool, error) {
 	s.Object = strings.ToLower(s.Object)

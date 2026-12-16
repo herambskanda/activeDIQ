@@ -81,15 +81,11 @@ var errRolledBack = errors.New("workflow settings: rolled back")
 // Begin opens the one transaction of a change. The database layer runs a transaction as a callback, so
 // the callback runs on its own goroutine and parks until Commit or Rollback; the caller's deferred
 // Rollback (settings.SetWorkflowEnabled) guarantees it never leaks.
-func (s SettingsStore) Begin(ctx context.Context, tenantID string) (settings.Tx, error) {
+func (s SettingsStore) Begin(ctx context.Context, tid tenant.ID) (settings.Tx, error) {
 	if s.DB == nil || s.Expire == nil || s.Audit == nil {
 		return nil, errors.New("workflow settings: store is not wired")
 	}
-	tid, err := tenant.Parse(tenantID)
-	if err != nil {
-		return nil, fmt.Errorf("workflow settings: tenant: %w", err)
-	}
-	b := &bridge{s: s, tenant: tenantID, ready: make(chan dbstore.Tx), finish: make(chan error), result: make(chan error, 1)}
+	b := &bridge{s: s, tenant: tid.String(), ready: make(chan dbstore.Tx), finish: make(chan error), result: make(chan error, 1)}
 	go func() {
 		b.result <- s.DB.WithTenant(ctx, tid, func(_ context.Context, tx dbstore.Tx) error {
 			b.ready <- tx

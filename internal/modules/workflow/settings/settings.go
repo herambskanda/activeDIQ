@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 // DrainReason is the ExpireRequest reason used for every open Request when the switch goes off.
@@ -23,7 +25,7 @@ var (
 
 // Actor is the real human behind the call (never a token or automation principal).
 type Actor struct {
-	Tenant    string
+	Tenant    tenant.ID
 	Principal string
 	Session   string
 }
@@ -42,7 +44,7 @@ type StepUp interface {
 
 // Store opens the one transaction of a change.
 type Store interface {
-	Begin(ctx context.Context, tenant string) (Tx, error)
+	Begin(ctx context.Context, tid tenant.ID) (Tx, error)
 }
 
 // Tx is one transaction. Rollback after Commit is a no-op.

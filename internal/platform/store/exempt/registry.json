@@ -374,6 +374,10 @@
   ],
   "platformJobs": [],
   "probeValues": [
+    {"column": "public.workflow_requests.state", "value": "submitted", "reason": "CHECK: state is one of the Request states; the probe row is a submitted Request with no outcome or end reason."},
+    {"column": "public.workflow_approval_decisions.decision", "value": "approve", "reason": "CHECK: decision is approve, reject, reassign or pass; the probe row is an approval."},
+    {"column": "public.workflow_definitions.state", "value": "draft", "reason": "CHECK: state is draft, published or archived, and only a draft has no publish or archive time; the probe row is a draft."},
+    {"column": "public.workflow_definitions.version", "value": "0", "reason": "CHECK: a draft is version 0; the probe row is a draft."},
     {
       "column": "public.sync_settings.incremental_interval_seconds",
       "value": "300",

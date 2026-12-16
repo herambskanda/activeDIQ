@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/skenzeriq/activediq/internal/modules/workflow/requests"
 	"github.com/skenzeriq/activediq/internal/modules/workflow/settings"
@@ -88,7 +89,7 @@ func (e *env) setSwitch(tid tenant.ID, on bool) settings.Result {
 	e.t.Helper()
 	res, err := settings.SetWorkflowEnabled(context.Background(),
 		settings.Deps{Auth: allow{}, StepUp: allow{}, Store: e.settingsStore()},
-		settings.Actor{Tenant: tid.String(), Principal: "admin-1", Session: "s1"}, on)
+		settings.Actor{Tenant: tid, Principal: "admin-1", Session: "s1"}, on)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -456,7 +457,7 @@ func TestSetWorkflowEnabledDrainsAndRollsBack(t *testing.T) {
 		bad := e.settingsStore()
 		bad.Audit = func(context.Context, dbstore.Tx, settings.Event) error { return errors.New("audit down") }
 		_, err := settings.SetWorkflowEnabled(context.Background(), settings.Deps{Auth: allow{}, StepUp: allow{}, Store: bad},
-			settings.Actor{Tenant: e.a.String(), Principal: "admin-1"}, false)
+			settings.Actor{Tenant: e.a, Principal: "admin-1"}, false)
 		if err == nil {
 			t.Fatal("audit failure must fail the change")
 		}
@@ -493,8 +494,49 @@ func TestSetWorkflowEnabledDrainsAndRollsBack(t *testing.T) {
 	})
 }
 
-// Decisions are append-only for the runtime role: no delete, no update but the comment, and the comment
-// erasure changes nothing else.
+// Decide takes the switch row before the Request row, the order a switch-off takes them in: while the
+// switch is held, a decision waits on it with the Request still free.
+func TestDecideLocksTheSwitchBeforeTheRequest(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		e.setSwitch(e.a, true)
+		id := e.request(e.a, "req", "a1")
+		decision := tenanttest.NewID(t).String()
+		done := make(chan error, 1)
+		e.must(e.a, func(ctx context.Context, tx dbstore.Tx) error {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM public.workflow_settings FOR UPDATE`); err != nil {
+				return err
+			}
+			go func() {
+				done <- e.in(e.a, func(ctx context.Context, tx dbstore.Tx) error {
+					_, err := Decide(ctx, tx, viewer(e.a, "a1", false),
+						NewDecision{ID: decision, RequestID: id, Decision: requests.DecisionApprove, PlanHash: fmt.Sprintf("%064x", 1)})
+					return err
+				})
+			}()
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				var waiting int
+				if err := tx.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waiting); err != nil {
+					return err
+				}
+				if waiting > 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					return errors.New("the decision never waited on the switch")
+				}
+			}
+			_, err := tx.Exec(ctx, `SELECT 1 FROM public.workflow_requests WHERE id = $1::uuid FOR UPDATE NOWAIT`, id)
+			return err
+		})
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// Decisions are append-only for the runtime role: no delete and no update. Comment erasure removes the
+// comment and leaves the decision.
 func TestDecisionsAreAppendOnly(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
@@ -507,6 +549,7 @@ func TestDecisionsAreAppendOnly(t *testing.T) {
 		})
 		for name, sql := range map[string]string{
 			"delete":      `DELETE FROM public.workflow_approval_decisions`,
+			"comment":     `UPDATE public.workflow_decision_comments SET comment = 'changed'`,
 			"flip":        `UPDATE public.workflow_approval_decisions SET decision = 'reject'`,
 			"request del": `DELETE FROM public.workflow_requests`,
 		} {
@@ -514,6 +557,13 @@ func TestDecisionsAreAppendOnly(t *testing.T) {
 				t.Errorf("%s must be refused to the runtime role", name)
 			}
 		}
+		e.must(e.a, func(ctx context.Context, tx dbstore.Tx) error {
+			ds, err := Decisions(ctx, tx, viewer(e.a, "req", false), id)
+			if err != nil || len(ds) != 1 || ds[0].Comment != "looks fine" {
+				t.Errorf("before erase: %+v %v", ds, err)
+			}
+			return nil
+		})
 		e.must(e.a, func(ctx context.Context, tx dbstore.Tx) error {
 			n, err := EraseComments(ctx, tx, e.a.String(), "a1")
 			if err != nil || n != 1 {

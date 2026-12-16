@@ -7,9 +7,10 @@
 --                                requester_id, current_assignees and former_assignees; a viewer who is none of them
 --                                and does not hold workflow.admin sees no row. The ITSM ticket is not copied here: it
 --                                is read through the linked operation's write-once external_ref.
---   workflow_approval_decisions  DM-66. Append-only: the runtime role can insert and read, and update only the
---                                erasable comment (X11, the comment is free text about people). One approve, reject or
---                                pass per decider, stage and plan hash; a reassign may repeat.
+--   workflow_approval_decisions  DM-66. Append-only: the runtime role can insert and read, never update or delete.
+--                                One approve, reject or pass per decider, stage and plan hash; a reassign may repeat.
+--   workflow_decision_comments   The free-text comment of a decision, beside it so that it can be erased (X11)
+--                                without touching the decision.
 --   workflow_settings            One row per tenant: the switch workflow_enabled (default off) and the last change the
 --                                in-app banner reads. Written only by the audited setWorkflowEnabled transaction, which
 --                                locks the row FOR UPDATE; new Requests and decisions lock it FOR SHARE. The row is
@@ -81,8 +82,6 @@ CREATE TABLE public.workflow_approval_decisions (
   decider text NOT NULL CHECK (decider <> '' AND length(decider) <= 200),
   decision text NOT NULL CHECK (decision IN ('approve', 'reject', 'reassign', 'pass')),
   plan_hash text CHECK (plan_hash ~ '^[0-9a-f]{64}$'),
-  -- Free text about people: erasable under X11 (the one column the runtime role may update).
-  comment text CHECK (length(comment) <= 4000),
   decided_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, id),
   FOREIGN KEY (tenant_id, request_id) REFERENCES public.workflow_requests (tenant_id, id)
@@ -99,9 +98,27 @@ CREATE POLICY workflow_approval_decisions_tenant ON public.workflow_approval_dec
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 REVOKE DELETE, UPDATE ON public.workflow_approval_decisions FROM activediq_app;
-GRANT UPDATE (comment) ON public.workflow_approval_decisions TO activediq_app;
 
-COMMENT ON TABLE public.workflow_approval_decisions IS 'Append-only approval decisions (tenant table, RLS); only the comment is erasable (X11).';
+COMMENT ON TABLE public.workflow_approval_decisions IS 'Append-only approval decisions (tenant table, RLS).';
+
+-- write-class: workflow_decision_comments system
+CREATE TABLE public.workflow_decision_comments (
+  tenant_id uuid NOT NULL REFERENCES public.tenants (id),
+  decision_id uuid NOT NULL,
+  -- Free text about people (X11): erased by deleting the row.
+  comment text NOT NULL CHECK (comment <> '' AND length(comment) <= 4000),
+  PRIMARY KEY (tenant_id, decision_id),
+  FOREIGN KEY (tenant_id, decision_id) REFERENCES public.workflow_approval_decisions (tenant_id, id)
+);
+
+ALTER TABLE public.workflow_decision_comments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.workflow_decision_comments FORCE ROW LEVEL SECURITY;
+CREATE POLICY workflow_decision_comments_tenant ON public.workflow_decision_comments
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+REVOKE UPDATE ON public.workflow_decision_comments FROM activediq_app;
+
+COMMENT ON TABLE public.workflow_decision_comments IS 'Erasable free-text comments of approval decisions (tenant table, RLS; X11).';
 
 -- write-class: workflow_settings system
 CREATE TABLE public.workflow_settings (

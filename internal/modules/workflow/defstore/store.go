@@ -7,12 +7,13 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/jackc/pgx/v5/pgconn"
-
 	"github.com/skenzeriq/activediq/internal/modules/workflow/definitions"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	dbstore "github.com/skenzeriq/activediq/internal/platform/store"
+	"github.com/skenzeriq/activediq/internal/platform/tablekind"
 )
+
+var _ = tablekind.Declare(tablekind.Table{Name: "public.workflow_definitions", Entity: "DM-64", Kind: tablekind.Tenant})
 
 var (
 	// ErrNotFound is returned for a definition or version that is not there.
@@ -28,8 +29,8 @@ var (
 const uniqueViolation = "23505"
 
 func constraint(err error, name string) bool {
-	var pg *pgconn.PgError
-	return errors.As(err, &pg) && pg.Code == uniqueViolation && pg.ConstraintName == name
+	state, _, violated := dbstore.SQLConstraint(err)
+	return state == uniqueViolation && violated == name
 }
 
 // CreateDraft stores the first draft of a definition, or the draft of its next version.

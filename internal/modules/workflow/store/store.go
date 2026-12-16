@@ -24,7 +24,9 @@ import (
 
 var (
 	_ = tablekind.Declare(tablekind.Table{Name: "public.workflow_requests", Entity: "DM-65", Kind: tablekind.Tenant})
-	_ = tablekind.Declare(tablekind.Table{Name: "public.workflow_approval_decisions", Entity: "DM-66", Kind: tablekind.Tenant})
+	_ = tablekind.Declare(tablekind.Table{Name: "public.workflow_approval_decisions", Entity: "DM-66", Kind: tablekind.Tenant, AppendOnly: true})
+	// The erasable side record of a decision's free-text comment (X11).
+	_ = tablekind.Declare(tablekind.Table{Name: "public.workflow_decision_comments", Entity: "DM-66", Kind: tablekind.Tenant, Bookkeeping: true})
 	_ = tablekind.Declare(tablekind.Table{Name: "public.workflow_settings", Entity: "DM-65", Kind: tablekind.Tenant})
 )
 
@@ -96,17 +98,19 @@ const requestCols = `r.id, r.operation_id, r.number, r.action_id, r.requester_id
 // It is requests.PartyPredicate over requests.DefaultColumns, qualified with the table alias r.
 const partyR = `r.tenant_id = $1::uuid AND ($3::boolean OR r.requester_id = $2 OR $2 = ANY(r.current_assignees) OR $2 = ANY(r.former_assignees))`
 
-const decisionCols = `d.id, d.request_id, d.stage, d.decider, d.decision, coalesce(d.plan_hash, ''), coalesce(d.comment, ''), d.decided_at`
+const decisionCols = `d.id, d.request_id, d.stage, d.decider, d.decision, coalesce(d.plan_hash, ''), coalesce(c.comment, ''), d.decided_at`
 
 // decisionsByRequestQ reads one Request's decisions through the party predicate: $1 tenant, $2 principal,
 // $3 admin, $4 request id, $5 limit.
 const decisionsByRequestQ = `SELECT ` + decisionCols + ` FROM public.workflow_approval_decisions d
   JOIN public.workflow_requests r ON r.tenant_id = d.tenant_id AND r.id = d.request_id
+  LEFT JOIN public.workflow_decision_comments c ON c.tenant_id = d.tenant_id AND c.decision_id = d.id
   WHERE d.request_id = $4::uuid AND ` + partyR + `
   ORDER BY d.decided_at, d.id LIMIT $5`
 
 // stageDecisionsQ reads the decisions of one stage and plan hash of a Request the caller has locked.
 const stageDecisionsQ = `SELECT ` + decisionCols + ` FROM public.workflow_approval_decisions d
+  LEFT JOIN public.workflow_decision_comments c ON c.tenant_id = d.tenant_id AND c.decision_id = d.id
   WHERE d.tenant_id = $1::uuid AND d.request_id = $2::uuid AND d.stage = $3 AND coalesce(d.plan_hash, '') = $4
   ORDER BY d.decided_at, d.id LIMIT 10000`
 
@@ -163,11 +167,11 @@ type Cursor struct {
 // ListOptions narrows and orders a box. The zero value of every member but Box means "no narrowing",
 // newest first, the default page size.
 type ListOptions struct {
-	Box         requests.Box
-	State       requests.State // "running" matches approved, awaiting_run and executing
-	Priority    string
-	Kind        string         // the Action id
-	Search      string         // plain text found in the number as shown or the Action id
+	Box      requests.Box
+	State    requests.State // "running" matches approved, awaiting_run and executing
+	Priority string
+	Kind     string // the Action id
+	Search   string // plain text found in the number as shown or the Action id
 	// SearchKinds are the Action ids whose title holds Search: a row of one of them matches too.
 	SearchKinds []string
 	Sort        requests.Sort
@@ -259,11 +263,15 @@ func List(ctx context.Context, tx dbstore.Tx, v requests.Viewer, o ListOptions) 
 		useCursor, curKey, curNumber = true, o.After.Key, o.After.Number
 	}
 	filters := []any{v.Tenant, v.Principal, v.Admin, string(o.Box), awaitingStates(), string(o.State), o.Priority, o.Kind, o.Search, o.SearchKinds}
-	q := listAscQ
+	args := append(filters[:len(filters):len(filters)], string(sort.Field), useCursor, curKey, curNumber, limit+1)
+	// One call per statement: the SQL argument must be a constant (FF-SP2).
+	var rows rowSet
+	var err error
 	if sort.Desc {
-		q = listDescQ
+		rows, err = tx.Query(ctx, listDescQ, args...)
+	} else {
+		rows, err = tx.Query(ctx, listAscQ, args...)
 	}
-	rows, err := tx.Query(ctx, q, append(filters[:len(filters):len(filters)], string(sort.Field), useCursor, curKey, curNumber, limit+1)...)
 	if err != nil {
 		return Page{}, fmt.Errorf("workflow store: list requests: %w", err)
 	}
