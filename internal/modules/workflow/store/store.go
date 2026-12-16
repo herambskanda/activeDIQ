@@ -163,14 +163,16 @@ type Cursor struct {
 // ListOptions narrows and orders a box. The zero value of every member but Box means "no narrowing",
 // newest first, the default page size.
 type ListOptions struct {
-	Box      requests.Box
-	State    requests.State // "running" matches approved, awaiting_run and executing
-	Priority string
-	Kind     string // the Action id
-	Search   string // plain text found in the number as shown or the Action id
-	Sort     requests.Sort
-	After    *Cursor
-	Limit    int
+	Box         requests.Box
+	State       requests.State // "running" matches approved, awaiting_run and executing
+	Priority    string
+	Kind        string         // the Action id
+	Search      string         // plain text found in the number as shown or the Action id
+	// SearchKinds are the Action ids whose title holds Search: a row of one of them matches too.
+	SearchKinds []string
+	Sort        requests.Sort
+	After       *Cursor
+	Limit       int
 }
 
 // Page is one page of a box.
@@ -185,7 +187,8 @@ type Page struct {
 const MaxPageSize = 200
 
 // The box and filter predicate: $1 tenant, $2 principal, $3 admin, $4 box, $5 awaiting states, then the
-// optional filters, each off when empty: $6 state, $7 priority, $8 Action id, $9 search text.
+// optional filters, each off when empty: $6 state, $7 priority, $8 Action id, $9 search text with $10 the Action ids
+// whose title holds it.
 const boxR = partyR + `
     AND (($4::text = 'all')
       OR ($4::text = 'mine' AND r.requester_id = $2)
@@ -196,24 +199,26 @@ const filteredR = boxR + `
       OR ($6::text = 'running' AND r.state IN ('approved', 'awaiting_run', 'executing')))
     AND ($7::text = '' OR r.priority = $7)
     AND ($8::text = '' OR r.action_id = $8)
-    AND ($9::text = '' OR strpos(lower('R-' || lpad(r.number::text, greatest(4, length(r.number::text)), '0') || ' ' || r.action_id), lower($9)) > 0)`
+    AND ($9::text = '' OR strpos(lower('R-' || lpad(r.number::text, greatest(4, length(r.number::text)), '0') || ' ' || r.action_id), lower($9)) > 0
+      OR r.action_id = ANY($10::text[]))`
 
-// keyedR is the filtered box with the sort key $10 picks as column k, so one keyset serves every sort.
-const keyedR = `(SELECT r.*, (CASE $10::text
+// keyedR is the filtered box with the sort key $11 picks as column k, so one keyset serves every sort. total
+// counts the whole filtered box in the same statement, before the cursor narrows it.
+const keyedR = `(SELECT r.*, count(*) OVER () AS total, (CASE $11::text
       WHEN 'number' THEN lpad(r.number::text, 19, '0')
       WHEN 'kind' THEN r.action_id
       WHEN 'state' THEN r.state
       ELSE to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') END) COLLATE "C" AS k
   FROM public.workflow_requests r WHERE ` + filteredR + `) r`
 
-// listAscQ and listDescQ add the cursor: $11 whether there is one, $12 its key, $13 its number, $14 limit.
+// listAscQ and listDescQ add the cursor: $12 whether there is one, $13 its key, $14 its number, $15 limit.
 const (
-	listAscQ = `SELECT ` + requestCols + `, r.k FROM ` + keyedR + `
-  WHERE NOT $11::boolean OR (r.k, r.number) > ($12::text, $13::bigint)
-  ORDER BY r.k ASC, r.number ASC LIMIT $14`
-	listDescQ = `SELECT ` + requestCols + `, r.k FROM ` + keyedR + `
-  WHERE NOT $11::boolean OR (r.k, r.number) < ($12::text, $13::bigint)
-  ORDER BY r.k DESC, r.number DESC LIMIT $14`
+	listAscQ = `SELECT ` + requestCols + `, r.k, r.total FROM ` + keyedR + `
+  WHERE NOT $12::boolean OR (r.k, r.number) > ($13::text, $14::bigint)
+  ORDER BY r.k ASC, r.number ASC LIMIT $15`
+	listDescQ = `SELECT ` + requestCols + `, r.k, r.total FROM ` + keyedR + `
+  WHERE NOT $12::boolean OR (r.k, r.number) < ($13::text, $14::bigint)
+  ORDER BY r.k DESC, r.number DESC LIMIT $15`
 )
 
 const countFilteredQ = `SELECT count(*) FROM public.workflow_requests r WHERE ` + filteredR
@@ -221,11 +226,12 @@ const countFilteredQ = `SELECT count(*) FROM public.workflow_requests r WHERE ` 
 const boxKindsQ = `SELECT DISTINCT r.action_id FROM public.workflow_requests r WHERE ` + boxR + ` ORDER BY r.action_id LIMIT 200`
 
 type keyed struct {
-	s   scanner
-	key *string
+	s     scanner
+	key   *string
+	total *int
 }
 
-func (k keyed) Scan(dest ...any) error { return k.s.Scan(append(dest, k.key)...) }
+func (k keyed) Scan(dest ...any) error { return k.s.Scan(append(dest, k.key, k.total)...) }
 
 // List returns one page of a box the viewer may see (keyset), with the total of the filtered box and the
 // kinds in it. The box predicate is part of the SQL: to-approve is the viewer as current assignee of a
@@ -252,7 +258,7 @@ func List(ctx context.Context, tx dbstore.Tx, v requests.Viewer, o ListOptions) 
 		}
 		useCursor, curKey, curNumber = true, o.After.Key, o.After.Number
 	}
-	filters := []any{v.Tenant, v.Principal, v.Admin, string(o.Box), awaitingStates(), string(o.State), o.Priority, o.Kind, o.Search}
+	filters := []any{v.Tenant, v.Principal, v.Admin, string(o.Box), awaitingStates(), string(o.State), o.Priority, o.Kind, o.Search, o.SearchKinds}
 	q := listAscQ
 	if sort.Desc {
 		q = listDescQ
@@ -264,9 +270,10 @@ func List(ctx context.Context, tx dbstore.Tx, v requests.Viewer, o ListOptions) 
 	defer rows.Close()
 	var items []Request
 	var keys []string
+	var total int
 	for rows.Next() {
 		var key string
-		r, err := scanRequest(keyed{s: rows, key: &key})
+		r, err := scanRequest(keyed{s: rows, key: &key, total: &total})
 		if err != nil {
 			return Page{}, fmt.Errorf("workflow store: scan request: %w", err)
 		}
@@ -276,13 +283,16 @@ func List(ctx context.Context, tx dbstore.Tx, v requests.Viewer, o ListOptions) 
 		return Page{}, fmt.Errorf("workflow store: list requests: %w", err)
 	}
 	rows.Close()
-	p := Page{Items: items}
+	p := Page{Items: items, Total: total}
 	if len(items) > limit {
 		p.Items = items[:limit]
 		p.Next = &Cursor{Sort: sort, Key: keys[limit-1], Number: p.Items[limit-1].Number}
 	}
-	if err := tx.QueryRow(ctx, countFilteredQ, filters...).Scan(&p.Total); err != nil {
-		return Page{}, fmt.Errorf("workflow store: count matches: %w", err)
+	// A page with no row carries no total: only a cursor past the last row, or an empty box, gets here.
+	if len(items) == 0 {
+		if err := tx.QueryRow(ctx, countFilteredQ, filters...).Scan(&p.Total); err != nil {
+			return Page{}, fmt.Errorf("workflow store: count matches: %w", err)
+		}
 	}
 	p.Kinds, err = boxKinds(ctx, tx, filters[:5])
 	if err != nil {
@@ -321,18 +331,18 @@ func awaitingStates() []string {
 	return []string{string(requests.StateInReview), string(requests.StateInApproval), string(requests.StateAwaitingRun)}
 }
 
-// Counts returns the per-box counts the viewer may see; the all count is absent for a non-admin.
+// Counts returns the open Requests in each box the viewer may see; the all count is absent for a non-admin.
 func Counts(ctx context.Context, tx dbstore.Tx, v requests.Viewer) (requests.BoxCounts, error) {
 	if err := checkViewer(v); err != nil {
 		return nil, err
 	}
 	const q = `SELECT
     count(*) FILTER (WHERE $2 = ANY(r.current_assignees) AND r.state = ANY($4::text[])),
-    count(*) FILTER (WHERE r.requester_id = $2),
-    count(*)
+    count(*) FILTER (WHERE r.requester_id = $2 AND r.state = ANY($5::text[])),
+    count(*) FILTER (WHERE r.state = ANY($5::text[]))
   FROM public.workflow_requests r WHERE ` + partyR
 	var toApprove, mine, all int
-	if err := tx.QueryRow(ctx, q, v.Tenant, v.Principal, v.Admin, awaitingStates()).Scan(&toApprove, &mine, &all); err != nil {
+	if err := tx.QueryRow(ctx, q, v.Tenant, v.Principal, v.Admin, awaitingStates(), openStateStrings()).Scan(&toApprove, &mine, &all); err != nil {
 		return nil, fmt.Errorf("workflow store: count requests: %w", err)
 	}
 	return requests.CountsFor(v, map[requests.Box]int{requests.BoxToApprove: toApprove, requests.BoxMine: mine, requests.BoxAll: all}), nil

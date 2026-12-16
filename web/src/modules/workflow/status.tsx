@@ -12,9 +12,11 @@ type Outcome = RequestDetail["outcome"];
 export const isOpen = (s: State): boolean =>
   s === "submitted" || s === "in_review" || s === "in_approval";
 
-/** States where an approved request is being applied; the page re-reads itself. */
-export const isRunning = (s: State): boolean =>
-  s === "approved" || s === "awaiting_run" || s === "executing";
+/** States where an approved request is being applied. awaiting_run is not one: it waits for a person. */
+export const isRunning = (s: State): boolean => s === "approved" || s === "executing";
+
+/** States the page re-reads by itself: being applied, or waiting for someone else to run it. */
+export const isPolled = (s: State): boolean => isRunning(s) || s === "awaiting_run";
 
 /** The chip's words. A closed request says how it ended when the page knows (the list does not). */
 export function stateText(s: State | "running", outcome?: Outcome): string {
@@ -25,9 +27,11 @@ export function stateText(s: State | "running", outcome?: Outcome): string {
       return t("stateInReview");
     case "in_approval":
       return t("stateWaiting");
-    case "running": // the list filter's one value for the three states below
-    case "approved":
+    case "running": // the list filter's one value for approved, awaiting_run and executing
+      return t("stateApprovedFilter");
     case "awaiting_run":
+      return t("stateAwaitingRun");
+    case "approved":
     case "executing":
       return t("stateRunning");
     case "closed":
@@ -53,7 +57,7 @@ export function stateText(s: State | "running", outcome?: Outcome): string {
 }
 
 function toneOf(s: State, outcome?: Outcome): ChipTone {
-  if (isOpen(s)) return "warn";
+  if (isOpen(s) || s === "awaiting_run") return "warn";
   if (isRunning(s)) return "muted";
   if (s === "closed") {
     return outcome === "completed"

@@ -7075,7 +7075,7 @@ export interface components {
         RequestPageLimit: number;
         /** @description Only Requests of this priority. */
         RequestPriorityFilter: components["schemas"]["RequestPriorityQuery"];
-        /** @description Case-insensitive text found in the Request number as shown (R-0112) or in the kind (the Action id). Matched as plain text, never as a pattern. */
+        /** @description Case-insensitive text found in the Request number as shown (R-0112), in the kind's title as actionName shows it, or in the Action id. Matched as plain text, never as a pattern. */
         RequestSearch: string;
         /** @description The order; a leading minus is descending. Default -submitted. */
         RequestSort: string;
@@ -14294,7 +14294,7 @@ export interface operations {
                 limit?: components["parameters"]["RequestPageLimit"];
                 /** @description Only Requests of this priority. */
                 priority?: components["parameters"]["RequestPriorityFilter"];
-                /** @description Case-insensitive text found in the Request number as shown (R-0112) or in the kind (the Action id). Matched as plain text, never as a pattern. */
+                /** @description Case-insensitive text found in the Request number as shown (R-0112), in the kind's title as actionName shows it, or in the Action id. Matched as plain text, never as a pattern. */
                 q?: components["parameters"]["RequestSearch"];
                 /** @description The order; a leading minus is descending. Default -submitted. */
                 sort?: components["parameters"]["RequestSort"];

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 
 	"github.com/skenzeriq/activediq/internal/modules/workflow/api"
 	"github.com/skenzeriq/activediq/internal/modules/workflow/requests"
@@ -36,6 +37,8 @@ type Handlers struct {
 	DB    *dbstore.DB          // nil refuses every call
 	Authz operation.Authorizer // nil refuses every call
 	Log   *slog.Logger         // nil: slog.Default()
+	// Scopes yields the viewer's directory read scope for the container of a create; nil names no container.
+	Scopes rbac.ReadScopeProducer
 }
 
 func (h *Handlers) fail(what string, err error) error {
@@ -74,7 +77,7 @@ func (h *Handlers) viewer(ctx context.Context) (tenant.ID, requests.Viewer, erro
 	if h.DB == nil || h.Authz == nil {
 		return none, requests.Viewer{}, h.fail("not wired", errors.New("no store or authorizer"))
 	}
-	chain := authority.Chain{Requester: authority.Principal{ID: authority.PrincipalID(p.ID), Kind: authority.Human}}
+	chain := humanChain(p.ID)
 	target := authority.TargetRef{Class: rbac.TargetClassTenant, GUID: tid.String()}
 	actx := authority.WithAuthorityFactor(authority.WithTenant(ctx, tid.String()), p.AuthorityFactor)
 	err = h.Authz.Authorize(actx, chain, AdminPermission, target, authority.Facts{})
@@ -169,8 +172,7 @@ func (h *Handlers) ListRequests(ctx context.Context, in api.ListRequestsInput) (
 		}
 		out.Total = int64(page.Total)
 		for _, k := range page.Kinds {
-			// The catalogue has no display title for an Action, so the kind is named by its id.
-			out.Kinds = append(out.Kinds, api.RequestKind{ActionID: k, ActionName: k})
+			out.Kinds = append(out.Kinds, api.RequestKind{ActionID: k, ActionName: actionTitle(k)})
 		}
 		if page.Next != nil {
 			c, err := encodeCursor(listCursor{Field: page.Next.Sort.Field, Desc: page.Next.Sort.Desc, Key: page.Next.Key, Number: page.Next.Number})
@@ -203,7 +205,11 @@ func listOptions(in api.ListRequestsInput) (store.ListOptions, error) {
 		o.Kind = *in.Kind
 	}
 	if in.Q != nil {
+		if strings.ContainsRune(*in.Q, 0) {
+			return o, coded(apitypes.Validation("the search text holds a NUL character"), apitypes.InQuery, "q", "invalid")
+		}
 		o.Search = *in.Q
+		o.SearchKinds = kindsTitled(o.Search)
 	}
 	sort := ""
 	if in.Sort != nil {
@@ -372,6 +378,7 @@ func (h *Handlers) ListRequestItems(ctx context.Context, in api.ListRequestItems
 		}
 		more := false
 		var convert error
+		parents := map[int64]containerRef{}
 		err = operation.WalkPlan(ctx, tx, tid, r.OperationID, after, func(row operation.PlanRow) bool {
 			if in.Effect != nil && string(effectOf(row)) != string(*in.Effect) {
 				return true
@@ -386,10 +393,30 @@ func (h *Handlers) ListRequestItems(ctx context.Context, in api.ListRequestItems
 				return false
 			}
 			out.Items = append(out.Items, item)
+			if item.Effect == "create" && row.Target.Parent != "" {
+				parents[item.Index] = containerRef{connection: row.Target.Connection, object: row.Target.Parent}
+			}
 			return true
 		})
 		if err := errors.Join(err, convert); err != nil {
 			return err
+		}
+		// Read after the walk: its rows hold the transaction's connection until it returns.
+		refs := make([]containerRef, 0, len(parents))
+		for _, ref := range parents {
+			if !slices.Contains(refs, ref) {
+				refs = append(refs, ref)
+			}
+		}
+		names, err := h.containers(ctx, tx, tid, v.Principal, refs)
+		if err != nil {
+			return err
+		}
+		for i := range out.Items {
+			if dn := names[parents[out.Items[i].Index]]; dn != "" {
+				dn = clip(dn, 2048)
+				out.Items[i].Container = &dn
+			}
 		}
 		if more {
 			last := int(out.Items[len(out.Items)-1].Index)
@@ -467,7 +494,7 @@ func summary(v requests.Viewer, r store.Request, head operation.PlanHeader, name
 	if err != nil {
 		return api.RequestSummary{}, err
 	}
-	out := api.RequestSummary{RequestID: id, Number: r.Number, ActionID: r.ActionID, ActionName: r.ActionID, State: api.RequestState(r.State),
+	out := api.RequestSummary{RequestID: id, Number: r.Number, ActionID: r.ActionID, ActionName: actionTitle(r.ActionID), State: api.RequestState(r.State),
 		Priority: api.RequestPriority(r.Priority), LinkedOperationID: op, ItemCount: int64(head.Items), Requester: requester,
 		Stage: stageOf(v, r), Assignees: []api.PersonRef{}, SubmittedAt: apitypes.NewTimestamp(r.CreatedAt)}
 	for _, a := range r.CurrentAssignees[:min(len(r.CurrentAssignees), 100)] {

@@ -636,6 +636,24 @@ describe("Request page", () => {
     expect(approve).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the page and the typed reason when a poll fails", async () => {
+    vi.useFakeTimers();
+    const state = { state: "awaiting_run" as const };
+    const getRequest = vi
+      .fn()
+      .mockResolvedValueOnce(detail({}, state))
+      .mockRejectedValue(new WorkflowError("failed"));
+    await show(<RequestPage />, fakeApi({ getRequest }), at);
+    expect(text()).toContain("Approved, waiting to be run");
+    expect(text()).not.toContain("Approved, running");
+    await act(async () => {
+      vi.advanceTimersByTime(3100);
+    });
+    await flush();
+    expect(text()).toContain("Showing the last answer");
+    expect(button("Approve request")).not.toBeNull();
+  });
+
   it.each([
     ["decided_elsewhere", "Someone else decided first"],
     ["not_approver", "You are no longer an approver"],

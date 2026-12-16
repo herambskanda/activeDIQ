@@ -23,7 +23,7 @@ import {
 import { FailurePanel } from "./failure-panel";
 import { t } from "./messages";
 import { requestPath, REQUESTS_PATH } from "./paths";
-import { effectText, isOpen, isRunning, requestNumber, StateChip } from "./status";
+import { effectText, isOpen, isPolled, isRunning, requestNumber, StateChip } from "./status";
 import { type RequestDecision, type RequestDetail, type RequestItem, WorkflowError } from "./types";
 import { useAsync } from "./use-async";
 
@@ -82,12 +82,13 @@ export function RequestPage() {
     );
   }
   const d = detail.state.value;
-  const live = isRunning(d.request.state);
+  const live = isPolled(d.request.state);
   if (live !== running) setRunning(live);
   return (
     <RequestView
       key={d.request.requestId}
       detail={d}
+      stale={detail.refreshError !== null}
       note={note}
       setNote={setNote}
       reload={detail.reload}
@@ -98,12 +99,14 @@ export function RequestPage() {
 
 function RequestView({
   detail: d,
+  stale,
   note,
   setNote,
   reload,
   crumbs,
 }: {
   readonly detail: RequestDetail;
+  readonly stale: boolean;
   readonly note: DecisionNote | null;
   readonly setNote: (n: DecisionNote | null) => void;
   readonly reload: () => void;
@@ -148,6 +151,11 @@ function RequestView({
           <Chip tone="muted">{t("validUntil", { at: formatDateTime(r.planValidUntil) })}</Chip>
         )}
       </div>
+      {stale && (
+        <div className="wf-gap">
+          <Banner tone="warn" title={t("refreshFailed")} />
+        </div>
+      )}
       {note !== null && <div className="wf-gap">{noteBanner(note)}</div>}
       {d.outcome !== undefined && <OutcomeBanner outcome={d.outcome} />}
       {isRunning(r.state) && (
@@ -324,7 +332,13 @@ function PlanCard({ detail: d }: { readonly detail: RequestDetail }) {
   const until = d.request.planValidUntil;
   return (
     <section className="wf-card">
-      <h2>{open ? t("planOpenTitle") : t("planDoneTitle")}</h2>
+      <h2>
+        {open
+          ? t("planOpenTitle")
+          : d.request.state === "awaiting_run"
+            ? t("planAwaitingTitle")
+            : t("planDoneTitle")}
+      </h2>
       {open && <p>{t("planOpenSub")}</p>}
       <dl className="wf-impact">
         {d.planCounts.map((p) => (
@@ -368,7 +382,7 @@ function ObjectsCard({
   const cursor = loc.search.get("items") ?? "";
   const items = useAsync(
     useCallback((s: AbortSignal) => api.listItems(id, cursor, s), [api, id, cursor]),
-    isRunning(d.request.state) ? RUNNING_POLL_MS : undefined,
+    isPolled(d.request.state) ? RUNNING_POLL_MS : undefined,
   );
   const ready = items.state.status === "ready";
   useEffect(() => {
