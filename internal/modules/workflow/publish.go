@@ -16,6 +16,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
 	"github.com/skenzeriq/activediq/internal/platform/authn/tenantref"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	dbstore "github.com/skenzeriq/activediq/internal/platform/store"
@@ -27,6 +28,13 @@ func parseTenant(text string) (tenant.ID, error) { return tenantref.TenantFromTe
 func encodeDefinition(d definitions.Definition) (string, error) {
 	b, err := json.Marshal(d)
 	return string(b), err
+}
+
+// withSessionFactor carries the session's authority factor to the runner's permission checks: without
+// it a hybrid holder of workflow.define passes the route and is then denied.
+func withSessionFactor(ctx context.Context) context.Context {
+	p, _ := apihost.PrincipalFrom(ctx)
+	return authority.WithAuthorityFactor(ctx, p.AuthorityFactor)
 }
 
 func newOperationID() step.OperationID {
@@ -70,7 +78,7 @@ func (h *Handlers) PublishWorkflowDefinition(ctx context.Context, in api.Publish
 	if err != nil {
 		return nil, h.fail("publish definition", err)
 	}
-	res, err := h.Runner.RunStore(ctx, operation.Request{Tenant: tid, Actor: humanChain(v.Principal), Action: PublishActionID,
+	res, err := h.Runner.RunStore(withSessionFactor(ctx), operation.Request{Tenant: tid, Actor: humanChain(v.Principal), Action: PublishActionID,
 		Input: raw, Operation: newOperationID(), FreshStepUp: true})
 	if err != nil {
 		return nil, h.publishProblem(err)

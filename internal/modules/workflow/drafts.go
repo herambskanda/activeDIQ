@@ -191,7 +191,7 @@ func (h *Handlers) runDraft(ctx context.Context, tid tenant.ID, v requests.Viewe
 	if err != nil {
 		return err
 	}
-	_, err = h.Runner.RunStore(ctx, operation.Request{Tenant: tid, Actor: humanChain(v.Principal), Action: action,
+	_, err = h.Runner.RunStore(withSessionFactor(ctx), operation.Request{Tenant: tid, Actor: humanChain(v.Principal), Action: action,
 		Input: raw, Operation: newOperationID()})
 	return err
 }
