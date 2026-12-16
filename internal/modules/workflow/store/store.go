@@ -24,7 +24,7 @@ import (
 
 var (
 	_ = tablekind.Declare(tablekind.Table{Name: "public.workflow_requests", Entity: "DM-65", Kind: tablekind.Tenant})
-	_ = tablekind.Declare(tablekind.Table{Name: "public.workflow_approval_decisions", Entity: "DM-66", Kind: tablekind.Tenant, AppendOnly: true})
+	_ = tablekind.Declare(tablekind.Table{Name: "public.workflow_approval_decisions", Entity: "DM-66", Kind: tablekind.Tenant, AppendOnly: true, NameOK: []string{"stage"}})
 	// The erasable side record of a decision's free-text comment (X11).
 	_ = tablekind.Declare(tablekind.Table{Name: "public.workflow_decision_comments", Entity: "DM-66", Kind: tablekind.Tenant, Bookkeeping: true})
 	_ = tablekind.Declare(tablekind.Table{Name: "public.workflow_settings", Entity: "DM-65", Kind: tablekind.Tenant})
