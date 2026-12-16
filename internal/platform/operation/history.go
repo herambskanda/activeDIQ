@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -17,7 +18,8 @@ import (
 // sees only what was done through activeDIQ. A step counts once its write may have happened; the
 // window is the step's own time, never the operation's.
 
-// The names the history matches, lower-case. A new write kind that sets a credential, mail, UPN or a
+// The names the history matches, lower-case and without the "<op>:" prefix writechange puts on an
+// update or create edit (see historyAttr). A new write kind that sets a credential, mail, UPN or a
 // group member under another name must be added here (fitness-operation).
 var (
 	// HistoryCredentialAttrs set or reset a password.
@@ -27,6 +29,34 @@ var (
 	// HistoryMemberAttrs name a group member.
 	HistoryMemberAttrs = []string{"~member", "member"}
 )
+
+// historyOps matches the edit prefixes of writechange's Diff names, lower-case. The SQL pre-filter and
+// historyAttr both use it.
+const historyOps = `^(set|clear|add|remove):`
+
+var (
+	historyOpPrefix = regexp.MustCompile(historyOps)
+	historyGUID     = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+)
+
+// historyAttr splits a Diff name into its edit prefix ("" when it has none) and the lower-case name.
+func historyAttr(label string) (op, name string) {
+	label = strings.ToLower(label)
+	op = historyOpPrefix.FindString(label)
+	return op, label[len(op):]
+}
+
+// historyMember is the GUID a member value names: bare under "~member", tagged "g:" or "s:" in an
+// edit. false means the value names the member some other way, such as by DN.
+func historyMember(v string) (string, bool) {
+	v = strings.ToLower(v)
+	if rest, ok := strings.CutPrefix(v, "g:"); ok {
+		v = rest
+	} else {
+		v = strings.TrimPrefix(v, "s:")
+	}
+	return v, historyGUID.MatchString(v)
+}
 
 const (
 	// kindMemberRemove is the one kind whose member value is not an add (writechange.KeyGroupMemberRemove).
@@ -136,7 +166,7 @@ func WriteHistory(ctx context.Context, tx store.Tx, t tenant.ID, since time.Time
 	names := slices.Concat(HistoryCredentialAttrs, HistoryBindingAttrs, HistoryMemberAttrs)
 	rows, err := historyRows(ctx, tx, `s.updated_at >= $2 AND (s.credential OR (s.plan->>'FromSubject') IS NOT NULL OR EXISTS (
   SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.plan->'Diff') = 'array' THEN s.plan->'Diff' ELSE '[]'::jsonb END) d
-  WHERE lower(d->>'Attribute') = ANY($3::text[]) OR d->>'Secret' = 'true'))`, t.String(), since, names)
+  WHERE regexp_replace(lower(d->>'Attribute'), $4, '') = ANY($3::text[]) OR d->>'Secret' = 'true'))`, t.String(), since, names, historyOps)
 	if err != nil {
 		return nil, err
 	}
@@ -160,14 +190,18 @@ func WriteHistory(ctx context.Context, tx store.Tx, t tenant.ID, since time.Time
 			}
 		}
 		for _, c := range r.plan.Diff {
-			name := strings.ToLower(c.Attribute)
+			op, name := historyAttr(c.Attribute)
 			switch {
 			case slices.Contains(HistoryBindingAttrs, name):
 				w.Binding = true
 			case slices.Contains(HistoryMemberAttrs, name):
-				if r.plan.Kind != kindMemberRemove {
+				if r.plan.Kind != kindMemberRemove && op != "remove:" {
 					for _, v := range c.After {
-						add(v)
+						id, ok := historyMember(v)
+						if ok {
+							add(id)
+						}
+						w.Unresolved = w.Unresolved || !ok
 					}
 				}
 			case c.Secret || slices.Contains(HistoryCredentialAttrs, name):

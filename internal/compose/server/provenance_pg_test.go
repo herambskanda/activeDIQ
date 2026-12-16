@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skenzeriq/activediq/internal/directory/writechange"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -123,6 +124,20 @@ func plan(conn, guid, kind string, diff ...operation.Change) operation.StepPlan 
 	return sp
 }
 
+// update is the Diff of an object update, named as writechange names it.
+func (e *provEnv) update(op, attr string, values ...string) []operation.Change {
+	e.t.Helper()
+	attrs, err := writechange.UpdateAttrs([]writechange.Edit{{Op: op, Attribute: attr, Values: values}})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var out []operation.Change
+	for _, a := range attrs {
+		out = append(out, operation.Change{Attribute: a.Name, After: a.Values, Secret: a.Secret})
+	}
+	return out
+}
+
 func (e *provEnv) tied(actor, subject authority.Principal) (bool, error) {
 	return e.p.Tied(context.Background(), e.ten, actor, subject, time.Now().Add(-30*24*time.Hour))
 }
@@ -211,10 +226,24 @@ func TestProvenanceDirectory(t *testing.T) {
 		u1, g1 := e.directory(conn)
 		u2, g2 := e.directory(conn)
 		e.wrote(actor, plan(conn, g1, "ad.user.resetPassword", operation.Change{Attribute: "~secret", Secret: true}))
-		e.wrote(actor, plan(conn, g2, "ad.object.update", operation.Change{Attribute: "altSecurityIdentities"}))
+		e.wrote(actor, plan(conn, g2, "ad.object.update", e.update("set", "altSecurityIdentities", "X509:x")...))
 		e.want(actor, u1, true)
 		e.want(actor, u2, true)
 		e.want(other, u1, false)
+		for _, diff := range [][]operation.Change{
+			e.update("set", "mail", "x@example.test"),
+			e.update("clear", "mail"),
+			e.update("set", "userPrincipalName", "x@example.test"),
+		} {
+			u, g := e.directory(conn)
+			e.want(actor, u, false)
+			e.wrote(actor, plan(conn, g, "ad.object.update", diff...))
+			e.want(actor, u, true)
+		}
+		// (d) through an update's add:member.
+		u6, g6 := e.directory(conn)
+		e.wrote(actor, plan(conn, granting, "ad.object.update", e.update("add", "member", g6)...))
+		e.want(actor, u6, true)
 
 		// (d): into a group nested in the granting group, before the sync has seen either add.
 		u3, g3 := e.directory(conn)

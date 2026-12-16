@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skenzeriq/activediq/internal/directory/accountkind"
+	"github.com/skenzeriq/activediq/internal/directory/writechange"
+	"github.com/skenzeriq/activediq/internal/platform/operation/digest"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -31,26 +34,68 @@ VALUES ($1::uuid, $2::uuid, 0, 0, $3, $4::jsonb, decode(repeat('00', 32), 'hex')
 	return id
 }
 
+// changes is a Diff as the lifecycle Actions build it from writechange's digest attributes.
+func changes(t *testing.T) func([]digest.Attr, error) []Change {
+	return func(attrs []digest.Attr, err error) []Change {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []Change
+		for _, a := range attrs {
+			out = append(out, Change{Attribute: a.Name, After: a.Values, Secret: a.Secret})
+		}
+		return out
+	}
+}
+
 func TestWriteHistory(t *testing.T) {
 	const conn, user, group, made = "aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002",
 		"aaaaaaaa-0000-4000-8000-000000000003", "aaaaaaaa-0000-4000-8000-000000000004"
-	on := func(guid, kind string, diff ...Change) StepPlan {
+	on := func(guid, kind string, diff []Change) StepPlan {
 		sp := StepPlan{Kind: kind, Diff: diff}
 		sp.Target.Connection, sp.Target.GUID = conn, guid
 		return sp
 	}
+	of := changes(t)
+	update := func(op, attr string, values ...string) []Change {
+		return of(writechange.UpdateAttrs([]writechange.Edit{{Op: op, Attribute: attr, Values: values}}))
+	}
+	create := func(secret bool) []Change {
+		return of(writechange.CreateAttrs(writechange.CreateSpec{RDN: "n", HasSecret: secret,
+			Set: []writechange.Edit{{Op: "set", Attribute: "userPrincipalName", Values: []string{"n@example.test"}}}}))
+	}
+	// object is the n-th object a single step writes, so no case can stand in for another.
+	object := func(n int) string { return fmt.Sprintf("cccccccc-0000-4000-8000-%012d", n) }
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		p := newPRig(t, s, rigOpt{})
-		p.seedStep(0, "verified", on(user, "ad.user.resetPassword", Change{Attribute: "~secret", Secret: true}), 1)
-		p.seedStep(1, "undone", on(user, "ad.object.update", Change{Attribute: "mail", After: []string{"x@example.test"}}), 1)
-		p.seedStep(2, "verify_failed", on(group, "ad.group.addMember", Change{Attribute: "~member", After: []string{user}}), 1)
-		p.seedStep(3, "verified", on(group, kindMemberRemove, Change{Attribute: "~member", After: []string{user}}), 1)
-		p.seedStep(4, "verified", on(user, "ad.object.update", Change{Attribute: "mail"}), 31)
-		p.seedStep(5, "planned", on(user, "ad.object.update", Change{Attribute: "mail"}), 1)
-		created := p.seedStep(6, "verified", on("", "ad.object.create", Change{Attribute: "userPrincipalName"}, Change{Attribute: "~secret", Secret: true}), 1)
-		p.exec(`INSERT INTO public.operation_directory_refs (tenant_id, operation_id, item_no, step_no, connection_id, naming_context, object_guid, class, kind)
-VALUES ($1::uuid, $2::uuid, 0, 0, $3, 'nc', $4::uuid, 'user', 'create')`, p.tn.String(), created, conn, made)
-		p.seedStep(7, "failed", on("", "ad.object.create", Change{Attribute: "userPrincipalName"}), 1)
+		n := 0
+		seed := func(state string, plan StepPlan, stepAge int) string {
+			n++
+			return p.seedStep(n, state, plan, stepAge)
+		}
+		made1 := func(op string, at string) {
+			p.exec(`INSERT INTO public.operation_directory_refs (tenant_id, operation_id, item_no, step_no, connection_id, naming_context, object_guid, class, kind)
+VALUES ($1::uuid, $2::uuid, 0, 0, $3, 'nc', $4::uuid, 'user', 'create')`, p.tn.String(), op, conn, at)
+		}
+		seed("verified", on(user, "ad.user.resetPassword", []Change{{Attribute: accountkind.AttrSecret, Secret: true}}), 1)
+		seed("undone", on(object(1), "ad.object.update", update("set", "mail", "x@example.test")), 1)
+		seed("verified", on(object(2), "ad.object.update", update("clear", "mail")), 1)
+		seed("verified", on(object(3), "ad.object.update", update("set", "userPrincipalName", "x@example.test")), 1)
+		seed("verified", on(object(4), "ad.object.update", update("add", "altSecurityIdentities", "X509:x")), 1)
+		seed("verified", on(object(5), "ad.object.update", update("remove", "altSecurityIdentities", "X509:x")), 1)
+		seed("verified", on(object(6), "ad.object.update", update("set", "unicodePwd", "x")), 1)
+		seed("verify_failed", on(group, "ad.group.addMember", of(writechange.GroupMemberAttrs(user, "user"))), 1)
+		seed("verified", on(object(7), "ad.object.update", update("add", "member", user)), 1)
+		seed("verified", on(object(8), "ad.object.update", update("set", "member", user)), 1)
+		seed("verified", on(object(9), "ad.object.update", update("add", "member", "CN=n,DC=example,DC=test")), 1)
+		seed("verified", on(object(10), "ad.object.update", update("remove", "member", user)), 1)
+		seed("verified", on(group, kindMemberRemove, of(writechange.GroupMemberAttrs(user, "user"))), 1)
+		seed("verified", on(object(11), "ad.object.update", update("set", "mail", "x@example.test")), 31)
+		seed("planned", on(object(12), "ad.object.update", update("set", "mail", "x@example.test")), 1)
+		made1(seed("verified", on("", "ad.object.create", create(true)), 1), made)
+		made1(seed("verified", on("", "ad.object.create", create(false)), 1), object(13))
+		seed("failed", on("", "ad.object.create", create(false)), 1)
 
 		read := func(tn tenant.ID) []HistoryWrite {
 			var out []HistoryWrite
@@ -70,7 +115,7 @@ VALUES ($1::uuid, $2::uuid, 0, 0, $3, 'nc', $4::uuid, 'user', 'create')`, p.tn.S
 			}
 			switch {
 			case w.Unresolved:
-				got = append(got, "unresolved")
+				got = append(got, "unresolved "+w.Object)
 			case slices.Contains(w.Members, user):
 				got = append(got, "member "+w.Object)
 			case w.Credential && w.Binding:
@@ -82,7 +127,10 @@ VALUES ($1::uuid, $2::uuid, 0, 0, $3, 'nc', $4::uuid, 'user', 'create')`, p.tn.S
 			}
 		}
 		slices.Sort(got)
-		want := []string{"binding " + user, "create " + made, "member " + group, "password " + user, "unresolved"}
+		want := []string{"binding " + object(1), "binding " + object(2), "binding " + object(3), "binding " + object(4),
+			"binding " + object(5), "binding " + object(13), "create " + made, "member " + group, "member " + object(7),
+			"member " + object(8), "password " + object(6), "password " + user, "unresolved ", "unresolved " + object(9)}
+		slices.Sort(want)
 		if !slices.Equal(got, want) {
 			t.Fatalf("history = %v, want %v", got, want)
 		}
