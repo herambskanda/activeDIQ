@@ -80,6 +80,15 @@ func (f fakeLinks) HasHybridLink(context.Context, tenant.ID, connection.ID) (boo
 	return f.has, f.err
 }
 
+type fakePeers struct {
+	stored bool
+	err    error
+}
+
+func (f fakePeers) LinkedPeersStored(context.Context, tenant.ID, inventory.ConnectionID) (bool, error) {
+	return f.stored, f.err
+}
+
 type fakeOv struct {
 	o   *connection.Tier0Override
 	err error
@@ -122,6 +131,7 @@ type rig struct {
 	corr    *fakeCorr
 	des     fakeDes
 	links   fakeLinks
+	peers   fakePeers
 	ov      fakeOv
 	ref     *fakeRefresh
 	conns   fakeConns
@@ -141,7 +151,7 @@ func (r *rig) builder(t *testing.T) Tier0Builder {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := Tier0Sources{Tenant: tid, Connections: r.conns, Correlations: r.corr, Designations: r.des, HybridLinks: r.links,
+	s := Tier0Sources{Tenant: tid, Connections: r.conns, Correlations: r.corr, Designations: r.des, HybridLinks: r.links, Peers: r.peers,
 		Overrides: r.ov, Revision: fakeRev{}, Parents: r.parents, Now: func() time.Time { return t0Now }}
 	if r.ref != nil {
 		s.Refresh = r.ref
@@ -249,6 +259,45 @@ func TestNoHybridLinkOnlyWhenTheConnectionHasNone(t *testing.T) {
 	r.links.err = errors.New("db down")
 	if _, err := r.builder(t).Build(context.Background(), StagePlan, adOp()); err == nil {
 		t.Fatal("a failed link read must not become no_hybrid_link")
+	}
+}
+
+// A one-object live read cannot find peers, so an empty link set in a hybrid domain whose peer
+// directory has stored objects needs a fresh evaluation. AD-only and cloud-only connections keep the
+// live read.
+func TestEmptyLinkSetWithStoredPeersNeedsAFreshEvaluation(t *testing.T) {
+	entraOp := adOp()
+	entraOp.Target.Connection = entraConn
+	for name, c := range map[string]struct {
+		op     WriteOp
+		hasAD  bool // HasHybridLink of the AD connection
+		stored bool
+		refuse bool
+	}{
+		"hybrid AD target":     {op: adOp(), hasAD: true, stored: true, refuse: true},
+		"hybrid Entra target":  {op: entraOp, stored: true, refuse: true},
+		"hybrid, no peers yet": {op: adOp(), hasAD: true},
+		"AD only":              {op: adOp()},
+		"cloud only":           {op: entraOp},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig()
+			r.links.has, r.peers.stored, r.corr.unevaluated, r.ref = c.hasAD, c.stored, true, &fakeRefresh{}
+			_, err := r.builder(t).Build(context.Background(), StagePlan, c.op)
+			if c.refuse && !isReason(err, ReasonStaleFacts) || !c.refuse && err != nil {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+
+	r := newRig() // a fresh evaluation that found no peer is still accepted
+	r.links.has, r.peers.stored = true, true
+	if _, err := r.builder(t).Build(context.Background(), StagePlan, adOp()); err != nil {
+		t.Fatalf("fresh evaluation: %v", err)
+	}
+	r.peers.err, r.corr.unevaluated, r.ref = errors.New("db down"), true, &fakeRefresh{}
+	if _, err := r.builder(t).Build(context.Background(), StagePlan, adOp()); !isReason(err, ReasonSourceUnavailable) {
+		t.Fatalf("a failed peer read: %v", err)
 	}
 }
 

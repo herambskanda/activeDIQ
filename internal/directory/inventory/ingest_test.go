@@ -276,6 +276,75 @@ func TestIngestPreconditions(t *testing.T) {
 	})
 }
 
+// unavailableClassifier is a PairClassifier that declares itself unavailable and fails if asked.
+type unavailableClassifier struct{}
+
+func (unavailableClassifier) Unavailable() bool { return true }
+func (unavailableClassifier) Classify(context.Context, store.Tx, inventory.Ref, inventory.Ref) (inventory.PairFacts, error) {
+	return inventory.PairFacts{}, inventory.ErrNotConfigured
+}
+
+func TestIngestWithoutAClassifierFormsNothingAndRecordsNoEvaluation(t *testing.T) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
+		cg := wire(t, "12345678-1234-4234-8234-123456789abc")
+		x := newIngestEnv(t, s)
+		classified := x.ing
+		x.ing = inventory.Ingester{Classifier: unavailableClassifier{}}
+		x.link(t, true)
+		x.attest(t, true, true)
+		at := x.now.Add(-20 * time.Minute)
+		stored := func() bool {
+			v, err := x.r.LinkedPeersStored(context.Background(), x.a, x.adA)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return v
+		}
+		asOf := func(c inventory.ConnectionID) time.Time {
+			got, err := x.r.CorrelationsFor(context.Background(), x.a, inventory.Ref{Connection: c, Object: usr1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got.EvaluatedAt
+		}
+
+		// Linked, but no Entra object stored: nothing to pair, the AD side is evaluated as before.
+		if _, err := x.ingest(t, x.adA, at, adDomainHead(), adUserCG(usr1, cg)); err != nil {
+			t.Fatal(err)
+		}
+		if stored() || !asOf(x.adA).Equal(at) {
+			t.Fatalf("no entra objects: stored %v, as-of %v", stored(), asOf(x.adA))
+		}
+
+		// The Entra objects arrive, with a matching anchor: the AD cycle succeeds and vouches for nothing.
+		x.ing = classified
+		if err := x.tx(t, x.a, func(ctx context.Context, tx store.Tx) error {
+			_, err := x.ing.Populate(ctx, tx, x.enA, at, []inventory.Observation{enUserFor(enU1, cg, userSID)})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		x.ing = inventory.Ingester{Classifier: unavailableClassifier{}}
+		res, err := x.ingest(t, x.adA, at.Add(time.Minute), adUserCG(usr1, cg))
+		if err != nil || res.Pairs != 0 {
+			t.Fatalf("ad cycle: %+v %v", res, err)
+		}
+		if !stored() || !asOf(x.adA).Equal(at) || !asOf(x.enA).IsZero() || x.count(t, `SELECT count(*) FROM public.correlations`) != 0 {
+			t.Fatalf("stored %v, as-of AD %v Entra %v", stored(), asOf(x.adA), asOf(x.enA))
+		}
+
+		// A live correlation cannot be left unjudged: the cycle still fails.
+		x.ing = classified
+		if _, err := x.ingest(t, x.adA, at.Add(2*time.Minute), adUserCG(usr1, cg)); err != nil {
+			t.Fatal(err)
+		}
+		x.ing = inventory.Ingester{Classifier: unavailableClassifier{}}
+		if _, err := x.ingest(t, x.adA, at.Add(3*time.Minute), adUserCG(usr1, cg)); !errors.Is(err, inventory.ErrNotConfigured) {
+			t.Fatalf("live correlation: %v", err)
+		}
+	})
+}
+
 func TestIngestPrincipalTypeMismatchNeverPassesTheGate(t *testing.T) {
 	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		cg := wire(t, "12345678-1234-4234-8234-123456789abc")

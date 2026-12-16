@@ -55,6 +55,10 @@ func (scParents) ParentOf(context.Context, tenant.ID, inventory.Ref) (inventory.
 	return "", false, nil
 }
 
+func (scLinks) LinkedPeersStored(context.Context, tenant.ID, inventory.ConnectionID) (bool, error) {
+	return false, nil
+}
+
 type scRev struct{}
 
 func (scRev) Tier0Revision(context.Context, tenant.ID) (uint64, error) { return 7, nil }
@@ -68,7 +72,7 @@ func TestServerBuiltContextReachesClassifyDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, err := client.NewTier0Builder(client.Tier0Sources{Tenant: tid, Connections: scConns{}, Correlations: scCorr{at: t0time},
-		Designations: scDes{}, HybridLinks: scLinks{}, Overrides: scOv{}, Revision: scRev{}, Parents: scParents{}, Now: func() time.Time { return t0time }})
+		Designations: scDes{}, HybridLinks: scLinks{}, Peers: scLinks{}, Overrides: scOv{}, Revision: scRev{}, Parents: scParents{}, Now: func() time.Time { return t0time }})
 	if err != nil {
 		t.Fatal(err)
 	}

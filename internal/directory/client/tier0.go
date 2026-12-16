@@ -59,6 +59,7 @@ type Tier0Sources struct {
 	Correlations CorrelationSource
 	Designations Designations
 	HybridLinks  HybridLinks
+	Peers        LinkedPeers
 	Overrides    OverrideSource
 	Revision     RevisionSource
 	Parents      ParentSource
@@ -76,7 +77,7 @@ var errTier0Sources = errors.New("client: Tier0 builder needs a tenant and every
 func CheckTier0Sources(s Tier0Sources) error {
 	switch {
 	case s.Connections == nil, s.Correlations == nil, s.Designations == nil,
-		s.HybridLinks == nil, s.Overrides == nil, s.Revision == nil, s.Parents == nil:
+		s.HybridLinks == nil, s.Peers == nil, s.Overrides == nil, s.Revision == nil, s.Parents == nil:
 		return errTier0Sources
 	}
 	return nil
@@ -280,6 +281,10 @@ func (b *tier0Builder) statement(ctx context.Context, ref inventory.Ref, peerKin
 // zero EvaluatedAt, or a link whose tier0 status or evaluation has no as-of, is just as unknown:
 // neither may be stamped with the time of assembly. Unknown or older than the connector accepts
 // means one live re-read; if that does not settle it the write is refused.
+//
+// The live re-read reads one object, so it cannot find a peer: it settles an empty link set only when
+// no directory linked to ref's connection has stored objects. Otherwise the empty set needs a fresh
+// evaluation.
 func (b *tier0Builder) fresh(ctx context.Context, ref inventory.Ref, cs inventory.Correlations) ([]inventory.Link, time.Time, error) {
 	if asOf, known := oldestFact(cs); known && b.Now().Sub(asOf) <= statementAgeBudget {
 		return cs.Links, asOf, nil
@@ -294,7 +299,15 @@ func (b *tier0Builder) fresh(ctx context.Context, ref inventory.Ref, cs inventor
 	if cs, err = b.Correlations.CorrelationsFor(ctx, b.Tenant, ref); err != nil {
 		return nil, time.Time{}, ctxErr(ReasonSourceUnavailable, err)
 	}
-	if len(cs.Links) == 0 { // the live read found none: the fact is as of that read
+	if len(cs.Links) == 0 {
+		stored, err := b.Peers.LinkedPeersStored(ctx, b.Tenant, ref.Connection)
+		if err != nil {
+			return nil, time.Time{}, ctxErr(ReasonSourceUnavailable, err)
+		}
+		if stored {
+			return nil, time.Time{}, ctxErr(ReasonStaleFacts, nil)
+		}
+		// Nothing to pair with: the fact is as of the live read.
 		if read.IsZero() || b.Now().Sub(read) > statementAgeBudget {
 			return nil, time.Time{}, ctxErr(ReasonStaleFacts, nil)
 		}

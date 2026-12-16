@@ -230,6 +230,13 @@ func (g Ingester) correlate(ctx context.Context, tx store.Tx, entra ConnectionID
 	}
 	sort.Slice(ads, func(i, j int) bool { return ads[i] < ads[j] })
 
+	if u, ok := g.Classifier.(UnavailableClassifier); ok && u.Unavailable() {
+		skip, err := skipUnclassifiable(ctx, tx, ads)
+		if err != nil || skip {
+			return err
+		}
+	}
+
 	rec, err := cs.GetTakeover(ctx, tx, connection.ID(entra))
 	if err != nil {
 		return fmt.Errorf("inventory: takeover state: %w", err)
@@ -273,6 +280,59 @@ func (g Ingester) correlate(ctx context.Context, tx store.Tx, entra ConnectionID
 			return nil
 		}
 	}
+}
+
+// UnavailableClassifier is a PairClassifier that can say it classifies nothing, so a cycle does not
+// ask it and fail (see skipUnclassifiable).
+type UnavailableClassifier interface{ Unavailable() bool }
+
+// skipUnclassifiable decides what correlation does without a classifier. A live correlation cannot be
+// left unjudged, so it is an error. Otherwise, when a directory linked to one of ads has stored
+// objects, skip is true: nothing is formed and no evaluation is recorded, because an evaluation would
+// vouch that these connections' objects have no peer. With no such object there is nothing to pair
+// and the run goes on as usual.
+func skipUnclassifiable(ctx context.Context, tx store.Tx, ads []ConnectionID) (skip bool, err error) {
+	var live bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.correlations
+		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND state <> 'removed')`).Scan(&live); err != nil {
+		return false, fmt.Errorf("inventory: live correlations: %w", err)
+	}
+	if live {
+		return false, fmt.Errorf("%w: live correlations and no pair classifier", ErrNotConfigured)
+	}
+	return linkedPeersStored(ctx, tx, ads...)
+}
+
+// linkedPeersStored reports whether a connection joined to one of conns by a hybrid link that is not
+// removed (from either side) holds a stored user or group, in any object state.
+func linkedPeersStored(ctx context.Context, tx store.Tx, conns ...ConnectionID) (bool, error) {
+	var peers []string
+	for _, c := range conns {
+		asAD, err := (connection.Store{}).ListHybridLinks(ctx, tx, connection.ID(c), false)
+		if err != nil {
+			return false, fmt.Errorf("inventory: hybrid links: %w", err)
+		}
+		for _, l := range asAD {
+			peers = append(peers, string(l.EntraConnectionID))
+		}
+		asEntra, err := (connection.Store{}).ListHybridLinksForEntra(ctx, tx, connection.ID(c))
+		if err != nil {
+			return false, fmt.Errorf("inventory: hybrid links: %w", err)
+		}
+		for _, l := range asEntra {
+			peers = append(peers, string(l.ADConnectionID))
+		}
+	}
+	if len(peers) == 0 {
+		return false, nil
+	}
+	var stored bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.directory_objects
+		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = ANY($1::uuid[])
+		AND kind IN ('user', 'group', 'inetorgperson'))`, peers).Scan(&stored); err != nil {
+		return false, fmt.Errorf("inventory: linked peer objects: %w", err)
+	}
+	return stored, nil
 }
 
 // recordEvaluations stores the evaluation as-of first (it serialises concurrent runs, Writer.RecordEvaluation).

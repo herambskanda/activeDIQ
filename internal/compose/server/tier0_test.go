@@ -30,6 +30,9 @@ func (*t0Conns) Confirmed(context.Context, tenant.ID, connection.ID, connection.
 func (*t0Conns) HasHybridLink(context.Context, tenant.ID, connection.ID) (bool, error) {
 	return false, nil
 }
+func (*t0Conns) LinkedPeersStored(context.Context, tenant.ID, inventory.ConnectionID) (bool, error) {
+	return false, nil
+}
 func (*t0Conns) Tier0OverrideInForce(context.Context, tenant.ID, connection.ID) (*connection.Tier0Override, error) {
 	return nil, nil
 }
@@ -45,7 +48,7 @@ func (t0Parents) ParentOf(context.Context, tenant.ID, inventory.Ref) (inventory.
 }
 
 func t0Sources(c *t0Conns, inv *inventory.Fake) tier0Sources {
-	return tier0Sources{Connections: c, Correlations: inv, Designations: inv, HybridLinks: c, Overrides: c, Revision: t0Rev{}, Parents: t0Parents{}}
+	return tier0Sources{Connections: c, Correlations: inv, Designations: inv, HybridLinks: c, Peers: c, Overrides: c, Revision: t0Rev{}, Parents: t0Parents{}}
 }
 
 func t0Op() client.WriteOp {
