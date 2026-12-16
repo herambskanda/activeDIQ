@@ -76,7 +76,7 @@ func Test_publish_validation_findings(t *testing.T) {
 		"empty static stage": {env: people, edit: func(d *Definition) {
 			d.Stages = append(d.Stages, Stage{Kind: StageApproval, Quorum: QuorumAny, Assignees: []Assignee{{Kind: AssigneeRole, ID: "empty"}}})
 		}, want: []string{FindingNoAccount, FindingKernelHold}},
-		"empty fallback role": {env: env{}, want: []string{FindingNoAccount, FindingKernelHold}},
+		"empty fallback role": {env: env{}, want: []string{FindingNoAccount, FindingHoldsNotGoverned}},
 		"order clash": {env: people, other: []Published{{ID: "other", Definition: Definition{Order: 10}}},
 			want: []string{FindingOrderClash, FindingHoldsNotGoverned}},
 		"own earlier version is no clash": {env: people, other: []Published{{ID: "d1", Definition: Definition{Order: 10}}}, want: []string{FindingHoldsNotGoverned}},
