@@ -68,7 +68,11 @@
   .wf-split {
     grid-template-columns: minmax(0, 1fr);
   }
-  .wf-stack--side {
+  /* One column: the decision comes first, then the plan and its items, then the rest. */
+  .wf-stack {
+    display: contents;
+  }
+  .wf-decision {
     order: -1;
   }
 }
@@ -127,6 +131,12 @@
 }
 .wf-actions--head {
   margin-top: 0;
+}
+/* A long UPN or container path breaks inside its column, which keeps a readable width. */
+.wf-long {
+  display: inline-block;
+  min-width: 18ch;
+  overflow-wrap: anywhere;
 }
 .wf-timeline {
   display: flex;

@@ -191,7 +191,7 @@ export function DecisionPanel({ decision }: { readonly decision: Decision }) {
   } = decision;
 
   return (
-    <section className="wf-card" aria-labelledby={`${reasonId}-h`}>
+    <section className="wf-card wf-decision" aria-labelledby={`${reasonId}-h`}>
       <h2 id={`${reasonId}-h`}>{t("decisionTitle")}</h2>
       <div>
         <label className="diq-field__label" htmlFor={reasonId}>

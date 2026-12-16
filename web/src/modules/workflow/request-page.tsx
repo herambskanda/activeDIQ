@@ -358,13 +358,22 @@ function ObjectsCard({ detail: d }: { readonly detail: RequestDetail }) {
     header: string,
   ): Column<RequestItem>[] =>
     rows.some((r) => r[key] !== null)
-      ? [{ key, header, mono: true, wrap: true, cell: (r) => r[key] ?? "" }]
+      ? [
+          {
+            key,
+            header,
+            mono: true,
+            wrap: true,
+            cell: (r) => <span className="wf-long">{r[key]}</span>,
+          },
+        ]
       : [];
   const columns: Column<RequestItem>[] = [
     {
       key: "name",
       header: t("colObject"),
       rowHeader: true,
+      wrap: true,
       cell: (r) => r.targetName,
       title: (r) => r.targetName,
     },
