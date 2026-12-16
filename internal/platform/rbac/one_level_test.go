@@ -7,6 +7,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
@@ -86,7 +87,7 @@ func TestValidRootsOneLevel(t *testing.T) {
 
 // The backed-side resolution marks a one-level root even when the resolver does not.
 func TestResolveMarksOneLevelWhateverTheResolverReturns(t *testing.T) {
-	a, err := New(fakeSrc{}, withRoots(fakeRoots{}))
+	a, err := New(fakeSrc{}, withRoots(fakeRoots{}), WithAccountStatus(rbactest.ActiveAccounts{}))
 	if err != nil {
 		t.Fatal(err)
 	}

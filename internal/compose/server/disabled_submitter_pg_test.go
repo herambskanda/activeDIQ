@@ -5,6 +5,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -15,9 +16,11 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
+	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
+	"github.com/skenzeriq/activediq/internal/platform/tenant/tenanttest"
 )
 
 type dsPins struct{}
@@ -142,6 +145,59 @@ func TestQueuedOperationOfAnInactiveSubmitterIsDenied(t *testing.T) {
 					t.Fatalf("writes = %d, operation = %s; want %d, %s", writes, st.State, c.writes, c.opState)
 				}
 			})
+		}
+	})
+}
+
+// The production authorizer refuses an invited account and an id that is an account of another tenant,
+// even where a grant in this tenant names it.
+func TestComposedAuthorizerRefusesInvitedAndForeignAccounts(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		d := s.NewMigratedDatabase(t)
+		db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(db.Close)
+		a := &bkEnv{db: db, ten: tenanttest.Seed(t, d.ExecOwner, "A")}
+		b := &bkEnv{db: db, ten: tenanttest.Seed(t, d.ExecOwner, "B")}
+		const (
+			active  = "b2000000-0000-4000-8000-000000000001"
+			invited = "b2000000-0000-4000-8000-000000000002"
+			foreign = "b2000000-0000-4000-8000-000000000003"
+			role    = "d2000000-0000-4000-8000-000000000001"
+			conn    = "a2000000-0000-4000-8000-000000000001"
+			object  = "f2000000-0000-4000-8000-000000000001"
+		)
+		ten := a.ten.String()
+		a.local(t, active, "active")
+		a.local(t, invited, "invited")
+		b.local(t, foreign, "active")
+		a.exec(t, `INSERT INTO public.authz_roles (tenant_id, id, role_name, tier) VALUES ($1::uuid, $2::uuid, 'title-editor', 2)`, ten, role)
+		a.exec(t, `INSERT INTO public.authz_role_permissions (tenant_id, role_id, permission) VALUES ($1::uuid, $2::uuid, 'objects.user.set_title')`, ten, role)
+		for i, account := range []string{active, invited, foreign} {
+			grant := []string{"e2000000-0000-4000-8000-000000000001", "e2000000-0000-4000-8000-000000000002", "e2000000-0000-4000-8000-000000000003"}[i]
+			a.exec(t, `INSERT INTO public.authz_assignments (tenant_id, id, account_id, role_id, valid_from, granted_by, assignment_state)
+				VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, now() - interval '1 hour', 'test', 'active')`, ten, grant, account, role)
+			a.exec(t, `INSERT INTO public.authz_assignment_roots (tenant_id, assignment_id, ordinal, is_exclude, root_kind, connection_id, root_guid)
+				VALUES ($1::uuid, $2::uuid, 0, false, 'entra_tenant', $3::uuid, $3::uuid)`, ten, grant, conn)
+		}
+		az, err := rbacAuthorizer(db, rootFacts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := authority.WithTenant(context.Background(), ten)
+		target := authority.TargetRef{Connection: conn, GUID: object, Class: "user", NC: "dc=example"}
+		facts := authority.Facts{Exists: true, AncestorsComplete: true, Ancestors: []string{conn}}
+		for _, c := range []struct {
+			name, account string
+			allowed       bool
+		}{{"active", active, true}, {"invited", invited, false}, {"other tenant", foreign, false}} {
+			err := az.Authorize(ctx, authority.Chain{Requester: authority.Principal{ID: authority.PrincipalID(c.account), Kind: authority.Human}},
+				"objects.user.set_title", target, facts)
+			if c.allowed && err != nil || !c.allowed && !errors.Is(err, rbac.ErrDenied) {
+				t.Errorf("%s: %v", c.name, err)
+			}
 		}
 	})
 }

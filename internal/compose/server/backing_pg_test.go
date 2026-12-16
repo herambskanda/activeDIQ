@@ -238,6 +238,7 @@ func TestComposedAuthorizerRefusesResetOfBackingObject(t *testing.T) {
 			helpdsk = "c0000000-0000-4000-8000-0000000000b1"
 			admin   = "c0000000-0000-4000-8000-0000000000b2"
 		)
+		e.local(t, helpdsk, "active")
 		e.account(t, admin, "directory", e.ad, backer, "", "active")
 		assign := func(role, acct string, roots ...rbac.Root) {
 			t.Helper()

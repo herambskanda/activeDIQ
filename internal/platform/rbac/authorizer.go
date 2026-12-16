@@ -50,6 +50,7 @@ const (
 	ReasonNoTokenSource     authz.Reason = "token_source_missing"
 	ReasonAutomationDenied  authz.Reason = "automation_policy_not_granted"
 	ReasonRequesterInactive authz.Reason = "requester_account_inactive"
+	ReasonNoAccountStatus   authz.Reason = "account_status_missing"
 )
 
 func denied(r authz.Reason) error { return fmt.Errorf("%w: %s", ErrDenied, r) }
@@ -64,7 +65,7 @@ type Authorizer struct {
 	members authz.Membership // DM-36.I2; nil: group subjects grant nothing
 	tokens  TokenSource      // DM-32; nil: a chain through an API token is refused
 	reach   GroupReach       // TM-D18 membership guard; nil refuses every group-membership permission
-	account AccountStatus    // DM-30 account state; nil: not checked (tests and grant-only wiring)
+	account AccountStatus    // DM-30 account state; nil: Authorize refuses everyone
 }
 
 // AccountStatus says whether the account an authorisation is for can still act: it exists and is active.
@@ -74,7 +75,9 @@ type AccountStatus interface {
 }
 
 // WithAccountStatus makes Authorize refuse a requester who is not an active account. Work queued or held
-// before the account was disabled or deleted is authorised again when it runs, and is refused there.
+// before the account was disabled or deleted is authorised again when it runs, and is refused there. Without this option
+// Authorize refuses every requester (fail closed). Grants and ReadScopes do not call Authorize, so the
+// system actor's bootstrap (Grants.CreateRole, Grants.GrantBootstrap) needs no status source.
 func WithAccountStatus(s AccountStatus) Option { return func(a *Authorizer) { a.account = s } }
 
 // TokenSource reads an API token's constraint (DM-32): its permission subset, mandatory expiry and
@@ -138,14 +141,15 @@ func (a *Authorizer) Authorize(ctx context.Context, chain authority.Chain, perm 
 	if chain.Validate() != nil || chain.Requester.Kind != authority.Human {
 		return denied(ReasonUnsupportedChain)
 	}
-	if a.account != nil {
-		active, err := a.account.Active(ctx, tn, string(chain.Requester.ID))
-		if err != nil {
-			return fmt.Errorf("rbac: reading account state: %w", err)
-		}
-		if !active {
-			return denied(ReasonRequesterInactive)
-		}
+	if a.account == nil {
+		return denied(ReasonNoAccountStatus)
+	}
+	active, err := a.account.Active(ctx, tn, string(chain.Requester.ID))
+	if err != nil {
+		return fmt.Errorf("rbac: reading account state: %w", err)
+	}
+	if !active {
+		return denied(ReasonRequesterInactive)
 	}
 	var tokenID, policy string
 	for _, v := range chain.Via {

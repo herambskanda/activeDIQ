@@ -18,6 +18,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
+	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant/tenanttest"
@@ -302,7 +303,7 @@ func TestJobKey(t *testing.T) {
 			e.svc.QuarantineTTL = time.Minute
 			p := e.project(t)
 			id := e.upload(t, "ann", migration.SourceCSV, p, "Name\r\nPC1\r\n").Job.ID
-			prod, err := rbac.New(noAssignments{})
+			prod, err := rbac.New(noAssignments{}, rbac.WithAccountStatus(rbactest.ActiveAccounts{}))
 			if err != nil {
 				t.Fatal(err)
 			}
