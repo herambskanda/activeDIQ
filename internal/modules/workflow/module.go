@@ -75,7 +75,7 @@ func (m *Module) Register(r *module.Registrar) error {
 
 // handlers wires the API handlers to the ports the module was given; Register adds the alert notice.
 func (m *Module) handlers() *Handlers {
-	h := &Handlers{DB: m.deps.DB, Authz: m.deps.Authz, Audit: m.deps.Audit}
+	h := &Handlers{DB: m.deps.DB, Authz: m.deps.Authz, Audit: m.deps.Audit, Runner: m.deps.Runner}
 	if m.deps.ReadScopes != nil {
 		h.Scopes = m.deps.ReadScopes
 	}

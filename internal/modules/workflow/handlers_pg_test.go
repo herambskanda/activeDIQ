@@ -536,7 +536,6 @@ func TestWritesAnswer501(t *testing.T) {
 		before := snapshot()
 		base := "/requests/" + r.mine
 		for _, c := range []struct{ user, method, path, body string }{
-			{admin, "PUT", "/workflow/settings", `{"enabled":false}`},
 			{bob, "POST", base + "/approve", `{"planHash":"` + hash + `"}`},
 			{bob, "POST", base + "/reject", `{"planHash":"` + hash + `","reason":"no thanks"}`},
 			{alice, "POST", base + "/withdraw", `{}`},

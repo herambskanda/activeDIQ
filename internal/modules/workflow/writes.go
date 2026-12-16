@@ -14,11 +14,6 @@ func noEngine() error {
 	return apitypes.NotImplemented("approval workflows cannot be changed by this version")
 }
 
-// SetWorkflowEnabled implements api.Handlers.
-func (h *Handlers) SetWorkflowEnabled(context.Context, api.SetWorkflowEnabledInput) (api.SetWorkflowEnabledOutput, error) {
-	return nil, noEngine()
-}
-
 // ApproveRequest implements api.Handlers.
 func (h *Handlers) ApproveRequest(context.Context, api.ApproveRequestInput) (api.ApproveRequestOutput, error) {
 	return nil, noEngine()

@@ -46,6 +46,8 @@ type Handlers struct {
 	AlertNotice alerts.Notice
 	// FreshStepUp says whether the session's step-up is fresh; nil is never fresh.
 	FreshStepUp func(ctx context.Context, t tenant.ID, sessionID string) (bool, error)
+	// Runner runs the definition Actions and the switch-off drain; nil refuses both.
+	Runner *operation.Runner
 }
 
 func (h *Handlers) fail(what string, err error) error {
