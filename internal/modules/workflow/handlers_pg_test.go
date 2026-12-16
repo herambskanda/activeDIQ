@@ -553,15 +553,15 @@ func TestWritesAnswer501(t *testing.T) {
 
 // A hand-made cursor is the client's mistake, never a server error.
 func TestForgedCursorsAreNotServerErrors(t *testing.T) {
-	t.Skip("defect: forged cursors answer 500, not 400 (item position above int4; NUL in a list cursor key)")
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		r := newRig(t, s)
 		forge := func(json string) string { return base64.RawURLEncoding.EncodeToString([]byte(json)) }
 		for _, path := range []string{
 			"/requests/" + r.mine + "/items?cursor=" + forge(`{"a":4294967296}`),
 			"/requests?box=mine&cursor=" + forge(`{"f":"submitted","d":true,"k":"a\u0000","n":1}`),
+			"/requests?box=mine&q=a%00",
 		} {
-			if w := r.get(alice, path); w.Code >= 500 {
+			if w := r.get(alice, path); w.Code != 400 || !strings.Contains(w.Header().Get("Content-Type"), "application/problem+json") {
 				t.Errorf("%s: %d %s", path, w.Code, w.Body)
 			}
 		}

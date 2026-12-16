@@ -652,8 +652,8 @@ components:
       in: query
       required: false
       description: >-
-        Case-insensitive text found in the Request number as shown (R-0112) or in the kind (the Action id). Matched as plain text, never as
-        a pattern.
+        Case-insensitive text found in the Request number as shown (R-0112), in the kind's title as actionName shows it, or in the Action
+        id. Matched as plain text, never as a pattern.
       schema:
         type: string
         minLength: 1

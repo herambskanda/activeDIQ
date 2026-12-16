@@ -41,5 +41,9 @@ func (m *Module) Register(r *module.Registrar) error {
 			return err
 		}
 	}
-	return r.API(api.Bind(&Handlers{DB: m.deps.DB, Authz: m.deps.Authz}))
+	h := &Handlers{DB: m.deps.DB, Authz: m.deps.Authz}
+	if m.deps.ReadScopes != nil {
+		h.Scopes = m.deps.ReadScopes
+	}
+	return r.API(api.Bind(h))
 }
