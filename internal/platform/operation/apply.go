@@ -233,6 +233,13 @@ func (r *Runner) execute(ctx context.Context, t tenant.ID, tx txFunc, c *claimed
 	r.renewLoop(wctx, cancel, t, tx, c)
 	tries := 1
 	for {
+		err := tx(ctx, func(ctx context.Context, q store.Tx) error { return r.checkStanding(ctx, q, t, claimOf(c.op)) })
+		if ctx.Err() != nil {
+			return ctx.Err() // shutting down: nothing is written and the claim lapses
+		}
+		if err != nil {
+			return r.record(ctx, t, tx, c, recordSpec{failed: ReasonApprovalLapsed, outcome: audit.Denied})
+		}
 		stp, revoke, err := r.mintFor(c, c.attempt, sec)
 		if err != nil {
 			return r.record(ctx, t, tx, c, recordSpec{failed: "mint_failed"})

@@ -361,6 +361,7 @@ type prig struct {
 	dir    *dirFake
 	alerts *alertsFake
 	prov   *provFake
+	gone   *standingFake
 	tn     tenant.ID
 }
 
@@ -398,7 +399,8 @@ func newPRig(t *testing.T, s *storetest.Server, o rigOpt) *prig {
 	if err := db.WithTenant(ctx, tn, func(ctx context.Context, tx store.Tx) error { return cp.InitTenant(ctx, tx, tn) }); err != nil {
 		t.Fatal(err)
 	}
-	p := &prig{t: t, d: d, db: db, dir: newDir(), alerts: &alertsFake{}, prov: &provFake{tied: map[[2]authority.PrincipalID]bool{}}, tn: tn}
+	p := &prig{t: t, d: d, db: db, dir: newDir(), alerts: &alertsFake{}, prov: &provFake{tied: map[[2]authority.PrincipalID]bool{}}, tn: tn,
+		gone: &standingFake{}}
 	if o.class == "" {
 		o.class = Reversible
 	}
@@ -412,7 +414,7 @@ func newPRig(t *testing.T, s *storetest.Server, o rigOpt) *prig {
 		t.Fatal(err)
 	}
 	cfg := Config{SecretAttr: testSecretAttr, DB: db, Audit: ch, Authz: &authzFake{}, Registry: reg, Facts: factsFake{}, Scope: scopeFake{}, Gate: o.gate, Jobs: jobs.NewRegistry(),
-		Keys: keySrc{}, Pinner: cmpPinner(o.pinner), Credentials: cmpCreds(o.cred), Sites: o.sites, Settings: settingsFake{irreversible: o.irrev}, Provenance: p.prov, Alerts: p.alerts,
+		Keys: keySrc{}, Pinner: cmpPinner(o.pinner), Credentials: cmpCreds(o.cred), Sites: o.sites, Settings: settingsFake{irreversible: o.irrev}, Provenance: p.prov, Standing: p.gone, Alerts: p.alerts,
 		OnApplied: o.onApplied, Attempts: o.attempts, Slots: o.slots, Backoff: time.Millisecond, Lease: time.Minute}
 	if p.r, err = NewRunner(cfg); err != nil {
 		t.Fatal(err)

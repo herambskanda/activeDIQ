@@ -84,6 +84,7 @@ type Config struct {
 	Sites      SiteHints  // optional: AD sites to prefer when pinning (ADM-133); nil: none
 	Settings   Settings   // tenant settings read by the kernel hold rules
 	Provenance Provenance // the sock-puppet check of rule 8
+	Standing   Standing   // approvers still active at execution time; nil refuses every approved write
 	Alerts     Alerter
 	// Consent is the profile's tenant-consent check (ADR-0009 §7.3); nil for self-hosted, where
 	// RequiresTenantConsent is inert. PlatformAudit records PlatformAudit Actions on the platform chain
@@ -339,6 +340,8 @@ type run struct {
 	// persist: SubmitStore. The run writes the operation, its items and steps (rule 3), holds instead of
 	// failing ErrHeld, and holds a non-interactive caller's step-up instead of denying it.
 	persist bool
+	// approval is set when the run applies an approved operation; checked before every mint.
+	approval StandingClaim
 	// beforeCommit runs in the apply transaction after the last step (UndoStore marks the original undone).
 	beforeCommit func(ctx context.Context, tx store.Tx) error
 }
@@ -504,6 +507,9 @@ func (u *run) applyOne(ctx context.Context, tx store.Tx, idx int, sp StepPlan) (
 	ctx = u.pinnedFacts().StepCtx(ctx) // Apply, Verify and the re-check read on the handle (M2b-F4K P4c, H5)
 	key := step.Key{Operation: u.req.Operation, Item: idx, Step: 0}
 	u.failKey, u.failTgt = key, sp.Target
+	if err := r.checkStanding(ctx, tx, u.req.Tenant, u.approval); err != nil {
+		return StepResult{}, u.denied(ReasonApprovalLapsed, err)
+	}
 	q := r.cfg.Authz.FactsQuery(u.req.Actor, u.d.Permission, sp.Target)
 	st, revoke, err := minter.Mint(step.Spec{
 		Key: key, Attempt: 1, Actor: u.req.Actor, NC: sp.Target.NC, Pins: u.req.Pins, DSAs: u.req.DSAs, Tx: tx, Query: q,

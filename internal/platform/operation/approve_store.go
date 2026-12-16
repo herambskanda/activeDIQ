@@ -133,6 +133,9 @@ func (u *run) applyApproved(ctx context.Context, op opRecord, ap Approval) (Resu
 		}
 	}
 	t, opID := u.req.Tenant, string(u.req.Operation)
+	// The row does not carry this approval yet: the run does, for the check before each mint.
+	u.approval = claimOf(op)
+	u.approval.Operation, u.approval.ApprovedBy = opID, string(ap.Principal.ID)
 	res := Result{Operation: u.req.Operation, PlanHash: u.planHash, Action: u.d.ID}
 	err = u.r.alerted(ctx, t, u.r.txFor(t), func(ctx context.Context, tx store.Tx, raise raiser) error {
 		res.Steps = res.Steps[:0]

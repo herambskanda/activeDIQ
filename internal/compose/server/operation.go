@@ -10,6 +10,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
+	wfstore "github.com/skenzeriq/activediq/internal/modules/workflow/store"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authn"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
@@ -79,6 +80,7 @@ func operationConfig(db *store.DB, ch *audit.Chainer, facts operation.LiveFacts,
 	pinner operation.Pinner, creds operation.CredentialSource, jreg *jobs.Registry, keys operation.DEKSource) operation.Config {
 	cfg := operation.Config{SecretAttr: secretattr.IsStatic, DB: db, Audit: ch, Authz: authzr, Registry: reg, Facts: facts, Pinner: pinner, Credentials: creds, Jobs: jreg, Keys: keys, Scope: inventoryScope{}, Component: "server", OnApplied: recordOperationEffect,
 		PlatformAudit: ch, Alerts: opalert.Writer{}} // the chainer also chains the installation-scope platform chain (ADR-0009 section 6); Consent stays nil: self-hosted
+	cfg.Standing = approvalStanding{status: accountOwnerStatus{}, deciders: wfstore.ApproveDeciders}
 	if sh, ok := authzr.(operation.SiteHints); ok { // the rbac authorizer reads the assignments' site preferences (ADM-133)
 		cfg.Sites = sh
 	}

@@ -167,6 +167,33 @@ func Decisions(ctx context.Context, tx dbstore.Tx, v requests.Viewer, requestID 
 	return ds, nil
 }
 
+// ApproveDeciders returns everyone who recorded an approve decision, at any stage, on the plan of the
+// Request that wraps the operation. It takes no viewer: it serves the execution-time check that each
+// approval still counts, and returns account ids only.
+func ApproveDeciders(ctx context.Context, tx dbstore.Tx, tenant, request, operation, planHash string) ([]string, error) {
+	const q = `SELECT DISTINCT d.decider FROM public.workflow_approval_decisions d
+  JOIN public.workflow_requests r ON r.tenant_id = d.tenant_id AND r.id = d.request_id
+  WHERE d.tenant_id = $1::uuid AND d.request_id = $2::uuid AND r.operation_id = $3::uuid
+    AND d.plan_hash = $4 AND d.decision = 'approve'`
+	rows, err := tx.Query(ctx, q, tenant, request, operation, planHash)
+	if err != nil {
+		return nil, fmt.Errorf("workflow store: read approvers: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var decider string
+		if err := rows.Scan(&decider); err != nil {
+			return nil, fmt.Errorf("workflow store: scan approver: %w", err)
+		}
+		out = append(out, decider)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("workflow store: read approvers: %w", err)
+	}
+	return out, nil
+}
+
 // rowSet is the part of a result set the store reads; this package may not name pgx (tenancy T5).
 type rowSet interface {
 	Next() bool
