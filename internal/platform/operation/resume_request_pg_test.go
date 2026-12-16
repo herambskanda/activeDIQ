@@ -44,3 +44,27 @@ func TestResumeRequestQueuesAStrandedRelease(t *testing.T) {
 		}
 	})
 }
+
+// RejectRequest refuses a plan other than the one the rejecter read.
+func TestRejectRequestNeedsTheReadPlan(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		ctx := context.Background()
+		p := newPRig(t, s, rigOpt{gate: holdGate{route: Route{Kind: RouteHold, Ref: "REQ-1"}}})
+		sub, err := p.r.SubmitDirectory(ctx, p.req(itemIn{GUID: "a", Want: "n"}))
+		if err != nil || sub.State != OpAwaitingApproval {
+			t.Fatalf("%+v %v", sub, err)
+		}
+		ap := Approval{Principal: bob, Interactive: true}
+		for _, hash := range []string{"", "other"} {
+			if err := p.r.RejectRequest(ctx, p.tn, string(sub.Operation), hash, "REQ-1", ap); !errors.Is(err, ErrStalePlanHash) {
+				t.Fatalf("hash %q: %v", hash, err)
+			}
+		}
+		if p.opState(sub.Operation) != "awaiting_approval" {
+			t.Fatal("a refused rejection moved the operation")
+		}
+		if err := p.r.RejectRequest(ctx, p.tn, string(sub.Operation), sub.PlanHash, "REQ-1", ap); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

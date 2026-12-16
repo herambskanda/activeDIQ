@@ -29,6 +29,7 @@ type fakeKernel struct {
 	status                 operation.Status
 	resume                 error // what resuming an earlier release answers
 	resumed                int
+	plan                   string // the operation's plan hash now; "" matches any
 }
 
 func (k *fakeKernel) CheckDecider(context.Context, tenant.ID, string, operation.Approval, operation.DeciderKind) error {
@@ -47,7 +48,10 @@ func (k *fakeKernel) ApproveRequest(_ context.Context, _ tenant.ID, _, _, _ stri
 	return operation.Submission{State: cmp.Or(k.after, operation.OpQueued)}, nil
 }
 
-func (k *fakeKernel) RejectRequest(context.Context, tenant.ID, string, string, operation.Approval) error {
+func (k *fakeKernel) RejectRequest(_ context.Context, _ tenant.ID, _, hash, _ string, _ operation.Approval) error {
+	if k.plan != "" && hash != k.plan {
+		return operation.ErrStalePlanHash
+	}
 	if k.reject == nil {
 		k.rejected++
 	}
@@ -340,6 +344,21 @@ func TestApproveRetriesAHalfDoneRelease(t *testing.T) {
 			t.Errorf("retry: %d %s, resumed %d", code, body, k.resumed)
 		}
 		if got := r.stateOf(id); got != "approved 1" {
+			t.Errorf("state %q", got)
+		}
+	})
+}
+
+// The operation was planned again after the Request was read: the unread plan is not rejected.
+func TestRejectRefusesAPlanMadeSince(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		k := &fakeKernel{plan: fmt.Sprintf("%064x", 2)}
+		r, srv, id := decideRig(t, s, k, nil, definitions.QuorumAny, bob)
+		code, body := decide(srv, bob, id, "reject", `{"planHash":"`+planHash+`","reason":"no"}`)
+		if code != 409 || !strings.Contains(body, "plan_changed") || k.rejected != 0 {
+			t.Errorf("reject: %d %s, kernel rejects %d", code, body, k.rejected)
+		}
+		if got := r.stateOf(id); got != "in_approval 0" {
 			t.Errorf("state %q", got)
 		}
 	})

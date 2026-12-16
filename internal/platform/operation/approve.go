@@ -229,18 +229,22 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, string(ap.Princ
 // over every item, except that a rejection needs no step-up. An operation held by a workflow Request
 // is rejected only through RejectRequest.
 func (r *Runner) Reject(ctx context.Context, t tenant.ID, opID string, ap Approval) error {
-	return r.reject(ctx, t, opID, "", ap)
+	return r.reject(ctx, t, opID, "", "", ap)
 }
 
-// RejectRequest is the gate's callback for a Request that ended without approval.
-func (r *Runner) RejectRequest(ctx context.Context, t tenant.ID, opID, requestRef string, ap Approval) error {
+// RejectRequest is the gate's callback for a Request that ended without approval. planHash is the plan
+// the rejecter read: a plan made since is not rejected unread.
+func (r *Runner) RejectRequest(ctx context.Context, t tenant.ID, opID, planHash, requestRef string, ap Approval) error {
 	if requestRef == "" {
 		return ErrApprovalByRequest
 	}
-	return r.reject(ctx, t, opID, requestRef, ap)
+	if planHash == "" {
+		return ErrStalePlanHash
+	}
+	return r.reject(ctx, t, opID, planHash, requestRef, ap)
 }
 
-func (r *Runner) reject(ctx context.Context, t tenant.ID, opID, viaRequest string, ap Approval) error {
+func (r *Runner) reject(ctx context.Context, t tenant.ID, opID, planHash, viaRequest string, ap Approval) error {
 	var op opRecord
 	var targets []authority.TargetRef
 	err := r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) (err error) {
@@ -259,6 +263,9 @@ func (r *Runner) reject(ctx context.Context, t tenant.ID, opID, viaRequest strin
 	if op.RequestRef != viaRequest {
 		return ErrApprovalByRequest
 	}
+	if planHash != "" && planHash != op.PlanHash {
+		return ErrStalePlanHash
+	}
 	if err := r.checkApprover(ctx, op, ap, false); err != nil {
 		return err
 	}
@@ -266,6 +273,13 @@ func (r *Runner) reject(ctx context.Context, t tenant.ID, opID, viaRequest strin
 		return err
 	}
 	return r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+		cur, err := loadOp(ctx, tx, t, opID, true)
+		if err != nil {
+			return err
+		}
+		if cur.State == OpAwaitingApproval && (cur.PlanHash != op.PlanHash || cur.Revision != op.Revision) {
+			return ErrStalePlanHash // re-planned while the rejecter was being checked
+		}
 		if err := setOperationState(ctx, tx, t, opID, OpAwaitingApproval, OpRejected); err != nil {
 			return err
 		}

@@ -37,7 +37,7 @@ type Kernel interface {
 	CheckDecision(ctx context.Context, t tenant.ID, opID string, ap operation.Approval, kind operation.DeciderKind) error
 	ApproveRequest(ctx context.Context, t tenant.ID, opID, planHash, requestRef string, decisions []operation.BasisDecision) (operation.Submission, error)
 	ResumeRequest(ctx context.Context, t tenant.ID, opID, planHash, requestRef string) (operation.Submission, error)
-	RejectRequest(ctx context.Context, t tenant.ID, opID, requestRef string, ap operation.Approval) error
+	RejectRequest(ctx context.Context, t tenant.ID, opID, planHash, requestRef string, ap operation.Approval) error
 	StatusOf(ctx context.Context, t tenant.ID, opID string) (operation.Status, error)
 }
 
@@ -396,7 +396,7 @@ func (h *Handlers) RejectRequest(ctx context.Context, in api.RejectRequestInput)
 // rejection can then be recorded.
 func (h *Handlers) reject(ctx context.Context, d decider, r store.Request, planHash string) error {
 	ap := approval(d.v.Principal, false)
-	err := h.Kernel.RejectRequest(ctx, d.tid, r.OperationID, r.ID, ap)
+	err := h.Kernel.RejectRequest(ctx, d.tid, r.OperationID, planHash, r.ID, ap)
 	if !errors.Is(err, operation.ErrNotAwaiting) {
 		return err
 	}
