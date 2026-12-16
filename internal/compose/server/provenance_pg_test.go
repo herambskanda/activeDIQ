@@ -2,8 +2,8 @@ package server
 
 import (
 	"context"
-	"errors"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
