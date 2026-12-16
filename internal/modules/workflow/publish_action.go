@@ -42,6 +42,9 @@ type publishOutcome struct {
 	Version int `json:"version"`
 }
 
+// switchRead is store.Enabled or store.ShareEnabled.
+type switchRead func(context.Context, dbstore.Tx, string) (bool, error)
+
 // publishRefused carries the review's findings out of the Action.
 type publishRefused struct{ findings []definitions.Finding }
 
@@ -49,10 +52,12 @@ func (*publishRefused) Error() string   { return definitions.ErrRefused.Error() 
 func (*publishRefused) Unwrap() []error { return []error{definitions.ErrRefused, operation.ErrInvalid} }
 
 // review reads the draft at the revision and runs the publish checks in tx. Besides FR-07 it refuses
-// every definition whose final stage cannot hold operation.approve.
-func review(ctx context.Context, tx dbstore.Tx, tid tenant.ID, status rbac.OwnerStatus, id string, revision int) (definitions.Validated, []definitions.Published, error) {
+// every definition whose final stage cannot hold operation.approve. enabled reads the switch:
+// store.Enabled in Plan, whose transaction is READ ONLY and takes no row lock, and store.ShareEnabled
+// in the writing transaction, so that a switch-off waits for the write.
+func review(ctx context.Context, tx dbstore.Tx, tid tenant.ID, status rbac.OwnerStatus, enabled switchRead, id string, revision int) (definitions.Validated, []definitions.Published, error) {
 	var none definitions.Validated
-	on, err := store.ShareEnabled(ctx, tx, tid.String())
+	on, err := enabled(ctx, tx, tid.String())
 	if err != nil {
 		return none, nil, err
 	}
@@ -114,7 +119,7 @@ func publishAction(status rbac.OwnerStatus) (operation.Action, error) {
 			if err != nil {
 				return nil, err
 			}
-			v, published, err := review(ctx, pc.Tx, tid, status, in.DefinitionID, in.Revision)
+			v, published, err := review(ctx, pc.Tx, tid, status, store.Enabled, in.DefinitionID, in.Revision)
 			if err != nil {
 				return nil, err
 			}
@@ -152,7 +157,7 @@ func publishAction(status rbac.OwnerStatus) (operation.Action, error) {
 				return publishOutcome{}, err
 			}
 			// Reviewed again in the writing transaction: only a Validated of this moment is stored.
-			v, _, err := review(ctx, s.Tx(), tid, status, p.Payload.DefinitionID, p.Payload.Revision)
+			v, _, err := review(ctx, s.Tx(), tid, status, store.ShareEnabled, p.Payload.DefinitionID, p.Payload.Revision)
 			if err != nil {
 				return publishOutcome{}, err
 			}

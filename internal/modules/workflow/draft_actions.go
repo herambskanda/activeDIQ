@@ -103,7 +103,8 @@ func draftStep(id operation.ActionID, p draftPayload, before *definitions.Draft)
 	}}, nil
 }
 
-// planTenant reads the transaction's tenant and refuses while approval workflows are off.
+// planTenant reads the transaction's tenant and refuses while approval workflows are off. Plan is READ
+// ONLY, so the switch is read unlocked here; Apply reads it again with the row locked.
 func planTenant(ctx context.Context, tx dbstore.Tx) (string, error) {
 	var text string
 	if err := tx.QueryRow(ctx, `SELECT coalesce(current_setting('app.tenant_id', true), '')`).Scan(&text); err != nil {
@@ -112,14 +113,22 @@ func planTenant(ctx context.Context, tx dbstore.Tx) (string, error) {
 	if _, err := parseTenant(text); err != nil {
 		return "", fmt.Errorf("%w: tenant", operation.ErrInvalid)
 	}
-	on, err := store.ShareEnabled(ctx, tx, text)
-	if err != nil {
+	if err := requireOn(ctx, tx, store.Enabled, text); err != nil {
 		return "", err
 	}
-	if !on {
-		return "", store.ErrDisabled
-	}
 	return text, nil
+}
+
+// requireOn refuses with store.ErrDisabled while the switch is off.
+func requireOn(ctx context.Context, tx dbstore.Tx, enabled switchRead, tenant string) error {
+	on, err := enabled(ctx, tx, tenant)
+	if err != nil {
+		return err
+	}
+	if !on {
+		return store.ErrDisabled
+	}
+	return nil
 }
 
 // draftAt reads the draft and refuses one that is not at the revision.
@@ -159,6 +168,9 @@ func draftDefine[In any](id operation.ActionID, kind audit.Kind, input operation
 		Apply: func(ctx context.Context, s step.Step, p operation.TypedStep[draftPayload]) (draftOutcome, error) {
 			if s.Actor().Requester.Kind != authority.Human {
 				return draftOutcome{}, fmt.Errorf("%w: human_required", operation.ErrDenied)
+			}
+			if err := requireOn(ctx, s.Tx(), store.ShareEnabled, p.Payload.Tenant); err != nil {
+				return draftOutcome{}, err
 			}
 			return draftOutcome{}, write(ctx, s, p.Payload, string(s.Actor().Requester.ID))
 		},
