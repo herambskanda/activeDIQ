@@ -40,8 +40,6 @@ type Handlers struct {
 	Log   *slog.Logger         // nil: slog.Default()
 }
 
-var _ api.Handlers = (*Handlers)(nil)
-
 func (h *Handlers) fail(what string, err error) error {
 	var p *apitypes.Problem
 	if errors.As(err, &p) {
@@ -134,7 +132,7 @@ func (h *Handlers) GetWorkflowSettings(ctx context.Context, _ api.GetWorkflowSet
 		if *s.ChangedTo {
 			dir = "on"
 		}
-		out.LastChange = &api.WorkflowSettingsChange{Direction: dir, At: apitypes.Timestamp(*s.ChangedAt),
+		out.LastChange = &api.WorkflowSettingsChange{Direction: dir, At: apitypes.NewTimestamp(*s.ChangedAt),
 			ActorAccountID: actor.AccountID, ActorDisplayName: actor.DisplayName, DrainedCount: int64(s.DrainedCount)}
 		return nil
 	})
@@ -258,11 +256,7 @@ func (h *Handlers) GetRequestCounts(ctx context.Context, _ api.GetRequestCountsI
 
 // party returns the Request the viewer is a party to; every other id is the one 404.
 func party(ctx context.Context, tx dbstore.Tx, v requests.Viewer, id apitypes.UUID) (store.Request, error) {
-	text, err := uuidText(id)
-	if err != nil {
-		return store.Request{}, err
-	}
-	r, err := store.Get(ctx, tx, v, text)
+	r, err := store.Get(ctx, tx, v, id.String())
 	if errors.Is(err, store.ErrNotFound) {
 		return store.Request{}, noSuchRequest()
 	}
@@ -347,7 +341,7 @@ func detail(ctx context.Context, tx dbstore.Tx, tid tenant.ID, v requests.Viewer
 			return out, err
 		}
 		rec := api.RequestDecision{Decision: api.RequestDecisionKind(d.Decision), StageIndex: int64(max(d.Stage, 1)), Decider: who,
-			DecidedAt: apitypes.Timestamp(d.DecidedAt), PlanHash: d.PlanHash}
+			DecidedAt: apitypes.NewTimestamp(d.DecidedAt), PlanHash: d.PlanHash}
 		if d.Comment != "" {
 			c := d.Comment
 			rec.Comment = &c
@@ -477,7 +471,7 @@ func summary(v requests.Viewer, r store.Request, head operation.PlanHeader, name
 	}
 	out := api.RequestSummary{RequestID: id, Number: r.Number, ActionID: r.ActionID, ActionName: r.ActionID, State: api.RequestState(r.State),
 		Priority: api.RequestPriority(r.Priority), LinkedOperationID: op, ItemCount: int64(head.Items), Requester: requester,
-		Stage: stageOf(v, r), Assignees: []api.PersonRef{}, SubmittedAt: apitypes.Timestamp(r.CreatedAt)}
+		Stage: stageOf(v, r), Assignees: []api.PersonRef{}, SubmittedAt: apitypes.NewTimestamp(r.CreatedAt)}
 	for _, a := range r.CurrentAssignees[:min(len(r.CurrentAssignees), 100)] {
 		p, err := person(a, names)
 		if err != nil {
@@ -486,11 +480,11 @@ func summary(v requests.Viewer, r store.Request, head operation.PlanHeader, name
 		out.Assignees = append(out.Assignees, p)
 	}
 	if r.DueAt != nil {
-		t := apitypes.Timestamp(*r.DueAt)
+		t := apitypes.NewTimestamp(*r.DueAt)
 		out.DueAt = &t
 	}
 	if head.ValidUntil != nil {
-		t := apitypes.Timestamp(*head.ValidUntil)
+		t := apitypes.NewTimestamp(*head.ValidUntil)
 		out.PlanValidUntil = &t
 	}
 	return out, nil
@@ -531,7 +525,7 @@ func parseUUID(s string) (apitypes.UUID, error) {
 	if err != nil {
 		return apitypes.UUID{}, fmt.Errorf("stored id is not a uuid: %w", err)
 	}
-	return apitypes.UUID(u), nil
+	return u, nil
 }
 
 func optionalUUID(s string) *apitypes.UUID {
