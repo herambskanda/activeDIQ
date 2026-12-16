@@ -557,6 +557,85 @@ describe("Request page", () => {
     expect(api.getRequest.mock.calls.length).toBeGreaterThan(1);
   });
 
+  const planRows = (name: string, nextCursor: string | null = null) => ({
+    items: [
+      {
+        index: 0,
+        effect: "create" as const,
+        irreversible: false,
+        blocked: false,
+        blockedReason: null,
+        targetName: name,
+        targetObjectGuid: null,
+        connectionId: null,
+        userPrincipalName: null,
+        container: null,
+      },
+    ],
+    nextCursor,
+  });
+  const approveButton = () => button("Approve request") as HTMLButtonElement;
+
+  it("shows the new rows before Approve can send the new plan hash", async () => {
+    let answer: (v: ReturnType<typeof planRows>) => void = () => undefined;
+    const getRequest = vi
+      .fn()
+      .mockResolvedValueOnce(detail())
+      .mockResolvedValue(detail({ planHash: "hash-2" }));
+    const listItems = vi
+      .fn()
+      .mockResolvedValueOnce(planRows("PLAN-1-row", "c2"))
+      .mockResolvedValueOnce(planRows("PLAN-1-row-page-2"))
+      .mockImplementation(
+        () => new Promise<ReturnType<typeof planRows>>((resolve) => (answer = resolve)),
+      );
+    const approve = vi.fn().mockRejectedValueOnce(new WorkflowError("plan_changed"));
+    approve.mockResolvedValue(detail());
+    await show(<RequestPage />, fakeApi({ getRequest, listItems, approve }), at);
+    await click(button("Next page"));
+    await click(approveButton());
+
+    expect(text()).toContain("The plan changed while you were reading it");
+    expect(text()).not.toContain("PLAN-1-row");
+    expect(window.location.search).toBe("");
+    expect(listItems).toHaveBeenLastCalledWith("id-1", "", expect.anything());
+    expect(approveButton().disabled).toBe(true);
+    await click(approveButton());
+    expect(approve).toHaveBeenCalledTimes(1);
+
+    await act(async () => answer(planRows("PLAN-2-row")));
+    await flush();
+    expect(text()).toContain("PLAN-2-row");
+    expect(approveButton().disabled).toBe(false);
+    await click(approveButton());
+    expect(approve).toHaveBeenLastCalledWith("id-1", "hash-2", "");
+  });
+
+  it("says so when a polled plan differs, and drops the pending code", async () => {
+    vi.useFakeTimers();
+    const state = { state: "awaiting_run" as const };
+    const getRequest = vi
+      .fn()
+      .mockResolvedValueOnce(detail({}, state))
+      .mockResolvedValue(detail({ planHash: "hash-2" }, state));
+    const listItems = vi
+      .fn()
+      .mockResolvedValueOnce(planRows("PLAN-1-row"))
+      .mockResolvedValue(planRows("PLAN-2-row"));
+    const approve = vi.fn().mockRejectedValue(new WorkflowError("step_up_required"));
+    await show(<RequestPage />, fakeApi({ getRequest, listItems, approve }), at);
+    await click(approveButton());
+    expect(host.querySelector('input[autocomplete="one-time-code"]')).not.toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(3100);
+    });
+    await flush();
+    expect(text()).toContain("The plan changed while you were reading it");
+    expect(text()).toContain("PLAN-2-row");
+    expect(host.querySelector('input[autocomplete="one-time-code"]')).toBeNull();
+    expect(approve).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["decided_elsewhere", "Someone else decided first"],
     ["not_approver", "You are no longer an approver"],
@@ -583,7 +662,7 @@ describe("Request page", () => {
       getRequest: vi.fn(async () => detail({}, { canDecide: false, canWithdraw: true })),
     });
     await show(<RequestPage />, api, at);
-    expect(text()).toContain("You cannot approve your own request.");
+    expect(text()).toContain("Nothing runs until an approver decides.");
     await click(button("Withdraw request"));
     expect(text()).toContain("Withdraw this request?");
     expect(api.withdraw).not.toHaveBeenCalled();

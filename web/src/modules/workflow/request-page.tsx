@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 
 import "./workflow.css";
 import { formatDateTime } from "../../app/i18n";
@@ -110,7 +110,21 @@ function RequestView({
   readonly crumbs: { label: string; to?: string }[];
 }) {
   const r = d.request;
-  const decision = useDecision(d, setNote, reload);
+  // The plan whose rows are on screen. Approve waits until it is the plan the decision would name.
+  const [rowsHash, setRowsHash] = useState<string | null>(null);
+  const decision = useDecision(d, rowsHash === d.planHash, setNote, reload);
+  const { cancel } = decision;
+  const seenHash = useRef(d.planHash);
+  // A new plan (after a refusal or a poll) is never adopted silently: say so, drop the pending
+  // step-up verdict and go back to the first page of its rows.
+  useEffect(() => {
+    if (seenHash.current === d.planHash) return;
+    seenHash.current = d.planHash;
+    setRowsHash(null);
+    cancel();
+    setNote({ kind: r.canDecide ? "plan_changed" : "plan_updated" });
+    navigate(window.location.pathname, { replace: true });
+  }, [d.planHash, r.canDecide, cancel, setNote]);
   return (
     <div className="diq-page">
       <Breadcrumb label={t("crumbsLabel")} items={crumbs} />
@@ -144,7 +158,7 @@ function RequestView({
       <div className="wf-split wf-gap">
         <div className="wf-stack">
           <PlanCard detail={d} />
-          <ObjectsCard detail={d} />
+          <ObjectsCard key={d.planHash} detail={d} onShown={setRowsHash} />
         </div>
         <div className="wf-stack wf-stack--side">
           {r.canDecide && <DecisionPanel decision={decision} />}
@@ -340,7 +354,14 @@ function PlanCard({ detail: d }: { readonly detail: RequestDetail }) {
   );
 }
 
-function ObjectsCard({ detail: d }: { readonly detail: RequestDetail }) {
+/** The plan's rows. Keyed by plan hash by the caller, so rows of an older plan are never shown. */
+function ObjectsCard({
+  detail: d,
+  onShown,
+}: {
+  readonly detail: RequestDetail;
+  readonly onShown: (planHash: string) => void;
+}) {
   const api = useWorkflowApi();
   const loc = useLocation();
   const id = d.request.requestId;
@@ -349,6 +370,10 @@ function ObjectsCard({ detail: d }: { readonly detail: RequestDetail }) {
     useCallback((s: AbortSignal) => api.listItems(id, cursor, s), [api, id, cursor]),
     isRunning(d.request.state) ? RUNNING_POLL_MS : undefined,
   );
+  const ready = items.state.status === "ready";
+  useEffect(() => {
+    if (ready) onShown(d.planHash);
+  }, [ready, d.planHash, onShown]);
   const go = (next: string) =>
     navigate(`${loc.pathname}${next === "" ? "" : `?items=${encodeURIComponent(next)}`}`);
   const rows = items.state.status === "ready" ? items.state.value.items : [];

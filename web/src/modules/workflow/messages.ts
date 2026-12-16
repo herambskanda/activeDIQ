@@ -42,7 +42,7 @@ export const catalogue = defineCatalogue("workflow", {
   colNumber: "Request number",
   itemsLine: "{n, plural, one {# item} other {# items}}",
   searchLabel: "Search",
-  searchHint: "Number (R-0112) or kind",
+  searchHint: "Request number (R-0112)",
   filterKind: "Kind",
   anyKind: "Any kind",
   pagerLabel: "Pages",
@@ -91,8 +91,7 @@ export const catalogue = defineCatalogue("workflow", {
   raisedBy: "raised {at} by {by}",
   validUntil: "Plan valid until {at}",
   planOpenTitle: "What will happen if approved",
-  planOpenSub:
-    "Checked against the directory as it is now, not as it was when the request was raised.",
+  planOpenSub: "Rows are as planned. They have not been checked against the live directory.",
   planDoneTitle: "What was asked for",
   objectsTitle: "Items ({n, number})",
   objectsCaption: "Objects in this request",
@@ -153,6 +152,8 @@ export const catalogue = defineCatalogue("workflow", {
 
   staleTitle: "The plan changed while you were reading it",
   staleBody: "The new plan is shown below and your reason is kept. Check it, then decide again.",
+  updatedBody: "The new plan is shown below.",
+  approveNeedsRows: "You can approve once the items of this plan are shown.",
   decidedElsewhereTitle: "Someone else decided first",
   decidedElsewhereAnon:
     "Your decision was not recorded because the request was decided a moment ago.",
@@ -163,7 +164,7 @@ export const catalogue = defineCatalogue("workflow", {
   switchedOffBody: "This request was closed. Its changes did not run.",
 
   waitingTitle: "Waiting for an approver",
-  waitingBody: "You cannot approve your own request.",
+  waitingBody: "Nothing runs until an approver decides.",
   withdraw: "Withdraw request",
   withdrawTitle: "Withdraw this request?",
   withdrawBody: "Nothing will run. The request is closed.",

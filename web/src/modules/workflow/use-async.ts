@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { WorkflowError } from "./types";
 
@@ -17,19 +17,31 @@ export const asWorkflowError = (e: unknown): WorkflowError =>
 export function useAsync<T>(load: (signal: AbortSignal) => Promise<T>, pollMs?: number) {
   const [state, setState] = useState<Loaded<T>>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const inFlight = useRef(false);
   useEffect(() => {
     const c = new AbortController();
+    inFlight.current = true;
     setState((s) => (s.status === "ready" ? s : { status: "loading" }));
     load(c.signal).then(
-      (value) => !c.signal.aborted && setState({ status: "ready", value }),
-      (e: unknown) =>
-        !c.signal.aborted && setState({ status: "failed", error: asWorkflowError(e) }),
+      (value) => {
+        if (c.signal.aborted) return;
+        inFlight.current = false;
+        setState({ status: "ready", value });
+      },
+      (e: unknown) => {
+        if (c.signal.aborted) return;
+        inFlight.current = false;
+        setState({ status: "failed", error: asWorkflowError(e) });
+      },
     );
     return () => c.abort();
   }, [load, attempt]);
   useEffect(() => {
     if (pollMs === undefined) return;
-    const id = window.setInterval(() => setAttempt((n) => n + 1), pollMs);
+    // A read slower than the interval is left to finish, not aborted by the next tick.
+    const id = window.setInterval(() => {
+      if (!inFlight.current) setAttempt((n) => n + 1);
+    }, pollMs);
     return () => window.clearInterval(id);
   }, [pollMs]);
   const reload = useCallback(() => setAttempt((n) => n + 1), []);

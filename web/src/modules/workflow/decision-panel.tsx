@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useCallback, useId, useState } from "react";
 
 import { Banner, Button, TextInput } from "../../ds/components";
 import { useWorkflowApi } from "./api-context";
@@ -10,6 +10,7 @@ export const REASON_MAX = 1000;
 /** What a refused decision tells the page to show above the request. */
 export type DecisionNote =
   | { readonly kind: "plan_changed" }
+  | { readonly kind: "plan_updated" }
   | { readonly kind: "decided_elsewhere" }
   | { readonly kind: "not_approver" }
   | { readonly kind: "self_approval" }
@@ -23,6 +24,12 @@ export function noteBanner(note: DecisionNote) {
       return (
         <Banner tone="warn" title={t("staleTitle")}>
           {t("staleBody")}
+        </Banner>
+      );
+    case "plan_updated":
+      return (
+        <Banner tone="warn" title={t("staleTitle")}>
+          {t("updatedBody")}
         </Banner>
       );
     case "decided_elsewhere":
@@ -87,6 +94,7 @@ type Verdict = "approve" | "reject";
  */
 export function useDecision(
   detail: RequestDetail,
+  rowsShown: boolean,
   onNote: (n: DecisionNote | null) => void,
   onDecided: () => void,
 ) {
@@ -98,8 +106,11 @@ export function useDecision(
   const [codeError, setCodeError] = useState("");
   const [busy, setBusy] = useState(false);
   const reasonId = useId();
+  const cancel = useCallback(() => setPending(null), []);
 
   async function submit(decision: Verdict, withCode: boolean) {
+    // Never approve a plan whose rows the approver has not been shown.
+    if (decision === "approve" && !rowsShown) return;
     if (decision === "reject" && reason.trim() === "") {
       setReasonError(t("reasonRequired"));
       document.getElementById(reasonId)?.focus();
@@ -144,7 +155,8 @@ export function useDecision(
     reasonError,
     reasonId,
     pending,
-    cancel: () => setPending(null),
+    cancel,
+    rowsShown,
     code,
     setCode,
     codeError,
@@ -160,11 +172,16 @@ export type Decision = ReturnType<typeof useDecision>;
  * while an authenticator code is asked for, the code form's own buttons replace them.
  */
 export function DecisionButtons({ decision }: { readonly decision: Decision }) {
-  const { pending, busy, submit } = decision;
+  const { pending, busy, submit, rowsShown } = decision;
   if (pending !== null) return null;
   return (
     <div className="wf-actions wf-actions--head">
-      <Button variant="primary" loading={busy} onClick={() => void submit("approve", false)}>
+      <Button
+        variant="primary"
+        loading={busy}
+        disabled={!rowsShown}
+        onClick={() => void submit("approve", false)}
+      >
         {t("approveButton")}
       </Button>
       <Button loading={busy} onClick={() => void submit("reject", false)}>
@@ -188,6 +205,7 @@ export function DecisionPanel({ decision }: { readonly decision: Decision }) {
     codeError,
     busy,
     submit,
+    rowsShown,
   } = decision;
 
   return (
@@ -239,13 +257,19 @@ export function DecisionPanel({ decision }: { readonly decision: Decision }) {
             onChange={(e) => setCode(e.target.value)}
           />
           <div className="wf-actions">
-            <Button type="submit" variant="primary" loading={busy}>
+            <Button
+              type="submit"
+              variant="primary"
+              loading={busy}
+              disabled={pending === "approve" && !rowsShown}
+            >
               {pending === "approve" ? t("confirmApprove") : t("confirmReject")}
             </Button>
             <Button onClick={cancel}>{t("cancel")}</Button>
           </div>
         </form>
       )}
+      {!rowsShown && <p className="diq-hint">{t("approveNeedsRows")}</p>}
       <span className="diq-sr-only" role="status">
         {busy ? t("working") : ""}
       </span>
