@@ -104,6 +104,9 @@ func Test_publish_validation_findings(t *testing.T) {
 		"two levels must release": {env: people, edit: func(d *Definition) {
 			d.Stages = append(d.Stages, Stage{Kind: StageApproval, Quorum: QuorumAny, Assignees: []Assignee{role}})
 		}, want: []string{FindingKernelHold}},
+		"all of a role must release": {env: people, edit: func(d *Definition) {
+			d.Stages[0] = Stage{Kind: StageApproval, Quorum: QuorumAll, Assignees: []Assignee{role}}
+		}, want: []string{FindingKernelHold}},
 		"unknown scope": {env: people, edit: func(d *Definition) {
 			d.AppliesTo.Scopes = []Scope{{Kind: ScopeOU, Connection: "c", Object: "gone"}}
 		}, want: []string{FindingUnknownReference, FindingHoldsNotGoverned}},

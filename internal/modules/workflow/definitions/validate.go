@@ -341,13 +341,19 @@ func (r *review) lookups(ctx context.Context, id string, published []Published) 
 	if !r.releases {
 		switch {
 		// A held operation must never fall from several levels to the kernel's one approval.
-		case len(t.HoldReasons) > 0 || len(r.def.Stages) > 1:
+		case len(t.HoldReasons) > 0 || len(r.def.Stages) > 1 || slices.ContainsFunc(r.def.Stages, needsSeveral):
 			r.refuse(FindingKernelHold, len(r.def.Stages))
 		default:
 			r.findings = append(r.findings, Finding{Code: FindingHoldsNotGoverned})
 		}
 	}
 	return r.warnings(ctx, dynamic)
+}
+
+// needsSeveral reports a quorum of all assignees. The one exception is a stage held by the targets'
+// managers alone, where "all" means each item has its own single approver (and "any" is refused).
+func needsSeveral(s Stage) bool {
+	return s.Quorum == QuorumAll && (len(s.Assignees) != 1 || s.Assignees[0].Kind != AssigneeManagerOfTarget)
 }
 
 func (r *review) mayRelease(ctx context.Context, accounts []Account, dynamic bool) (bool, error) {
