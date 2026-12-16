@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -33,7 +34,7 @@ const (
 // storeClasses are the target classes authorised as rows of activeDIQ's own store.
 // Module classes are named here as strings: the kernel does not import modules. compose/server checks that
 // every Store Action's class is listed.
-var storeClasses = []string{TargetClassRole, TargetClassAssignment, TargetClassTenant, TargetClassReportSchedule, "settings", "migration_project", "migration_job", "report_settings", "notify_settings", "legal_hold", "agent_policy"}
+var storeClasses = []string{TargetClassRole, TargetClassAssignment, TargetClassTenant, TargetClassReportSchedule, "settings", "migration_project", "migration_job", "report_settings", "notify_settings", "legal_hold", "agent_policy", "correlation"}
 
 // IsStoreClass reports whether class c is authorised as a row of activeDIQ's own store.
 func IsStoreClass(c string) bool { return slices.Contains(storeClasses, c) }
@@ -149,8 +150,9 @@ func (a *Authorizer) Authorize(ctx context.Context, chain authority.Chain, perm 
 		if err != nil {
 			return denied(ReasonTokenUnusable)
 		}
-		// Control-plane authority is personal (DM-36.I4): no token carries it, whatever its subset says.
-		if authz.NeverCrosses(perm) {
+		// Legal hold authority is personal: no token carries it, whatever its subset says. This rule is for
+		// compliance. only; other permissions stay owner ∩ token subset (DM-32.I1, TM-TB2-T8).
+		if strings.HasPrefix(string(perm), "compliance.") {
 			return denied(ReasonTokenControlPlane)
 		}
 		tok = &c

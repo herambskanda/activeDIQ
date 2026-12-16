@@ -68,7 +68,7 @@ func ReconfirmCorrelation(owners OwnerSource) (operation.Action, error) {
 		Descriptor: operation.Descriptor{
 			ID: ReconfirmActionID, Version: 1, Permission: ReconfirmPermission, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/CorrelationReconfirm",
-			Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: AuditCorrelationReconfirmed, StepUp: true, ControlPlane: true,
+			Target: operation.TargetStore, TargetClass: TargetClassCorrelation, Reversibility: operation.Irreversible, AuditKind: AuditCorrelationReconfirmed, StepUp: true, ControlPlane: true,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in ReconfirmInput) ([]operation.TypedStep[reconfirmPayload], error) {
 			p, err := w.PendingReconfirmation(ctx, pc.Tx, in.CorrelationID)
@@ -88,7 +88,7 @@ func ReconfirmCorrelation(owners OwnerSource) (operation.Action, error) {
 			}
 			return []operation.TypedStep[reconfirmPayload]{{
 				Plan: operation.StepPlan{
-					Target: authority.TargetRef{Connection: string(p.Entra.Connection), GUID: p.ID, Class: TargetClassCorrelation},
+					Target: authority.TargetRef{GUID: p.ID, Class: TargetClassCorrelation},
 					Kind:   "connections.correlation.reconfirm",
 					Diff: []operation.Change{
 						{Attribute: "ad_object_guid", Before: []string{string(p.AD.Object)}, After: []string{string(p.AD.Object)}},

@@ -13,10 +13,9 @@ import (
 // targets as directory objects, not as store rows. An Action joins here only if every step it plans has
 // a Connection.
 var directoryTargeted = map[operation.ActionID]string{
-	"connections.hybrid_link.confirm":   "a domain naming context and an Entra tenant",
-	"connections.hybrid_link.declare":   "a domain naming context and an Entra tenant",
-	"connections.hybrid_link.remove":    "a domain naming context and an Entra tenant",
-	"connections.correlation.reconfirm": "a correlation on the Entra connection",
+	"connections.hybrid_link.confirm": "a domain naming context and an Entra tenant",
+	"connections.hybrid_link.declare": "a domain naming context and an Entra tenant",
+	"connections.hybrid_link.remove":  "a domain naming context and an Entra tenant",
 }
 
 // The authoriser reads a target class that is not a store class as a directory object and refuses it for
