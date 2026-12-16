@@ -73,3 +73,13 @@ func SetSettings(ctx context.Context, tx store.Tx, sink audit.Sink, eventID, ten
 	}
 	return nil
 }
+
+// LastChange says who last changed the settings and when; at is nil while they were never changed.
+func LastChange(ctx context.Context, tx store.Tx, tenantID string) (by string, at *time.Time, err error) {
+	err = tx.QueryRow(ctx, `SELECT coalesce(changed_by, ''), changed_at FROM public.workflow_alert_settings WHERE tenant_id = $1::uuid`,
+		tenantID).Scan(&by, &at)
+	if err != nil && !store.IsNoRows(err) {
+		return "", nil, fmt.Errorf("workflow alerts: read last change: %w", err)
+	}
+	return by, at, nil
+}

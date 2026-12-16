@@ -18,9 +18,10 @@ const (
 var fw1Operations = []string{
 	"approveRequest", "rejectRequest", "passRequestReview", "runRequest",
 	"listRequests", "getRequest", "listRequestItems", "getRequestCounts",
+	"acknowledgeRequestAlert", // S6 (security-architect ruling 2026-12-09): the ninth and last
 }
 
-// fw1AllLanded turns on the exact-eight rule. The slice that adds the last two operations (M2d-F1 S3)
+// fw1AllLanded turns on the exact-nine rule. The slice that adds the last two operations (M2d-F1 S3)
 // sets it; until then the two sets must be equal and inside fw1Operations.
 var fw1AllLanded = false
 

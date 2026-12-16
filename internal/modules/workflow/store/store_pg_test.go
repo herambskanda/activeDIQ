@@ -208,7 +208,7 @@ func TestPredicatesMatchRequestsFragments(t *testing.T) {
 			viewer(e.a, "nobody", false), viewer(e.a, "nobody", true)}
 		e.must(e.a, func(ctx context.Context, tx dbstore.Tx) error {
 			for _, v := range viewers {
-				for _, box := range []requests.Box{requests.BoxToApprove, requests.BoxMine, requests.BoxAll} {
+				for _, box := range []requests.Box{requests.BoxToApprove, requests.BoxMine, requests.BoxAll, requests.BoxAttention} {
 					frag, ferr := requests.BoxPredicate(v, box, requests.DefaultColumns, 1)
 					var got []string
 					var cur *Cursor

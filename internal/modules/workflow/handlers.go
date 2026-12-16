@@ -10,11 +10,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/skenzeriq/activediq/internal/modules/workflow/alerts"
 	"github.com/skenzeriq/activediq/internal/modules/workflow/api"
 	"github.com/skenzeriq/activediq/internal/modules/workflow/requests"
 	"github.com/skenzeriq/activediq/internal/modules/workflow/store"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
+	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authn"
 	"github.com/skenzeriq/activediq/internal/platform/authn/tenantref"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -39,6 +41,9 @@ type Handlers struct {
 	Log   *slog.Logger         // nil: slog.Default()
 	// Scopes yields the viewer's directory read scope for the container of a create; nil names no container.
 	Scopes rbac.ReadScopeProducer
+	Audit  audit.Sink // nil refuses the alert writes
+	// FreshStepUp says whether the session's step-up is fresh; nil is never fresh.
+	FreshStepUp func(ctx context.Context, t tenant.ID, sessionID string) (bool, error)
 }
 
 func (h *Handlers) fail(what string, err error) error {
@@ -118,6 +123,12 @@ func (h *Handlers) GetWorkflowSettings(ctx context.Context, _ api.GetWorkflowSet
 			return err
 		}
 		out.Enabled = s.Enabled
+		n, err := alerts.Attention(ctx, tx, v)
+		if err != nil {
+			return err
+		}
+		attention := int64(n)
+		out.Attention = &attention
 		if s.ChangedAt == nil || s.ChangedTo == nil {
 			return nil
 		}
@@ -250,6 +261,12 @@ func (h *Handlers) GetRequestCounts(ctx context.Context, _ api.GetRequestCountsI
 			all := int64(n)
 			out.All = &all
 		}
+		unseen, err := alerts.Attention(ctx, tx, v)
+		if err != nil {
+			return err
+		}
+		attention := int64(unseen)
+		out.Attention = &attention
 		return nil
 	})
 	if err != nil {
@@ -279,7 +296,13 @@ func (h *Handlers) GetRequest(ctx context.Context, in api.GetRequestInput) (api.
 		if err != nil {
 			return err
 		}
-		out, err = detail(ctx, tx, tid, v, r)
+		if out, err = detail(ctx, tx, tid, v, r); err != nil {
+			return err
+		}
+		out.Alert, err = h.requestAlert(ctx, tx, tid, v, r.ID)
+		if errors.Is(err, alerts.ErrNoAlert) {
+			return nil
+		}
 		return err
 	})
 	if err != nil {

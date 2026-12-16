@@ -50,6 +50,10 @@ func (m *Module) Register(r *module.Registrar) error {
 	if m.deps.ReadScopes != nil {
 		h.Scopes = m.deps.ReadScopes
 	}
+	h.Audit = m.deps.Audit
+	if m.deps.StepUp != nil {
+		h.FreshStepUp = m.deps.StepUp.FreshSession
+	}
 	if err := r.API(api.Bind(h)); err != nil {
 		return err
 	}

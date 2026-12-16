@@ -606,6 +606,126 @@ paths:
           $ref: shared/problems.yaml#/components/responses/Internal
         "501":
           $ref: shared/problems.yaml#/components/responses/NotImplemented
+  /workflow/alert-settings:
+    get:
+      tags: [workflow]
+      operationId: getWorkflowAlertSettings
+      summary: Read the failed-change alert settings
+      description: >-
+        Who is told when an approved change does not fully land. Needs workflow.admin (control-plane). Session principals only. While
+        approval workflows are off: 404 feature_disabled.
+      x-permission: workflow.admin
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-123]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      responses:
+        "200":
+          description: The settings
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/WorkflowAlertSettings
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+    put:
+      tags: [workflow]
+      operationId: setWorkflowAlertSettings
+      summary: Change the failed-change alert settings
+      description: >-
+        A direct audited settings write. A change that tells fewer people (alertsEnabled or notifyAdmins turned off) needs a fresh step-up,
+        else 403 with errors[].code step_up_required and nothing written; a change that tells more needs none. An unchanged value is 200 with
+        no write and no event. Audit: workflow.alert_settings.changed (before and after). Needs workflow.admin (control-plane). Session
+        principals only. While approval workflows are off: 404 feature_disabled.
+      x-permission: workflow.admin
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 1024
+      x-activediq-parity: [ADM-123]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: modules/workflow.yaml#/components/schemas/SetWorkflowAlertSettingsRequest
+      responses:
+        "200":
+          description: The settings after the call
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/WorkflowAlertSettings
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "415":
+          $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+  /requests/{requestId}/alert/acknowledge:
+    post:
+      tags: [workflow]
+      operationId: acknowledgeRequestAlert
+      summary: Acknowledge your own failed-change alert
+      description: >-
+        Marks the caller's own alert of the Request as seen. The account is the session's; no account or alert id is accepted. It changes no
+        other person's alert, the Request or the Operation. A caller who is not a party gets the 404 of a missing id; a party with no alert
+        gets 404. Acknowledging twice is 200 with no write and no second event. While approval workflows are off: 404 feature_disabled. Session principals
+        only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
+      x-permission: authenticated
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+      x-activediq-parity: [ADM-123]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: modules/workflow.yaml#/components/parameters/RequestId
+        - $ref: shared/scalars.yaml#/components/parameters/IdempotencyKey
+      responses:
+        "200":
+          description: The caller's alert after the call
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/RequestAlert
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "422":
+          $ref: shared/problems.yaml#/components/responses/IdempotencyKeyReuse
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
 components:
   parameters:
     RequestId:
@@ -710,7 +830,7 @@ components:
       enum: [create, modify, delete, move, enable, disable, reset, noop]
     RequestBox:
       type: string
-      enum: [to-approve, mine, all]
+      enum: [to-approve, mine, all, attention]
     RequestState:
       description: Where a Request is. Clients ignore values they do not know.
       type: string
@@ -773,6 +893,12 @@ components:
       properties:
         enabled:
           type: boolean
+        attention:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          description: >-
+            Requests with a failed-change alert the caller has not acknowledged, answered whatever the switch says. A number only.
         lastChange:
           $ref: modules/workflow.yaml#/components/schemas/WorkflowSettingsChange
     WorkflowSettingsChange:
@@ -807,6 +933,71 @@ components:
       properties:
         enabled:
           type: boolean
+    RequestAlert:
+      description: >-
+        The caller's own failed-change alert. It carries a class, times and item counts, never a name or a value. counts is omitted unless
+        the caller may read the whole directory (tenant-wide directory.read), because a count of items the caller may not read is detail.
+      type: object
+      required: [class, raisedAt, acknowledged]
+      properties:
+        class:
+          $ref: modules/workflow.yaml#/components/schemas/RequestAlertClass
+        raisedAt:
+          type: string
+          format: date-time
+        acknowledged:
+          type: boolean
+        counts:
+          $ref: modules/workflow.yaml#/components/schemas/RequestAlertCounts
+    RequestAlertClass:
+      type: string
+      x-activediq-enum: open
+      enum: [item_failed, run_failed, not_executed, run_cancelled]
+    RequestAlertCounts:
+      type: object
+      required: [failed, total]
+      properties:
+        failed:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        total:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+    WorkflowAlertSettings:
+      type: object
+      required: [alertsEnabled, notifyAdmins]
+      properties:
+        alertsEnabled:
+          type: boolean
+        notifyAdmins:
+          type: boolean
+        lastChange:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowAlertSettingsChange
+    WorkflowAlertSettingsChange:
+      description: Who last changed the alert settings and when. Absent while they were never changed.
+      type: object
+      required: [at, actorAccountId, actorDisplayName]
+      properties:
+        at:
+          type: string
+          format: date-time
+        actorAccountId:
+          type: string
+          format: uuid
+        actorDisplayName:
+          type: string
+          maxLength: 256
+    SetWorkflowAlertSettingsRequest:
+      type: object
+      required: [alertsEnabled, notifyAdmins]
+      additionalProperties: false
+      properties:
+        alertsEnabled:
+          type: boolean
+        notifyAdmins:
+          type: boolean
     RequestCounts:
       type: object
       required: [toApprove, mine]
@@ -824,6 +1015,11 @@ components:
           minimum: 0
           maximum: 9007199254740991
           description: Present only for a workflow.admin holder.
+        attention:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          description: Requests with a failed-change alert the caller has not acknowledged.
     RequestSummary:
       type: object
       required: [requestId, number, actionId, state, priority, linkedOperationId, actionName, itemCount, requester, stage, assignees, submittedAt, dueAt, planValidUntil, canDecide, canWithdraw, canResubmit, canRetryFailedItems]
@@ -956,6 +1152,8 @@ components:
       type: object
       required: [request, planHash, planCounts, irreversibleCount, blockedCount, definitionName, definitionVersion, previousRequestId, externalTicket, decisions]
       properties:
+        alert:
+          $ref: modules/workflow.yaml#/components/schemas/RequestAlert
         request:
           $ref: modules/workflow.yaml#/components/schemas/RequestSummary
         planHash:

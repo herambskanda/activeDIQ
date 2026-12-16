@@ -345,11 +345,11 @@ func TestListAndCountsShowOnlyOwnRequests(t *testing.T) {
 		}
 
 		for user, want := range map[string]string{
-			alice: `{"mine":1,"toApprove":0}`,
-			bob:   `{"mine":0,"toApprove":1}`,
-			carol: `{"mine":0,"toApprove":0}`,
-			eve:   `{"mine":0,"toApprove":0}`,
-			admin: `{"all":2,"mine":0,"toApprove":0}`,
+			alice: `{"attention":0,"mine":1,"toApprove":0}`,
+			bob:   `{"attention":0,"mine":0,"toApprove":1}`,
+			carol: `{"attention":0,"mine":0,"toApprove":0}`,
+			eve:   `{"attention":0,"mine":0,"toApprove":0}`,
+			admin: `{"all":2,"attention":0,"mine":0,"toApprove":0}`,
 		} {
 			var m map[string]any
 			r.decode(r.get(user, "/requests/counts"), &m)
