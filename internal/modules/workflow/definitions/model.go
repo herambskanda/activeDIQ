@@ -1,0 +1,155 @@
+// Package definitions is the WorkflowDefinition model (DM-64; M2d-F1 S2): its typed body, the publish
+// checks of FR-07, the choice of one definition for a planned operation (FR-06) and the "Manager
+// approves" preset. It has no I/O of its own: what publishing must look up comes through Env.
+package definitions
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/skenzeriq/activediq/internal/platform/operation"
+)
+
+// AssigneeKind says how a stage names who decides.
+type AssigneeKind string
+
+// Assignee kinds. The two manager kinds are dynamic: they are resolved per Request (FR-09).
+const (
+	AssigneeAccount            AssigneeKind = "account"
+	AssigneeRole               AssigneeKind = "role"
+	AssigneeGroup              AssigneeKind = "group"
+	AssigneeManagerOfTarget    AssigneeKind = "manager_of_target"
+	AssigneeManagerOfRequester AssigneeKind = "manager_of_requester"
+)
+
+// Assignee is one entry of a stage. ID is the account id, the role id or the group's objectGUID;
+// Connection is set for a group only.
+type Assignee struct {
+	Kind       AssigneeKind `json:"kind"`
+	ID         string       `json:"id,omitempty"`
+	Connection string       `json:"connection,omitempty"`
+}
+
+// Dynamic reports whether the assignee is resolved per Request.
+func (a Assignee) Dynamic() bool {
+	return a.Kind == AssigneeManagerOfTarget || a.Kind == AssigneeManagerOfRequester
+}
+
+// StageKind is review, approval or execute.
+type StageKind string
+
+// Stage kinds, in the order stages must come (FR-08).
+const (
+	StageReview   StageKind = "review"
+	StageApproval StageKind = "approval"
+	StageExecute  StageKind = "execute"
+)
+
+// Quorum is how many assignees of a stage must decide.
+type Quorum string
+
+// Quorums.
+const (
+	QuorumAny Quorum = "any"
+	QuorumAll Quorum = "all"
+)
+
+// Stage is one level of a definition. Fallback is static and takes over when the assignees cannot.
+type Stage struct {
+	Kind      StageKind  `json:"kind"`
+	Assignees []Assignee `json:"assignees"`
+	Fallback  []Assignee `json:"fallback,omitempty"`
+	Quorum    Quorum     `json:"quorum"`
+}
+
+// ScopeKind is ou, group or connection.
+type ScopeKind string
+
+// Scope kinds.
+const (
+	ScopeOU         ScopeKind = "ou"
+	ScopeGroup      ScopeKind = "group"
+	ScopeConnection ScopeKind = "connection"
+)
+
+// Scope names a target scope by connection and objectGUID, never by DN. Object is empty for a
+// connection scope.
+type Scope struct {
+	Kind       ScopeKind `json:"kind"`
+	Connection string    `json:"connection"`
+	Object     string    `json:"object,omitempty"`
+}
+
+// AppliesTo selects the operations a definition governs. An empty list means "any", except
+// HoldReasons: an operation the kernel holds is matched only when its reason is named.
+type AppliesTo struct {
+	Actions         []string               `json:"actions,omitempty"`
+	Scopes          []Scope                `json:"scopes,omitempty"`
+	RequesterRoles  []string               `json:"requesterRoles,omitempty"`
+	RequesterGroups []string               `json:"requesterGroups,omitempty"`
+	Origins         []string               `json:"origins,omitempty"`
+	HoldReasons     []operation.HoldReason `json:"holdReasons,omitempty"`
+	MinItems        int                    `json:"minItems,omitempty"`
+}
+
+// Definition is the body of one version. The lower Order wins when several match.
+type Definition struct {
+	Name               string    `json:"name"`
+	Order              int       `json:"order"`
+	AppliesTo          AppliesTo `json:"appliesTo"`
+	Stages             []Stage   `json:"stages"`
+	ExpireAfterSeconds int64     `json:"expireAfterSeconds"`
+}
+
+// Published is one published or archived version, the thing a Request pins (DM-64.I3).
+type Published struct {
+	ID      string
+	Version int
+	Definition
+}
+
+// Expiry bounds and default (FR-13).
+const (
+	MinExpiry     = time.Hour
+	MaxExpiry     = 90 * 24 * time.Hour
+	DefaultExpiry = 14 * 24 * time.Hour
+)
+
+// ErrBadBody is returned for a stored or submitted body that is not exactly a Definition.
+var ErrBadBody = errors.New("workflow definition: bad body")
+
+// Decode reads a body strictly. An unknown member is an error: a misspelt criterion that was dropped
+// would widen or empty what the definition governs.
+func Decode(raw []byte) (Definition, error) {
+	var d Definition
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&d); err != nil {
+		return Definition{}, fmt.Errorf("%w: %w", ErrBadBody, err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return Definition{}, fmt.Errorf("%w: data after the object", ErrBadBody)
+	}
+	return d, nil
+}
+
+// ManagerApproves is the preset: one approval stage held by the manager of each target, with the
+// given static fallback.
+func ManagerApproves(order int, actions []string, fallback []Assignee) Definition {
+	return Definition{
+		Name:      "Manager approves",
+		Order:     order,
+		AppliesTo: AppliesTo{Actions: actions},
+		Stages: []Stage{{
+			Kind:      StageApproval,
+			Assignees: []Assignee{{Kind: AssigneeManagerOfTarget}},
+			Fallback:  fallback,
+			Quorum:    QuorumAll,
+		}},
+		ExpireAfterSeconds: int64(DefaultExpiry / time.Second),
+	}
+}
