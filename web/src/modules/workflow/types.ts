@@ -44,7 +44,7 @@ export type WorkflowErrorKind =
   | "forbidden"
   | "step_up_required"
   | "plan_changed"
-  | "decided_elsewhere"
+  | "conflict"
   | "not_approver"
   | "self_approval"
   | "assignee_changed"
@@ -58,6 +58,8 @@ export class WorkflowError extends Error {
     readonly kind: WorkflowErrorKind,
     /** Trace ID of the failed call, shown in the error panel. */
     readonly traceId?: string,
+    /** The server's own sentence for the refusal, shown as it came. */
+    readonly detail?: string,
   ) {
     super(kind);
   }

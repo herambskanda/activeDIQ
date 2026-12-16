@@ -158,9 +158,8 @@ export const catalogue = defineCatalogue("workflow", {
   staleBody: "The new plan is shown below and your reason is kept. Check it, then decide again.",
   updatedBody: "The new plan is shown below.",
   approveNeedsRows: "You can approve once the items of this plan are shown.",
-  decidedElsewhereTitle: "Someone else decided first",
-  decidedElsewhereAnon:
-    "Your decision was not recorded because the request was decided a moment ago.",
+  decisionRefused: "The server refused your decision",
+  decisionCheckTimeline: "Check the timeline to see whether your decision was recorded.",
   notApproverTitle: "You are no longer an approver of this request",
   notApproverBody:
     "Your decision was not recorded. Ask a workflow administrator if you need approver access back.",

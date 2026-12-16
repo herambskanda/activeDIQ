@@ -655,7 +655,7 @@ describe("Request page", () => {
   });
 
   it.each([
-    ["decided_elsewhere", "Someone else decided first"],
+    ["conflict", "The server refused your decision"],
     ["not_approver", "You are no longer an approver"],
     ["self_approval", "You cannot approve your own request"],
     ["assignee_changed", "The approvers of this request changed"],
@@ -673,6 +673,22 @@ describe("Request page", () => {
     await click(button("Approve request"));
     expect(text()).toContain("Your decision was not recorded");
     expect(button("Approve request")).toBeDefined();
+  });
+
+  it.each([
+    ["conflict", "the request is not awaiting this decision; reload it"],
+    ["failed", "running an approved request is not built"],
+    ["forbidden", "you may not approve every item of this request"],
+  ] as const)("shows the server's words for a %s refusal and re-reads", async (kind, words) => {
+    const approve = vi.fn().mockRejectedValue(new WorkflowError(kind, "9f3c", words));
+    const api = fakeApi({ approve });
+    await show(<RequestPage />, api, at);
+    await click(button("Approve request"));
+    expect(text()).toContain("The server refused your decision");
+    expect(text()).toContain(words);
+    expect(text()).toContain("Trace 9f3c");
+    expect(text()).not.toContain("Your decision was not recorded");
+    expect(api.getRequest.mock.calls.length).toBeGreaterThan(1);
   });
 
   it("withdraws after a confirmation that names the effect, focus on the safe choice", async () => {

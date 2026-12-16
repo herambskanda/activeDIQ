@@ -316,7 +316,7 @@ function Actions({
       {failed !== null && (
         <div className="wf-gap">
           <Banner tone="crit" title={t("actionFailed")}>
-            {t("decisionFailedBody")}
+            {failed.detail ?? t("decisionFailedBody")}
             {failed.traceId !== undefined && (
               <span className="diq-mono"> {t("traceId", { id: failed.traceId })}</span>
             )}

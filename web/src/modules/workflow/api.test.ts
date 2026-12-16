@@ -48,12 +48,13 @@ describe("toWorkflowError", () => {
     [404, "feature_disabled", "workflows_off"],
     [404, undefined, "not_found"],
     [403, undefined, "forbidden"],
-    [409, undefined, "decided_elsewhere"],
+    [409, undefined, "conflict"],
     [500, undefined, "failed"],
   ] as const)("%i %s becomes %s and keeps the trace", (status, code, kind) => {
     const e = toWorkflowError(problem(status, code));
     expect(e.kind).toBe(kind);
     expect(e.traceId).toBe("t-1");
+    expect(e.detail).toBe("x");
   });
   it("treats a network failure as unavailable", () => {
     expect(toWorkflowError(new TypeError("fetch failed")).kind).toBe("unavailable");
