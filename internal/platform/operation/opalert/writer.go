@@ -12,8 +12,11 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/store"
+	"github.com/skenzeriq/activediq/internal/platform/tablekind"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
+
+var _ = tablekind.Declare(tablekind.Table{Name: "public.security_alerts", Entity: "DM-96", Kind: tablekind.Tenant})
 
 // Writer is the operation.Alerter.
 type Writer struct{}

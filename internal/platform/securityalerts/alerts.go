@@ -16,8 +16,11 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/store"
+	"github.com/skenzeriq/activediq/internal/platform/tablekind"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
+
+var _ = tablekind.Declare(tablekind.Table{Name: "public.security_alert_acks", Entity: "DM-97", Kind: tablekind.Tenant, AppendOnly: true})
 
 // The kinds of an alert.
 const (
