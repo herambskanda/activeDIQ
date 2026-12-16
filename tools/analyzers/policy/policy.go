@@ -179,6 +179,7 @@ var TestSupport = []string{
 	"internal/testlab/harnessdocker",                // docker run/rm/reap of harness Postgres containers, fixed argv (T-0377, T-0800)
 	"internal/connector/credential/credentialtest",  // in-memory unsealed Entra keys; a product import bypasses DM-11 sealing (T-1493)
 	"internal/connector/labadmin",                   // lab-only LDAP admin that builds hostile DNs by hand in lab tests (T-0800)
+	"internal/platform/rbac/rbactest",               // every account reads as active; a product import would undo the disabled-account refusal
 	"internal/platform/authz/authztest",             // forges authz.ReadScope; production must never import (T-1679)
 	"internal/platform/keys/keystest",               // fake KMS: a product import would run with fake key custody (T-1679)
 	"internal/platform/authn/sso/saml/samltest",     // SAML IdP/assertion kit: signs assertions for tests (T-1679)
