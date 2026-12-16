@@ -25,6 +25,7 @@ type fakeKernel struct {
 	released               [][]operation.BasisDecision
 	rejected               int
 	after                  operation.OperationState // what a release leaves; "" is queued
+	status                 operation.Status
 }
 
 func (k *fakeKernel) CheckDecider(context.Context, tenant.ID, string, operation.Approval, operation.DeciderKind) error {
@@ -48,6 +49,10 @@ func (k *fakeKernel) RejectRequest(context.Context, tenant.ID, string, string, o
 		k.rejected++
 	}
 	return k.reject
+}
+
+func (k *fakeKernel) StatusOf(context.Context, tenant.ID, string) (operation.Status, error) {
+	return k.status, nil
 }
 
 type activeExcept []string
@@ -286,6 +291,26 @@ func TestApproveOfALapsedPlanDoesNotMarkApproved(t *testing.T) {
 			t.Errorf("approve: %d %s", code, body)
 		}
 		if got := r.stateOf(id); got != "in_approval 1" {
+			t.Errorf("state %q", got)
+		}
+	})
+}
+
+// The kernel rejected and recording failed: the same call again records the rejection.
+func TestRejectRecordsAfterAnEarlierFailure(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		k := &fakeKernel{reject: operation.ErrNotAwaiting}
+		r, srv, id := decideRig(t, s, k, nil, definitions.QuorumAny, bob)
+		body := `{"planHash":"` + planHash + `","reason":"no thanks"}`
+		k.status = operation.Status{State: operation.OpQueued, PlanHash: planHash}
+		if code, b := decide(srv, bob, id, "reject", body); code != 409 {
+			t.Errorf("released operation: %d %s", code, b)
+		}
+		k.status.State = operation.OpRejected
+		if code, b := decide(srv, bob, id, "reject", body); code != 200 {
+			t.Errorf("retry: %d %s", code, b)
+		}
+		if got := r.stateOf(id); got != "rejected 1" {
 			t.Errorf("state %q", got)
 		}
 	})

@@ -210,19 +210,28 @@ func consumer(t *testing.T, server *storetest.Server) {
 		t.Fatalf("non-terminal cancel: %s, %d outcomes, cursor %d", s, n, cursorAt())
 	}
 
+	// A rejected operation ends its Request, with no alert.
+	refused, refusedOp := open(false)
+	st[refusedOp] = operation.Status{State: operation.OpRejected}
+	ev.list = append(ev.list, chain.Envelope{Seq: 4, Kind: string(operation.KindOperationRejected), Operation: refusedOp})
+	run()
+	if s, o, _, n, a := row(refused); s != "rejected" || o != "" || n != 1 || a != 0 {
+		t.Fatalf("rejected = %s %q, %d outcomes, %d alerts", s, o, n, a)
+	}
+
 	// Five failures at one position raise one stall event and the cursor stays; a success clears it.
-	ev.list, ev.err = append(ev.list, chain.Envelope{Seq: 4, Kind: "unrelated"}), errors.New("poison")
+	ev.list, ev.err = append(ev.list, chain.Envelope{Seq: 5, Kind: "unrelated"}), errors.New("poison")
 	for range 7 {
 		if err := c.Run(ctx, ten); err == nil {
 			t.Fatal("want the poison")
 		}
 	}
-	if log.count(KindStalled) != 1 || cursorAt() != 3 {
+	if log.count(KindStalled) != 1 || cursorAt() != 4 {
 		t.Fatalf("stalled %d, cursor %d", log.count(KindStalled), cursorAt())
 	}
 	ev.err = nil
 	run()
-	if cursorAt() != 4 {
+	if cursorAt() != 5 {
 		t.Fatalf("cursor after recovery = %d", cursorAt())
 	}
 }

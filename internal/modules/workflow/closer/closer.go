@@ -119,7 +119,8 @@ func (c *Consumer) batch(ctx context.Context, t tenant.ID) (more bool, at int64,
 		for _, e := range envs {
 			next = int64(e.Seq)
 			switch audit.Kind(e.Kind) {
-			case operation.KindOperationStarted, operation.KindOperationCompleted, operation.KindOperationCancelled:
+			case operation.KindOperationStarted, operation.KindOperationCompleted, operation.KindOperationCancelled,
+				operation.KindOperationRejected:
 				if e.Operation != "" {
 					ops = append(ops, e.Operation)
 				}
@@ -239,6 +240,8 @@ func (c *Consumer) apply(ctx context.Context, tx store.Tx, t tenant.ID, cand can
 		res = requests.OperationResult{Result: requests.ResultPlanFailed}
 	case operation.OpCancelled:
 		ev = requests.OpCancelled
+	case operation.OpRejected:
+		ev = requests.OpRejected
 	default:
 		return nil
 	}

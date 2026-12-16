@@ -239,6 +239,7 @@ const (
 	OpStarted   OperationEvent = "operation.started"
 	OpCompleted OperationEvent = "operation.completed"
 	OpCancelled OperationEvent = "operation.cancelled"
+	OpRejected  OperationEvent = "operation.rejected"
 )
 
 // ResultPlanFailed is the completion event's result detail for an operation whose plan failed: no step
@@ -262,6 +263,8 @@ func FromOperation(cur State, ev OperationEvent, res OperationResult) (State, Ou
 		to = StateExecuting
 	case OpCancelled:
 		to = StateCancelled
+	case OpRejected:
+		to = StateRejected
 	case OpCompleted:
 		to = StateClosed
 		switch {

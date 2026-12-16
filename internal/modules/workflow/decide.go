@@ -37,6 +37,7 @@ type Kernel interface {
 	CheckDecision(ctx context.Context, t tenant.ID, opID string, ap operation.Approval, kind operation.DeciderKind) error
 	ApproveRequest(ctx context.Context, t tenant.ID, opID, planHash, requestRef string, decisions []operation.BasisDecision) (operation.Submission, error)
 	RejectRequest(ctx context.Context, t tenant.ID, opID, requestRef string, ap operation.Approval) error
+	StatusOf(ctx context.Context, t tenant.ID, opID string) (operation.Status, error)
 }
 
 var _ Kernel = (*operation.Runner)(nil)
@@ -362,7 +363,7 @@ func (h *Handlers) RejectRequest(ctx context.Context, in api.RejectRequestInput)
 		if _, err := requests.NormaliseReason(requests.DecisionReject, in.Body.Reason); err != nil {
 			return nil, decisionProblem(err)
 		}
-		if err := h.Kernel.RejectRequest(ctx, d.tid, pos.req.OperationID, pos.req.ID, approval(d.v.Principal, false)); err != nil {
+		if err := h.reject(ctx, d, pos.req, hash); err != nil {
 			return nil, h.fail("reject operation", decisionProblem(err))
 		}
 		err = h.DB.WithTenant(ctx, d.tid, func(ctx context.Context, tx dbstore.Tx) error {
@@ -383,6 +384,25 @@ func (h *Handlers) RejectRequest(ctx context.Context, in api.RejectRequestInput)
 		return nil, err
 	}
 	return api.RejectRequest200{Body: out}, nil
+}
+
+// reject asks the kernel to reject the operation. An operation already rejected, on the plan the decider
+// read, is what an earlier call leaves when recording failed: the decider is checked again and the
+// rejection can then be recorded.
+func (h *Handlers) reject(ctx context.Context, d decider, r store.Request, planHash string) error {
+	ap := approval(d.v.Principal, false)
+	err := h.Kernel.RejectRequest(ctx, d.tid, r.OperationID, r.ID, ap)
+	if !errors.Is(err, operation.ErrNotAwaiting) {
+		return err
+	}
+	st, serr := h.Kernel.StatusOf(ctx, d.tid, r.OperationID)
+	switch {
+	case serr != nil:
+		return serr
+	case st.State != operation.OpRejected || st.PlanHash != planHash:
+		return err
+	}
+	return h.Kernel.CheckDecision(ctx, d.tid, r.OperationID, ap, operation.DeciderReject)
 }
 
 // markDecidable sets canDecide from the Request and the kernel's quiet approver check. A step-up is
