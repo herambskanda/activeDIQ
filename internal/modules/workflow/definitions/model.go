@@ -26,8 +26,8 @@ const (
 	AssigneeManagerOfRequester AssigneeKind = "manager_of_requester"
 )
 
-// Assignee is one entry of a stage. ID is the account id, the role id or the group's objectGUID;
-// Connection is set for a group only.
+// Assignee is one entry of a stage. ID is the account id, the role id (the built-in owner role's is
+// rbac.TenantOwnerRole) or the group's objectGUID; Connection is set for a group only.
 type Assignee struct {
 	Kind       AssigneeKind `json:"kind"`
 	ID         string       `json:"id,omitempty"`
@@ -84,8 +84,10 @@ type Scope struct {
 	Object     string    `json:"object,omitempty"`
 }
 
-// AppliesTo selects the operations a definition governs. An empty list means "any", except
-// HoldReasons: an operation the kernel holds is matched only when its reason is named.
+// AppliesTo selects the operations a definition governs. An empty list means "any". An operation the
+// kernel holds is matched only by a version whose final stage can release the hold. HoldReasons, when
+// set, names every kernel hold and narrows the definition to held operations: the kernel records only
+// the first reason of an operation, so one reason cannot be selected.
 type AppliesTo struct {
 	Actions         []string               `json:"actions,omitempty"`
 	Scopes          []Scope                `json:"scopes,omitempty"`
@@ -109,6 +111,9 @@ type Definition struct {
 type Published struct {
 	ID      string
 	Version int
+	// ReleasesHolds records that the publish review found every account of the final stage holding
+	// operation.approve over the scope.
+	ReleasesHolds bool
 	Definition
 }
 

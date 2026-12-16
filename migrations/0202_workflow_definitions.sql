@@ -18,6 +18,8 @@ CREATE TABLE public.workflow_definitions (
   name text NOT NULL CHECK (length(name) <= 200),
   match_order integer NOT NULL CHECK (match_order >= 0),
   body jsonb NOT NULL CHECK (jsonb_typeof(body) = 'object' AND pg_column_size(body) <= 262144),
+  -- Set by the publish review: the final stage can release a kernel hold.
+  releases_holds boolean NOT NULL DEFAULT false,
   -- The draft's ETag.
   revision integer NOT NULL DEFAULT 1 CHECK (revision >= 1),
   updated_by text NOT NULL CHECK (updated_by <> '' AND length(updated_by) <= 200),
@@ -45,9 +47,9 @@ BEGIN
       RETURN NEW;
     END IF;
   ELSIF OLD.state = 'published' AND NEW.state = 'archived'
-    AND ROW(NEW.tenant_id, NEW.definition_id, NEW.version, NEW.name, NEW.match_order, NEW.body, NEW.published_by, NEW.published_at)
+    AND ROW(NEW.tenant_id, NEW.definition_id, NEW.version, NEW.name, NEW.match_order, NEW.body, NEW.releases_holds, NEW.published_by, NEW.published_at)
       IS NOT DISTINCT FROM
-        ROW(OLD.tenant_id, OLD.definition_id, OLD.version, OLD.name, OLD.match_order, OLD.body, OLD.published_by, OLD.published_at) THEN
+        ROW(OLD.tenant_id, OLD.definition_id, OLD.version, OLD.name, OLD.match_order, OLD.body, OLD.releases_holds, OLD.published_by, OLD.published_at) THEN
     RETURN NEW;
   END IF;
   RAISE EXCEPTION 'workflow_definitions: a published version is immutable' USING ERRCODE = 'AD403';

@@ -28,6 +28,10 @@ const (
 	FindingItsmRequesterManager = "manager_of_requester_for_itsm"
 	FindingManagersNoAccount    = "managers_without_account" // warning
 	FindingHelpdeskAction       = "matches_helpdesk_action"  // warning
+	FindingPartialHolds         = "hold_reasons_incomplete"
+	FindingUnknownReference     = "unknown_scope_role_or_group"
+	FindingAnyQuorumManager     = "any_quorum_for_target_managers"
+	FindingHoldsNotGoverned     = "kernel_holds_not_governed" // warning
 )
 
 // Limits of one definition.
@@ -80,6 +84,11 @@ type Account struct {
 type Env interface {
 	// KnownAction reports whether the Action id is registered.
 	KnownAction(ctx context.Context, id string) (bool, error)
+	// Scope, Role and Group return the canonical form, as Subject carries it, of an existing
+	// requester criterion or target scope; false when there is none.
+	Scope(ctx context.Context, s Scope) (Scope, bool, error)
+	Role(ctx context.Context, id string) (string, bool, error)
+	Group(ctx context.Context, id string) (string, bool, error)
 	// Resolve returns the enabled accounts in scope that a static assignee stands for.
 	Resolve(ctx context.Context, a Assignee) ([]Account, error)
 	// MayApprove reports whether the account holds operation.approve over everything t can select.
@@ -102,6 +111,7 @@ type Validated struct {
 	revision int
 	def      Definition
 	body     []byte
+	releases bool
 }
 
 // ID is the definition id.
@@ -115,6 +125,9 @@ func (v Validated) Definition() Definition { return v.def }
 
 // Body is the reviewed body as stored.
 func (v Validated) Body() []byte { return slices.Clone(v.body) }
+
+// ReleasesHolds reports whether the final stage can release a kernel hold.
+func (v Validated) ReleasesHolds() bool { return v.releases }
 
 // ErrRefused is returned by Validate when a finding refuses publication.
 var ErrRefused = errors.New("workflow definition: publish refused")
@@ -142,13 +155,18 @@ func Validate(ctx context.Context, d Draft, published []Published, env Env) (Val
 	if slices.ContainsFunc(r.findings, func(f Finding) bool { return f.Refusal }) {
 		return Validated{}, r.findings, ErrRefused
 	}
-	return Validated{id: d.ID, revision: d.Revision, def: def, body: body}, r.findings, nil
+	// The lookups put scopes, roles and groups into canonical form.
+	if body, err = json.Marshal(r.def); err != nil {
+		return Validated{}, nil, fmt.Errorf("workflow definition: encode: %w", err)
+	}
+	return Validated{id: d.ID, revision: d.Revision, def: r.def, body: body, releases: r.releases}, r.findings, nil
 }
 
 type review struct {
 	env      Env
 	def      Definition
 	findings []Finding
+	releases bool
 }
 
 func (r *review) refuse(code string, stage int) {
@@ -185,6 +203,15 @@ func (r *review) shape() {
 			r.refuse(FindingShape, 0)
 		}
 	}
+	named := 0
+	for _, h := range knownHolds {
+		if slices.Contains(t.HoldReasons, h) {
+			named++
+		}
+	}
+	if named > 0 && named < len(knownHolds) {
+		r.refuse(FindingPartialHolds, 0)
+	}
 	for _, s := range t.Scopes {
 		object := s.Kind == ScopeOU || s.Kind == ScopeGroup
 		if (!object && s.Kind != ScopeConnection) || s.Connection == "" || object != (s.Object != "") {
@@ -218,6 +245,10 @@ func (r *review) stages() {
 			if a.Kind == AssigneeManagerOfRequester && slices.Contains(r.def.AppliesTo.Origins, originITSM) {
 				r.refuse(FindingItsmRequesterManager, n)
 			}
+		}
+		// One manager of many cannot decide for all the targets (FR-10).
+		if s.Quorum == QuorumAny && slices.ContainsFunc(s.Assignees, func(a Assignee) bool { return a.Kind == AssigneeManagerOfTarget }) {
+			r.refuse(FindingAnyQuorumManager, n)
 		}
 		for _, a := range s.Fallback {
 			if !wellFormed(a) || a.Dynamic() {
@@ -260,69 +291,124 @@ func (r *review) lookups(ctx context.Context, id string, published []Published) 
 			r.refuse(FindingOrderClash, 0)
 		}
 	}
+	if err := r.references(ctx); err != nil {
+		return err
+	}
 	governsDefinitions := len(t.Actions) == 0 ||
 		slices.ContainsFunc(t.Actions, func(a string) bool { return strings.HasPrefix(a, definitionPrefix) })
-	holds := slices.ContainsFunc(t.HoldReasons, kernelHeld)
 	dynamic := false
 	for i, s := range r.def.Stages {
 		n := i + 1
-		if governsDefinitions && !slices.Contains(s.Fallback, Assignee{Kind: AssigneeRole, ID: rbac.TenantOwnerRole}) {
-			r.refuse(FindingLockOut, n)
-		}
-		releases := holds && i == len(r.def.Stages)-1
-		staticN, fallbackN, isDynamic := 0, 0, false
+		var static, fallback []Account
+		isDynamic := false
 		for _, a := range s.Assignees {
 			if a.Dynamic() {
 				isDynamic, dynamic = true, true
-				// Whether a manager holds operation.approve is unknown until a Request names one.
-				if releases {
-					r.refuse(FindingKernelHold, n)
-				}
 				continue
 			}
-			got, err := r.accounts(ctx, a, n, releases)
+			got, err := r.accounts(ctx, a, n)
 			if err != nil {
 				return err
 			}
-			staticN += got
+			static = append(static, got...)
 		}
+		owners := 0
 		for _, a := range s.Fallback {
-			got, err := r.accounts(ctx, a, n, releases)
+			got, err := r.accounts(ctx, a, n)
 			if err != nil {
 				return err
 			}
-			fallbackN += got
+			fallback = append(fallback, got...)
+			if a == (Assignee{Kind: AssigneeRole, ID: rbac.TenantOwnerRole}) {
+				owners = len(got)
+			}
 		}
-		if (!isDynamic && staticN == 0) || (isDynamic && fallbackN == 0) {
+		if governsDefinitions && owners == 0 {
+			r.refuse(FindingLockOut, n)
+		}
+		if (!isDynamic && len(static) == 0) || (isDynamic && len(fallback) == 0) {
 			r.refuse(FindingNoAccount, n)
+		}
+		if i == len(r.def.Stages)-1 {
+			// Whether a manager holds operation.approve is unknown until a Request names one.
+			released, err := r.mayRelease(ctx, append(static, fallback...), isDynamic)
+			if err != nil {
+				return err
+			}
+			r.releases = released
+		}
+	}
+	if !r.releases {
+		switch {
+		// A held operation must never fall from several levels to the kernel's one approval.
+		case len(t.HoldReasons) > 0 || len(r.def.Stages) > 1:
+			r.refuse(FindingKernelHold, len(r.def.Stages))
+		default:
+			r.findings = append(r.findings, Finding{Code: FindingHoldsNotGoverned})
 		}
 	}
 	return r.warnings(ctx, dynamic)
 }
 
-// accounts resolves one static assignee, refuses a non-person and, on the stage that releases a
-// kernel hold, any account without operation.approve. It returns how many accounts it stands for.
-func (r *review) accounts(ctx context.Context, a Assignee, stage int, releases bool) (int, error) {
+func (r *review) mayRelease(ctx context.Context, accounts []Account, dynamic bool) (bool, error) {
+	if dynamic || len(accounts) == 0 {
+		return false, nil
+	}
+	for _, acc := range accounts {
+		ok, err := r.env.MayApprove(ctx, acc.ID, r.def.AppliesTo)
+		if err != nil || !ok {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// references replaces every scope, requester role and requester group by its canonical form and
+// refuses one that does not exist: it would match nothing, and the gate would then allow.
+func (r *review) references(ctx context.Context) error {
+	t := &r.def.AppliesTo
+	for i, s := range t.Scopes {
+		got, ok, err := r.env.Scope(ctx, s)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			r.refuse(FindingUnknownReference, 0)
+			continue
+		}
+		t.Scopes[i] = got
+	}
+	for _, list := range []struct {
+		ids  []string
+		find func(context.Context, string) (string, bool, error)
+	}{{t.RequesterRoles, r.env.Role}, {t.RequesterGroups, r.env.Group}} {
+		for i, id := range list.ids {
+			got, ok, err := list.find(ctx, id)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				r.refuse(FindingUnknownReference, 0)
+				continue
+			}
+			list.ids[i] = got
+		}
+	}
+	return nil
+}
+
+// accounts resolves one static assignee and refuses a non-person.
+func (r *review) accounts(ctx context.Context, a Assignee, stage int) ([]Account, error) {
 	got, err := r.env.Resolve(ctx, a)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	for _, acc := range got {
 		if acc.Kind != authority.Human && acc.Kind != authority.DirectoryUser {
 			r.refuse(FindingNonPerson, stage)
 		}
-		if !releases {
-			continue
-		}
-		ok, err := r.env.MayApprove(ctx, acc.ID, r.def.AppliesTo)
-		if err != nil {
-			return 0, err
-		}
-		if !ok {
-			r.refuse(FindingKernelHold, stage)
-		}
 	}
-	return len(got), nil
+	return got, nil
 }
 
 func (r *review) warnings(ctx context.Context, dynamic bool) error {

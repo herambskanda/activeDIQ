@@ -23,7 +23,7 @@ func Match(published []Published, s Subject) (Published, bool) {
 	var best Published
 	found := false
 	for _, p := range published {
-		if !p.AppliesTo.matches(s) {
+		if !p.matches(s) {
 			continue
 		}
 		if !found || p.Order < best.Order || (p.Order == best.Order && p.ID < best.ID) {
@@ -33,9 +33,13 @@ func Match(published []Published, s Subject) (Published, bool) {
 	return best, found
 }
 
-func (t AppliesTo) matches(s Subject) bool {
-	named := slices.Contains(t.HoldReasons, s.HoldReason)
-	if !named && (len(t.HoldReasons) > 0 || kernelHeld(s.HoldReason)) {
+func (p Published) matches(s Subject) bool {
+	t := p.AppliesTo
+	if kernelHeld(s.HoldReason) {
+		if !p.ReleasesHolds {
+			return false
+		}
+	} else if len(t.HoldReasons) > 0 {
 		return false
 	}
 	return s.Items >= t.MinItems &&

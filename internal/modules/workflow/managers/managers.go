@@ -88,19 +88,25 @@ var (
 // Item is one planned item. Key is its coverage key. Target has an empty Object for an object the
 // operation creates.
 type Item struct {
-	Key              string
-	Target           Ref
-	ManagerSetByPlan bool
+	Key    string
+	Target Ref
+	// ManagerUntouched is true only when the caller has established that the plan does not set this
+	// target's manager. The zero value distrusts the attribute.
+	ManagerUntouched bool
 }
 
 // Request is one stage's resolution.
 type Request struct {
 	Chain authority.Chain
 	// OfRequester resolves the requester's manager for every item instead of each target's.
-	OfRequester               bool
-	Requester                 *Ref // nil for a requester with no directory object
-	RequesterManagerSetByPlan bool
+	OfRequester bool
+	Requester   *Ref // nil for a requester with no directory object
+	// RequesterManagerUntouched is ManagerUntouched for the requester.
+	RequesterManagerUntouched bool
 	ITSM                      bool
+	// Barred are further directory objects that are the requester for this purpose and never
+	// approve: a ticket's opened-by and requested-for identities (FR-09, FR-20).
+	Barred []Ref
 	Items                     []Item
 	Fallback                  []Account
 }
@@ -192,8 +198,15 @@ func (s *run) load(ctx context.Context) error {
 			objects = append(objects, *f.Manager)
 		}
 	}
+	objects = append(objects, s.q.Barred...)
 	if s.accounts, err = s.r.Accounts.AccountsFor(ctx, objects); err != nil {
 		return fmt.Errorf("workflow: map managers to accounts: %w", err)
+	}
+	// A barred identity's account counts as one of the chain, and so do its ties.
+	for _, ref := range s.q.Barred {
+		if id := s.accounts[ref].ID; id != "" {
+			s.chain = append(s.chain, id)
+		}
 	}
 	return nil
 }
@@ -217,9 +230,9 @@ func (s *run) ofChain(ctx context.Context, account string) (bool, error) {
 
 func (s *run) item(ctx context.Context, it Item) (Assignment, error) {
 	a := Assignment{Key: it.Key}
-	subject, setByPlan := it.Target, it.ManagerSetByPlan
+	subject, untouched := it.Target, it.ManagerUntouched
 	if s.q.OfRequester {
-		subject, setByPlan = Ref{}, s.q.RequesterManagerSetByPlan
+		subject, untouched = Ref{}, s.q.RequesterManagerUntouched
 		if s.q.Requester != nil {
 			subject = *s.q.Requester
 		}
@@ -230,7 +243,7 @@ func (s *run) item(ctx context.Context, it Item) (Assignment, error) {
 	if it.Target.Object != "" {
 		target = s.accounts[it.Target].ID
 	}
-	manager, reason, err := s.manager(ctx, it, f, setByPlan, target)
+	manager, reason, err := s.manager(ctx, it, f, untouched, target)
 	if err != nil {
 		return Assignment{}, err
 	}
@@ -265,15 +278,15 @@ func eligible(a Account) bool {
 }
 
 // manager returns the manager's account, or why the manager cannot be used.
-func (s *run) manager(ctx context.Context, it Item, f Fact, setByPlan bool, target string) (string, string, error) {
+func (s *run) manager(ctx context.Context, it Item, f Fact, untouched bool, target string) (string, string, error) {
 	switch {
 	case s.q.OfRequester && s.q.ITSM:
 		return "", ReasonITSMRequester, nil
-	case setByPlan:
+	case !untouched:
 		return "", ReasonOwnPlan, nil
 	case f.Manager == nil:
 		return "", ReasonUnset, nil
-	case s.q.Requester != nil && *f.Manager == *s.q.Requester:
+	case (s.q.Requester != nil && *f.Manager == *s.q.Requester) || slices.Contains(s.q.Barred, *f.Manager):
 		return "", ReasonSelf, nil
 	case *f.Manager == it.Target:
 		return "", ReasonOwnItem, nil

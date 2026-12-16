@@ -88,7 +88,7 @@ func Test_manager_fallback_reasons(t *testing.T) {
 		"unknown write time": {fact: fact("boss", func(f *Fact) { f.WrittenAt = time.Time{} }), want: ReasonRecentUnknownWrite},
 	}
 	for name, c := range cases {
-		got, err := resolve(t, dir{ref("t"): c.fact}, request(Item{Key: "k", Target: ref("t"), ManagerSetByPlan: c.byPlan}))
+		got, err := resolve(t, dir{ref("t"): c.fact}, request(Item{Key: "k", Target: ref("t"), ManagerUntouched: !c.byPlan}))
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
@@ -106,7 +106,7 @@ func Test_manager_fallback_reasons(t *testing.T) {
 }
 
 func Test_no_usable_fallback_fails_the_submission(t *testing.T) {
-	q := request(Item{Key: "k", Target: ref("t")})
+	q := request(Item{Key: "k", Target: ref("t"), ManagerUntouched: true})
 	q.Fallback = []Account{human("req"), human("puppet"), human("target"), {ID: "off", Kind: authority.Human}}
 	if _, err := resolve(t, dir{}, q); !errors.Is(err, ErrNoApprover) {
 		t.Fatalf("got %v", err)
@@ -116,14 +116,14 @@ func Test_no_usable_fallback_fails_the_submission(t *testing.T) {
 func Test_tie_check_error_fails(t *testing.T) {
 	boom := errors.New("boom")
 	r := Resolver{Directory: dir{ref("t"): fact("boss")}, Accounts: accounts, Ties: ties{err: boom}}
-	if _, err := r.Resolve(context.Background(), request(Item{Key: "k", Target: ref("t")})); !errors.Is(err, boom) {
+	if _, err := r.Resolve(context.Background(), request(Item{Key: "k", Target: ref("t"), ManagerUntouched: true})); !errors.Is(err, boom) {
 		t.Fatalf("got %v", err)
 	}
 }
 
 func Test_manager_of_requester(t *testing.T) {
-	q := request(Item{Key: "k", Target: ref("t")})
-	q.OfRequester = true
+	q := request(Item{Key: "k", Target: ref("t"), ManagerUntouched: true})
+	q.OfRequester, q.RequesterManagerUntouched = true, true
 	d := dir{ref("requester"): fact("boss")}
 	got, err := resolve(t, d, q)
 	if err != nil || !slices.Equal(got[0].Approvers, []string{"boss"}) {
@@ -136,9 +136,31 @@ func Test_manager_of_requester(t *testing.T) {
 	}
 }
 
+func Test_unestablished_plan_distrusts_the_manager(t *testing.T) {
+	d := dir{ref("t"): fact("boss"), ref("requester"): fact("boss")}
+	q := request(Item{Key: "k", Target: ref("t")})
+	for _, ofRequester := range []bool{false, true} {
+		q.OfRequester = ofRequester
+		got, err := resolve(t, d, q)
+		if err != nil || got[0].Reason != ReasonOwnPlan {
+			t.Errorf("of requester %v: %+v %v", ofRequester, got, err)
+		}
+	}
+}
+
+func Test_barred_identity_never_approves(t *testing.T) {
+	q := request(Item{Key: "k", Target: ref("t"), ManagerUntouched: true})
+	q.ITSM, q.Barred = true, []Ref{ref("boss")}
+	q.Fallback = []Account{human("boss"), human("fb")}
+	got, err := resolve(t, dir{ref("t"): fact("boss")}, q)
+	if err != nil || got[0].Reason != ReasonSelf || !slices.Equal(got[0].Approvers, []string{"fb"}) {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
 // AC-53: the manager's own item stays uncovered for them, and a changed manager refuses.
 func Test_manager_never_decides_own_item(t *testing.T) {
-	items := []Item{{Key: "own", Target: ref("boss")}, {Key: "other", Target: ref("t")}}
+	items := []Item{{Key: "own", Target: ref("boss"), ManagerUntouched: true}, {Key: "other", Target: ref("t"), ManagerUntouched: true}}
 	got, err := resolve(t, dir{ref("boss"): fact("boss"), ref("t"): fact("boss")}, request(items...))
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +176,7 @@ func Test_manager_never_decides_own_item(t *testing.T) {
 }
 
 func Test_assignee_changed(t *testing.T) {
-	q := request(Item{Key: "k", Target: ref("t")})
+	q := request(Item{Key: "k", Target: ref("t"), ManagerUntouched: true})
 	was, err := resolve(t, dir{ref("t"): fact("boss")}, q)
 	if err != nil {
 		t.Fatal(err)

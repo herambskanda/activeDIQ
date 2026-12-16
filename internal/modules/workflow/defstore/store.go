@@ -112,19 +112,37 @@ func publish(ctx context.Context, tx dbstore.Tx, tenant string, v definitions.Va
 	if v.ID() == "" {
 		return 0, definitions.ErrRefused
 	}
+	// Refuse before superseding: a caller that swallowed a later refusal would commit with nothing
+	// published. (A concurrent order clash is a unique violation, which aborts the transaction.)
+	def := v.Definition()
+	const lock = `SELECT revision, EXISTS (SELECT 1 FROM public.workflow_definitions o
+    WHERE o.tenant_id = d.tenant_id AND o.definition_id <> d.definition_id AND o.state = 'published' AND o.match_order = $3)
+  FROM public.workflow_definitions d
+  WHERE d.tenant_id = $1::uuid AND d.definition_id = $2::uuid AND d.version = 0 FOR UPDATE`
+	var revision int
+	var clash bool
+	switch err := tx.QueryRow(ctx, lock, tenant, v.ID(), def.Order).Scan(&revision, &clash); {
+	case dbstore.IsNoRows(err):
+		return 0, ErrStale
+	case err != nil:
+		return 0, fmt.Errorf("workflow definition: lock draft: %w", err)
+	case revision != v.Revision():
+		return 0, ErrStale
+	case clash:
+		return 0, ErrOrderClash
+	}
 	if _, err := archivePublished(ctx, tx, tenant, v.ID(), by); err != nil {
 		return 0, err
 	}
 	const q = `UPDATE public.workflow_definitions d
   SET state = 'published', name = $4, match_order = $5, body = $6::jsonb, published_by = $7, published_at = now(),
-      updated_by = $7, updated_at = now(),
+      releases_holds = $8, updated_by = $7, updated_at = now(),
       version = (SELECT max(o.version) + 1 FROM public.workflow_definitions o
                  WHERE o.tenant_id = d.tenant_id AND o.definition_id = d.definition_id)
   WHERE d.tenant_id = $1::uuid AND d.definition_id = $2::uuid AND d.version = 0 AND d.revision = $3
   RETURNING d.version`
-	def := v.Definition()
 	var version int
-	err := tx.QueryRow(ctx, q, tenant, v.ID(), v.Revision(), def.Name, def.Order, string(v.Body()), by).Scan(&version)
+	err := tx.QueryRow(ctx, q, tenant, v.ID(), v.Revision(), def.Name, def.Order, string(v.Body()), by, v.ReleasesHolds()).Scan(&version)
 	switch {
 	case dbstore.IsNoRows(err):
 		return 0, ErrStale
@@ -165,10 +183,11 @@ func archivePublished(ctx context.Context, tx dbstore.Tx, tenant, id, by string)
 
 // Pinned returns the version a Request pins, published or since archived; never a draft.
 func Pinned(ctx context.Context, tx dbstore.Tx, tenant, id string, version int) (definitions.Published, error) {
-	const q = `SELECT body::text FROM public.workflow_definitions
+	const q = `SELECT releases_holds, body::text FROM public.workflow_definitions
   WHERE tenant_id = $1::uuid AND definition_id = $2::uuid AND version = $3 AND state <> 'draft'`
 	var body string
-	if err := tx.QueryRow(ctx, q, tenant, id, version).Scan(&body); err != nil {
+	var releases bool
+	if err := tx.QueryRow(ctx, q, tenant, id, version).Scan(&releases, &body); err != nil {
 		if dbstore.IsNoRows(err) {
 			return definitions.Published{}, ErrNotFound
 		}
@@ -178,13 +197,13 @@ func Pinned(ctx context.Context, tx dbstore.Tx, tenant, id string, version int) 
 	if err != nil {
 		return definitions.Published{}, err
 	}
-	return definitions.Published{ID: id, Version: version, Definition: d}, nil
+	return definitions.Published{ID: id, Version: version, ReleasesHolds: releases, Definition: d}, nil
 }
 
 // ListPublished returns the versions that govern new Requests, in match order. A body that does not
 // decode fails the list: skipping it could let an operation through unheld.
 func ListPublished(ctx context.Context, tx dbstore.Tx, tenant string) ([]definitions.Published, error) {
-	const q = `SELECT definition_id::text, version, body::text FROM public.workflow_definitions
+	const q = `SELECT definition_id::text, version, releases_holds, body::text FROM public.workflow_definitions
   WHERE tenant_id = $1::uuid AND state = 'published' ORDER BY match_order`
 	rows, err := tx.Query(ctx, q, tenant)
 	if err != nil {
@@ -195,7 +214,7 @@ func ListPublished(ctx context.Context, tx dbstore.Tx, tenant string) ([]definit
 	for rows.Next() {
 		var p definitions.Published
 		var body string
-		if err := rows.Scan(&p.ID, &p.Version, &body); err != nil {
+		if err := rows.Scan(&p.ID, &p.Version, &p.ReleasesHolds, &body); err != nil {
 			return nil, fmt.Errorf("workflow definition: list: %w", err)
 		}
 		if p.Definition, err = definitions.Decode([]byte(body)); err != nil {

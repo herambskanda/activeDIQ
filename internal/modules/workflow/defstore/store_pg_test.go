@@ -21,6 +21,11 @@ func TestMain(m *testing.M) { os.Exit(storetest.Main(m)) }
 type anyone struct{}
 
 func (anyone) KnownAction(context.Context, string) (bool, error) { return true, nil }
+func (anyone) Scope(_ context.Context, s definitions.Scope) (definitions.Scope, bool, error) {
+	return s, true, nil
+}
+func (anyone) Role(_ context.Context, id string) (string, bool, error)  { return id, true, nil }
+func (anyone) Group(_ context.Context, id string) (string, bool, error) { return id, true, nil }
 func (anyone) Resolve(context.Context, definitions.Assignee) ([]definitions.Account, error) {
 	return []definitions.Account{{ID: "a", Kind: authority.Human}}, nil
 }
@@ -36,6 +41,7 @@ func body(t *testing.T, order int, name string) []byte {
 	d := definitions.ManagerApproves(order, []string{"ad.group.addMember"},
 		[]definitions.Assignee{{Kind: definitions.AssigneeRole, ID: "approvers"}})
 	d.Name = name
+	d.Stages[0].Assignees = []definitions.Assignee{{Kind: definitions.AssigneeRole, ID: "approvers"}}
 	raw, err := json.Marshal(d)
 	if err != nil {
 		t.Fatal(err)
@@ -123,6 +129,31 @@ func Test_definition_pinning_open_requests(t *testing.T) {
 		if !errors.Is(err, ErrStale) {
 			t.Fatalf("stale review: %v", err)
 		}
+		// A step that swallows the refusal and commits still leaves v1 published.
+		if err := in(a, func(ctx context.Context, tx dbstore.Tx) error {
+			v, err := review(ctx, tx, tid, id)
+			if err != nil {
+				return err
+			}
+			if err := updateDraft(ctx, tx, tid, id, v.Revision(), body(t, 10, "two"), "admin"); err != nil {
+				return err
+			}
+			if _, err := publish(ctx, tx, tid, v, "admin"); !errors.Is(err, ErrStale) {
+				t.Errorf("swallowed stale: %v", err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := in(a, func(ctx context.Context, tx dbstore.Tx) error {
+			live, err := ListPublished(ctx, tx, tid)
+			if len(live) != 1 || live[0].Version != 1 {
+				t.Errorf("live after swallowed stale: %+v", live)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 		if n, err := publishNext(id); err != nil || n != 2 {
 			t.Fatalf("v2: %d %v", n, err)
 		}
@@ -140,7 +171,7 @@ func Test_definition_pinning_open_requests(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if v1.Name != "one" || len(live) != 1 || live[0].Version != 2 || live[0].Name != "two" {
+			if v1.Name != "one" || !v1.ReleasesHolds || !live[0].ReleasesHolds || len(live) != 1 || live[0].Version != 2 || live[0].Name != "two" {
 				t.Errorf("pinned %q, live %+v", v1.Name, live)
 			}
 			return nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -18,6 +19,15 @@ type env struct {
 }
 
 func (e env) KnownAction(_ context.Context, id string) (bool, error) { return id != "nope", e.err }
+// Scope, Role and Group know everything but "gone", and fold to lower case.
+func (e env) Scope(_ context.Context, s Scope) (Scope, bool, error) {
+	s.Object = strings.ToLower(s.Object)
+	return s, s.Object != "gone", e.err
+}
+func (e env) Role(_ context.Context, id string) (string, bool, error) {
+	return strings.ToLower(id), id != "gone", e.err
+}
+func (e env) Group(ctx context.Context, id string) (string, bool, error) { return e.Role(ctx, id) }
 func (e env) Resolve(_ context.Context, a Assignee) ([]Account, error) {
 	return e.accounts[a.ID], e.err
 }
@@ -58,41 +68,58 @@ func Test_publish_validation_findings(t *testing.T) {
 		other []Published
 		want  []string
 	}{
-		"preset publishes": {env: people},
+		"preset publishes": {env: people, want: []string{FindingHoldsNotGoverned}},
 		"no account and no fallback": {env: people, edit: func(d *Definition) {
 			d.Stages[0].Fallback = nil
 			d.Stages = append(d.Stages, Stage{Kind: StageApproval, Quorum: QuorumAny, Assignees: []Assignee{{Kind: AssigneeRole, ID: "empty"}}})
 		}, want: []string{FindingNoFallback}},
 		"empty static stage": {env: people, edit: func(d *Definition) {
 			d.Stages = append(d.Stages, Stage{Kind: StageApproval, Quorum: QuorumAny, Assignees: []Assignee{{Kind: AssigneeRole, ID: "empty"}}})
-		}, want: []string{FindingNoAccount}},
-		"empty fallback role": {env: env{}, want: []string{FindingNoAccount}},
+		}, want: []string{FindingNoAccount, FindingKernelHold}},
+		"empty fallback role": {env: env{}, want: []string{FindingNoAccount, FindingKernelHold}},
 		"order clash": {env: people, other: []Published{{ID: "other", Definition: Definition{Order: 10}}},
-			want: []string{FindingOrderClash}},
-		"own earlier version is no clash": {env: people, other: []Published{{ID: "d1", Definition: Definition{Order: 10}}}},
-		"token assignee":                  {env: robot, want: []string{FindingNonPerson}},
+			want: []string{FindingOrderClash, FindingHoldsNotGoverned}},
+		"own earlier version is no clash": {env: people, other: []Published{{ID: "d1", Definition: Definition{Order: 10}}}, want: []string{FindingHoldsNotGoverned}},
+		"token assignee":                  {env: robot, want: []string{FindingNonPerson, FindingHoldsNotGoverned}},
 		"lock out": {env: people, edit: func(d *Definition) { d.AppliesTo.Actions = []string{"workflow.definition.publish"} },
-			want: []string{FindingLockOut}},
+			want: []string{FindingLockOut, FindingHoldsNotGoverned}},
 		"any action needs the owner too": {env: people, edit: func(d *Definition) { d.AppliesTo.Actions = nil },
-			want: []string{FindingLockOut, FindingHelpdeskAction}},
+			want: []string{FindingLockOut, FindingHoldsNotGoverned, FindingHelpdeskAction}},
 		"repairable with the owner": {env: people, edit: func(d *Definition) {
 			d.AppliesTo.Actions = []string{"workflow.definition.publish"}
 			d.Stages[0].Fallback = []Assignee{owner}
-		}},
-		"manager cannot release a kernel hold": {env: people, edit: func(d *Definition) {
-			d.AppliesTo.HoldReasons = []operation.HoldReason{operation.HoldIrreversible}
+		}, want: []string{FindingHoldsNotGoverned}},
+		"manager cannot release a named hold": {env: people, edit: func(d *Definition) {
+			d.AppliesTo.HoldReasons = slices.Clone(knownHolds)
 			d.Stages[0].Fallback = []Assignee{owner}
 		}, want: []string{FindingKernelHold}},
-		"fallback without approve cannot release": {env: people, edit: func(d *Definition) {
-			d.AppliesTo.HoldReasons = []operation.HoldReason{operation.HoldBlastRadius}
-			d.Stages[0].Assignees = []Assignee{role}
-		}, want: []string{FindingKernelHold}},
 		"approvers may release": {env: people, edit: func(d *Definition) {
-			d.AppliesTo.HoldReasons = []operation.HoldReason{operation.HoldBlastRadius}
+			d.AppliesTo.HoldReasons = slices.Clone(knownHolds)
 			d.Stages[0] = Stage{Kind: StageApproval, Quorum: QuorumAny, Assignees: []Assignee{owner}}
 		}},
+		"one named hold": {env: people, edit: func(d *Definition) {
+			d.AppliesTo.HoldReasons = []operation.HoldReason{operation.HoldIrreversible}
+			d.Stages[0] = Stage{Kind: StageApproval, Quorum: QuorumAny, Assignees: []Assignee{owner}}
+		}, want: []string{FindingPartialHolds}},
+		"two levels must release": {env: people, edit: func(d *Definition) {
+			d.Stages = append(d.Stages, Stage{Kind: StageApproval, Quorum: QuorumAny, Assignees: []Assignee{role}})
+		}, want: []string{FindingKernelHold}},
+		"unknown scope": {env: people, edit: func(d *Definition) {
+			d.AppliesTo.Scopes = []Scope{{Kind: ScopeOU, Connection: "c", Object: "gone"}}
+		}, want: []string{FindingUnknownReference, FindingHoldsNotGoverned}},
+		"unknown requester role": {env: people, edit: func(d *Definition) { d.AppliesTo.RequesterRoles = []string{"gone"} },
+			want: []string{FindingUnknownReference, FindingHoldsNotGoverned}},
+		"unknown requester group": {env: people, edit: func(d *Definition) { d.AppliesTo.RequesterGroups = []string{"gone"} },
+			want: []string{FindingUnknownReference, FindingHoldsNotGoverned}},
+		"owner fallback resolves to nobody": {env: env{accounts: map[string][]Account{"approvers": people.accounts["approvers"]}},
+			edit: func(d *Definition) {
+				d.AppliesTo.Actions = []string{"workflow.definition.publish"}
+				d.Stages[0] = Stage{Kind: StageApproval, Quorum: QuorumAny, Assignees: []Assignee{role}, Fallback: []Assignee{owner}}
+			}, want: []string{FindingLockOut, FindingHoldsNotGoverned}},
+		"any quorum for managers": {env: people, edit: func(d *Definition) { d.Stages[0].Quorum = QuorumAny },
+			want: []string{FindingAnyQuorumManager}},
 		"unknown action": {env: people, edit: func(d *Definition) { d.AppliesTo.Actions = []string{"nope"} },
-			want: []string{FindingUnknownAction}},
+			want: []string{FindingUnknownAction, FindingHoldsNotGoverned}},
 		"unknown origin": {env: people, edit: func(d *Definition) { d.AppliesTo.Origins = []string{"consol"} },
 			want: []string{FindingShape}},
 		"review after approval": {env: people, edit: func(d *Definition) {
@@ -106,9 +133,9 @@ func Test_publish_validation_findings(t *testing.T) {
 			d.Stages[0].Assignees = []Assignee{{Kind: AssigneeManagerOfRequester}}
 		}, want: []string{FindingItsmRequesterManager}},
 		"managers without account warns": {env: env{accounts: people.accounts, noAcct: 12},
-			want: []string{FindingManagersNoAccount}},
+			want: []string{FindingHoldsNotGoverned, FindingManagersNoAccount}},
 	}
-	warnings := []string{FindingManagersNoAccount, FindingHelpdeskAction}
+	warnings := []string{FindingManagersNoAccount, FindingHelpdeskAction, FindingHoldsNotGoverned}
 	for name, c := range cases {
 		d := preset()
 		if c.edit != nil {
@@ -141,25 +168,28 @@ func Test_decode_refuses_unknown_members(t *testing.T) {
 	}
 }
 
+// A held operation keeps its configured levels: an unnamed definition that can release matches it.
 func Test_match(t *testing.T) {
-	pub := func(id string, order int, a AppliesTo) Published {
-		return Published{ID: id, Version: 1, Definition: Definition{Order: order, AppliesTo: a}}
+	pub := func(id string, order int, releases bool, a AppliesTo) Published {
+		return Published{ID: id, Version: 1, ReleasesHolds: releases, Definition: Definition{Order: order, AppliesTo: a}}
 	}
 	ou := Scope{Kind: ScopeOU, Connection: "c", Object: "g"}
 	all := []Published{
-		pub("late", 20, AppliesTo{}),
-		pub("early", 10, AppliesTo{Actions: []string{"a"}, Scopes: []Scope{ou}}),
-		pub("held", 30, AppliesTo{HoldReasons: []operation.HoldReason{operation.HoldIrreversible}}),
+		pub("manager", 10, false, AppliesTo{Actions: []string{"a"}, Scopes: []Scope{ou}}),
+		pub("two-level", 20, true, AppliesTo{Actions: []string{"a"}}),
+		pub("held-only", 30, true, AppliesTo{HoldReasons: slices.Clone(knownHolds)}),
 	}
 	cases := []struct {
 		s    Subject
 		want string
 	}{
-		{Subject{Action: "a", Scopes: []Scope{ou}}, "early"},
-		{Subject{Action: "a"}, "late"},
-		{Subject{Action: "a", HoldReason: operation.HoldIrreversible}, "held"},
-		{Subject{Action: "a", HoldReason: operation.HoldStepUp}, ""},
-		{Subject{Action: "a", HoldReason: "a_reason_added_later"}, ""},
+		{Subject{Action: "a", Scopes: []Scope{ou}}, "manager"},
+		{Subject{Action: "a"}, "two-level"},
+		{Subject{Action: "a", Scopes: []Scope{ou}, HoldReason: operation.HoldIrreversible}, "two-level"},
+		{Subject{Action: "a", HoldReason: operation.HoldStepUp}, "two-level"},
+		{Subject{Action: "a", HoldReason: "a_reason_added_later"}, "two-level"},
+		{Subject{Action: "b", HoldReason: operation.HoldBlastRadius}, "held-only"},
+		{Subject{Action: "b"}, ""},
 	}
 	for _, c := range cases {
 		if got, _ := Match(all, c.s); got.ID != c.want {
@@ -168,5 +198,19 @@ func Test_match(t *testing.T) {
 	}
 	if _, ok := Match(nil, Subject{Action: "a"}); ok {
 		t.Error("no definition must match nothing")
+	}
+}
+
+func Test_review_stores_canonical_references(t *testing.T) {
+	d := preset()
+	d.AppliesTo.RequesterRoles = []string{"HelpDesk"}
+	d.AppliesTo.Scopes = []Scope{{Kind: ScopeOU, Connection: "c", Object: "ABC"}}
+	v, _, err := Validate(context.Background(), Draft{ID: "d1", Definition: d}, nil, people)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Decode(v.Body())
+	if err != nil || got.AppliesTo.RequesterRoles[0] != "helpdesk" || got.AppliesTo.Scopes[0].Object != "abc" {
+		t.Fatalf("%+v %v", got.AppliesTo, err)
 	}
 }
