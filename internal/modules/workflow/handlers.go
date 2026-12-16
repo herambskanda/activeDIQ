@@ -23,8 +23,6 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
-const permAdmin = "workflow.admin"
-
 // pageSize is the contract's default and largest page.
 const pageSize = 50
 
@@ -79,7 +77,7 @@ func (h *Handlers) viewer(ctx context.Context) (tenant.ID, requests.Viewer, erro
 	chain := authority.Chain{Requester: authority.Principal{ID: authority.PrincipalID(p.ID), Kind: authority.Human}}
 	target := authority.TargetRef{Class: rbac.TargetClassTenant, GUID: tid.String()}
 	actx := authority.WithAuthorityFactor(authority.WithTenant(ctx, tid.String()), p.AuthorityFactor)
-	err = h.Authz.Authorize(actx, chain, permAdmin, target, authority.Facts{})
+	err = h.Authz.Authorize(actx, chain, AdminPermission, target, authority.Facts{})
 	if err != nil && !errors.Is(err, rbac.ErrDenied) {
 		return none, requests.Viewer{}, h.fail("check permission", err)
 	}

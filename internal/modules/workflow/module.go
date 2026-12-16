@@ -6,6 +6,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory"
 	"github.com/skenzeriq/activediq/internal/modules/workflow/api"
 	"github.com/skenzeriq/activediq/internal/platform"
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/module"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
@@ -13,6 +14,13 @@ import (
 
 // ModuleID is the module's ID, its OpenAPI tag and its web module ID.
 const ModuleID module.ID = "workflow"
+
+// AdminPermission sets the switch and reads every Request; RequestPermission asks. Built-in roles hold
+// them (platform/rbac); registering them here is what lets the contract name them (EP-6).
+const (
+	AdminPermission   authz.Permission = "workflow.admin"
+	RequestPermission authz.Permission = "workflow.request"
+)
 
 // Module is the workflow module.
 type Module struct{ deps platform.Deps }
@@ -28,8 +36,10 @@ func (*Module) Requires() []capability.ID { return nil }
 
 // Register implements module.Module.
 func (m *Module) Register(r *module.Registrar) error {
-	if err := r.Permission(rbac.WorkflowDefine); err != nil {
-		return err
+	for _, p := range []authz.Permission{AdminPermission, RequestPermission, rbac.WorkflowDefine} {
+		if err := r.Permission(p); err != nil {
+			return err
+		}
 	}
 	return r.API(api.Bind(&Handlers{DB: m.deps.DB, Authz: m.deps.Authz}))
 }
