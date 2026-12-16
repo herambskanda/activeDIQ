@@ -80,7 +80,7 @@ func (r Raiser) OnClosed(ctx context.Context, tx store.Tx, t tenant.ID, c Closed
 	if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT a.id::text FROM public.authn_accounts a WHERE a.tenant_id = r.tenant_id AND a.id::text = r.requester_id), ''),
   ARRAY(SELECT DISTINCT d.decider FROM public.workflow_approval_decisions d
     JOIN public.authn_accounts a ON a.tenant_id = d.tenant_id AND a.id::text = d.decider
-    WHERE d.tenant_id = r.tenant_id AND d.request_id = r.id AND d.decision IN ('approve', 'pass') ORDER BY d.decider),
+    WHERE d.tenant_id = r.tenant_id AND d.request_id = r.id AND d.plan_revision = r.plan_revision AND d.decision IN ('approve', 'pass') ORDER BY d.decider),
   r.definition_id, r.definition_version, coalesce(r.plan_hash, '')
   FROM public.workflow_requests r WHERE r.tenant_id = $1::uuid AND r.id = $2::uuid`, t.String(), c.RequestID).Scan(
 		&p.Requester, &p.Deciders, &definition, &version, &planHash); err != nil {

@@ -94,7 +94,15 @@ func raiseReadAcknowledge(t *testing.T, server *storetest.Server) {
 		}
 		_, _, err := store.Create(ctx, tx, a.String(), store.NewRequest{ID: request, OperationID: op, ActionID: "test.action",
 			RequesterID: requester, DefinitionID: "builtin", DefinitionVersion: 1})
-		return err
+		if err != nil {
+			return err
+		}
+		// An approval of a spent plan revision: its approver is told nothing.
+		if _, err := tx.Exec(ctx, `INSERT INTO public.workflow_approval_decisions (tenant_id, id, request_id, stage, decider, decision, plan_revision)
+  VALUES ($1::uuid, $2::uuid, $3::uuid, 1, $4, 'approve', 0)`, a.String(), id(), request, other); err != nil {
+			return err
+		}
+		return store.Spend(ctx, tx, a.String(), op, request, 1)
 	})
 	log := &sink{}
 	mails := &queued{}
