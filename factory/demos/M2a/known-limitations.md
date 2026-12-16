@@ -51,11 +51,12 @@ Source: `/home/khushi/AD/workflow/trackers/M2a.md` (entries named in brackets) a
 ## Failed or unproven at exit (16 Dec)
 | What | Impact | Target |
 |---|---|---|
-| **Search misses 200 ms at 50,000 objects**: 15 Dec run, pg16 admin exact p95 201.7 ms, scoped exact 220.4 ms; pg18 not measured (90 min timeout, host load about 12 at queue) [`logs/m2a-speed50k.log`]. An older run passed all rows (10 Dec, tree m2a-land2b), but search code changed since | M2a's speed claim cannot be made | ? (rerun per version, then decide) |
-| **Report truth test failed**: 15 Dec `lab-test-reportsgt` (usr-03/never mismatch against a stale known-bug entry, then 30 min timeout); fix af9940e8a not re-run; 16-report browser spec never ran [`logs/m2a-reports-browser/run.log`] | "Numbers match the directory" cannot be claimed | M3 (proposed) |
-| Export and e-mail proven only on the lab build; the built image never sent a mail or wrote an export (plan F5 25, 28; `blob_volume_test.sh` was not written) | Shipped configuration unproven | M3 (proposed) |
-| Group, computer and contact pages never opened against a real server (plan F4 17) | Only user pages are proven live | M3 (proposed) |
-| No test that the connector token stays out of logs (F3 A7), that a fleet listener without a cert dir refuses to start (F3 A9), for the connection screen's loading and 5xx states (F3 A10), or for search right after a first sync (F2 A8) | Gaps in proof, no known defect | M3 (proposed) |
+| **First-sync search reads more from disk than our internal bound** (17 Dec, F2 A8): right after a 50,000-object first load, one query made up to 10,085 (pg16) and 30,513 (pg18) heap fetches against a bound of 5,000. Response time passed: p95 at most 145 ms (budget 200). The run is a FAIL, not a pass [`logs/m2a-night-1617/firstsync50k.log`] | Extra database reads until autovacuum catches up; no slowness seen | owner M2a; M3, before pilot, with a check that it clears once autovacuum has run |
+| **Real last logon and Recent logon failures are slow**: they ask the DC about each account, about 19 accounts/s on the one-DC lab (about 4.5 min for 5,000; about 1.5 h per DC at 100,000, extrapolated, not measured). A progress bar and Cancel show; no row appears until the run ends [`logs/m2a-reports-browser/`] | Demo shows a run made beforehand and says it takes minutes | owner M2a; M3, before pilot |
+| Only 4 of the 16 reports (usr-01, 02, 03, 05) have their numbers compared with the directory; the other 12 are proven to open, show rows and offer Export | "Numbers match" can be claimed for 4 reports | M3 (proposed) |
+| The report header says "Not synced yet" while a run is still in progress, although the sync has finished | Wrong label for a few minutes | before the 22 Dec demo |
+| Export and e-mail from the built image are proven on linux-oci amd64 with PostgreSQL 16 only (17 Dec, `logs/m2a-night-1617/p2-oci.log`) | Other shipped profiles not proven | M3 (proposed) |
+| No test that the connector token stays out of logs (F3 A7), that a fleet listener without a cert dir refuses to start (F3 A9), or a recorded run for the connection screen's loading and 5xx states (F3 A10) | Gaps in proof, no known defect | M3 (proposed) |
 
 ## Moved or cut
 - **F6 search across domains** moved to M3 (user decision, 10 Dec 15:0x, option 2; run plan 4b). No two-forest or child-domain proof in M2a, so "search across domains" from the checkpoint sentence is not delivered.

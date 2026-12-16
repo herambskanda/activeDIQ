@@ -39,14 +39,14 @@ Logs are under `/home/khushi/AD/workflow/`. Keys:
 
 | # | Criterion | State | Evidence or command |
 |---|---|---|---|
-| E1 | Search any object: every kind found and opened in the real UI, production build | UNPROVEN | Users found on the production build (L12), but that spec never opens a page. Group, computer, contact pages only on fixtures (F4 17) |
+| E1 | Search any object: every kind found and opened in the real UI, production build | PARTLY PROVEN (lab build) | 17 Dec, tree 2df629b18, `logs/m2a-night-1617/object-pages.log` (group, computer, contact opened live); users F4 S7. Production build not run |
 | E2 | Across domains | DEFERRED to M3 (user, 10 Dec; F6). Not counted | trackers/M2a.md 10 Dec 15:0x |
 | E3 | Object page shows change history | PROVEN for users, lab build | F4 20, 21. Production-build and other kinds not run |
-| E4 | The 16 reports run on real data in a browser and numbers match | UNPROVEN, **last run FAILED** | logs/m2a-reports-browser/run.log (15 Dec): usr-03/never "known bug" mismatch, then 30 min timeout; 16-report Playwright spec never ran. Fixed in af9940e8a, not re-run. Cmd (candidate tree, night lock): `flock /home/khushi/AD/workflow/.docker.lock make lab-test-reportsgt`, then `web/e2e/live-reports-16.spec.ts` as `bin/m2a-reports-browser.sh` runs it |
-| E5 | Export downloads and a scheduled e-mail arrives **with the shipped configuration** | UNPROVEN | Lab build only (L7). Built image never sent a mail or wrote an export (F5 25, 28) |
-| E6 | 200 ms p95 at 50,000 objects | UNPROVEN, **last run FAILED** | F2 A2 |
+| E4 | The 16 reports run on real data in a browser and numbers match | PARTLY PROVEN (numbers for 4 of 16) | `make lab-test-reportsgt` passed (4 reports' numbers against the directory); browser 13/16 at 2df629b18, the other 3 passed after a test-only fix (17 Dec, `logs/m2a-reports-browser/playwright.out`). The other 12 reports' numbers are not compared with the directory |
+| E5 | Export downloads and a scheduled e-mail arrives **with the shipped configuration** | PARTLY PROVEN (linux-oci amd64 pg16) | 17 Dec, tree 2df629b18, `logs/m2a-night-1617/p2-oci.log` (export and owner-alert mail from the built image). A scheduled report mail from the built image was not run |
+| E6 | 200 ms p95 at 50,000 objects | PROVEN (response time) | 17 Dec, tree 2df629b18, `logs/m2a-night-1617/search50k-pg16.log`, `search50k-pg18.log` PASS. First-sync read bound FAILED, see known limitations |
 | E7 | Local sign-in with mandatory TOTP | PROVEN | internal/compose/server/signin_pg_test.go:48 [CI]; real sign-in in L12 |
-| G1 | Milestone goal: 60+ canned reports (54 presets for the 16, 91 in the library) | UNPROVEN | presetcount_test.go is on m2a-land5 only, no recorded run: `go test -count=1 -v ./internal/modules/reports/library/` |
+| G1 | Milestone goal: 60+ canned reports (54 presets for the 16, 91 in the library) | PROVEN | 16 Dec, tree 8a35023ca: preset count test passed (54 presets for the 16, 91 in the library) |
 
 ### Plan criteria: 92 proven, 12 unproven (of 104; F2 A7 not built, S4 cut; F6 moved to M3, F8 to M2c)
 
@@ -62,13 +62,13 @@ Logs are under `/home/khushi/AD/workflow/`. Keys:
 | F1 | A8 | PROVEN | internal/compose/connector/redial_wiring_test.go:392 [CI] |
 | F1 | A9 | PROVEN | fitness targets inside make ci [CI] |
 | F2 | A1 | PROVEN | logs/m2a-f2-s2-profile.log; factory/demos/evidence/T-2627/search-profile-pg16.txt and pg18 (earlier tree; a measurement, not a gate) |
-| F2 | A2 | UNPROVEN | **FAILED** 15 Dec, tree m2a-land5: logs/m2a-speed50k.log, pg16 admin exact p95 201.7, scoped exact 220.4 ms (budget 200); pg18 not measured (90 min timeout). Cmd (quiet host): `ACTIVEDIQ_SEARCH_LARGE_OBJECTS=50000 go test -count=1 -timeout 100m -run '^TestSearchLatency50k$/^pg16$' ./internal/modules/directory/latency`, then `/^pg18$` |
+| F2 | A2 | PROVEN | 17 Dec, tree 2df629b18, `logs/m2a-night-1617/search50k-pg16.log`, `search50k-pg18.log` |
 | F2 | A3 | PROVEN | internal/compose/server/search_scope_pg_test.go and SE3 Test_search_scope_matches_read_oracle [CI] |
 | F2 | A4 | PROVEN | fitness-tenancy, fitness-search [CI] |
 | F2 | A5 | PROVEN | search_trigrams and SE tests [CI]; oracle comparison in logs/m2a-p95-night10.log:43-50 (tree land2b; search.go and scope.go changed since, so the oracle half is old evidence) |
 | F2 | A6 | PROVEN | factory/demos/evidence/T-2627/first-sync-profile.md, run 15 Dec ~12:00 IST (on the candidate tree, not on main) |
-| F2 | A8 | UNPROVEN | `TestSearchLatency50kFirstSync` was never written. No command exists until it is; then `ACTIVEDIQ_SEARCH_LARGE_OBJECTS=50000 go test -count=1 -timeout 100m -run '^TestSearchLatency50kFirstSync$' ./internal/modules/directory/latency` |
-| F2 | A9 | UNPROVEN | Fix and tests (internal/modules/directory/latency/latency_pg_test.go:90 harness; tools/fitness/search/timeout_test.go) are on m2a-land5, not on main, no recorded run. Cmd: `go test -count=1 ./tools/fitness/internal/boundtest ./tools/fitness/search` |
+| F2 | A8 | FAILED (p95 passed) | 17 Dec, tree 2df629b18, `logs/m2a-night-1617/firstsync50k.log`: p95 within 200 ms, heap fetches over the 5,000 bound; known limitation |
+| F2 | A9 | PROVEN | 16 Dec, tree 8a35023ca: `go test ./tools/fitness/internal/boundtest ./tools/fitness/search` passed |
 | F3 | A1 | PROVEN | internal/modules/connections/handlers_test.go:287; internal/modules/connections/handlers_test.go:304; internal/modules/connections/handlers_test.go:336; internal/modules/connections/handlers_test.go:351; internal/modules/connections/handlers_test.go:371 [CI] |
 | F3 | A2 | PROVEN | internal/modules/connections/handlers_test.go:383 [CI] |
 | F3 | A3 | PROVEN | internal/modules/connections/handlers_test.go:406 [CI] |
@@ -90,7 +90,7 @@ Logs are under `/home/khushi/AD/workflow/`. Keys:
 | F4 | 12 | PROVEN | gen-api-check, lint-api [CI] |
 | F4 | 13, 16, 29, 36 | PROVEN | web/src/modules/directory/object-page.test.tsx [CI] (29: the Playwright screenshots half was not run on main) |
 | F4 | 14, 15, 30, 31 | PROVEN | web/src/modules/directory/object-history.test.tsx [CI]; internal/directory/inventory/object_changes_test.go:369 [CI]. Planned object-history.spec.ts does not exist |
-| F4 | 17 | UNPROVEN | web/e2e/object-page.spec.ts answers from fixtures, not a real server; no live run opens a group, computer or contact page. Needs a live spec step, then `make lab-up && lab/e2e/boot-lab-server.sh up <dir>` and run it with `npx playwright test <spec>` from web/ |
+| F4 | 17 | PROVEN, lab build | 17 Dec, tree 2df629b18, `logs/m2a-night-1617/object-pages.log` |
 | F4 | 18, 19 | PROVEN | web/src/modules/directory/search-results-model.test.ts; web/src/app/palette-wiring.test.ts [CI] |
 | F4 | 20 | PROVEN | compose/server `TestLabObjectHistoryShowsEditMoveRename` pg16+18: logs/m2a-lock11/history-go.log:88; web/e2e/object-history-live.spec.ts: history-ui.log (1 passed), tree 7c6484462. Later sync tenant fix; re-proven for edit+move by row 21 (rename not re-run) |
 | F4 | 21 | PROVEN | logs/m2a-dc1-f4/20261215-013858/summary.txt RESULT: PASS, tree 5597b1914 (same tree as main). Edit and move |
@@ -127,4 +127,4 @@ Date: the sitting is 22 Dec 2026 and shows the M2c import demo only; M2a's exit 
 (host load 46) and the 12 min limit killed it, so go reported FAIL (792 s). The tests count as passed; the exit was NOT
 clean. The full landing (`make ci`) runs these tests again; its result is the evidence of record.
 Reports proof numbers: the spec's 54 presets for the 16 reports are the exit number; 91 is all 30 shipped reports.
-(15 Dec: the full `lab-test-reportsgt` run FAILED, and it never reached the 16-report browser spec.) `lab-test-reportsgt` covers 4 of the 16 reports (usr-01, 02, 03, 05); the other 12 (usr-04, pwd-01..03, grp-01..04, cmp-01, cmp-02, ou-01, ctc-01) rest on web/e2e/live-reports-16.spec.ts, which has NOT run yet. The report proof is not done until it runs green.
+(15 Dec: the full `lab-test-reportsgt` run FAILED, and it never reached the 16-report browser spec.) `lab-test-reportsgt` covers 4 of the 16 reports (usr-01, 02, 03, 05); the other 12 (usr-04, pwd-01..03, grp-01..04, cmp-01, cmp-02, ou-01, ctc-01) rest on web/e2e/live-reports-16.spec.ts, which had not run then. 17 Dec: 13 of 16 passed, and the other 3 passed after a test-only fix (row E4).
