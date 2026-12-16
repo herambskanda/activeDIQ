@@ -24,7 +24,8 @@ var directoryTargeted = map[operation.ActionID]string{
 func TestEveryStoreActionTargetsAStoreClass(t *testing.T) {
 	cat := catalogue(t)
 	// The reports module registers its schedule Actions only over a real store, so catalogue lacks them.
-	schedules, err := (&schedule.Env{}).Actions()
+	schedules, err := (&schedule.Env{Perm: schedule.Permissions{Run: "reports.run", Schedule: "reports.schedule",
+		ManageAll: "reports.schedule.manage_all", DeliverExternal: "reports.deliver.external"}}).Actions()
 	if err != nil {
 		t.Fatal(err)
 	}
