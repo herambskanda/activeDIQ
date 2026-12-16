@@ -334,7 +334,10 @@ paths:
         assignee_changed; step-up is the authenticator code, never a password. workflow.admin is never a basis to decide. 409 for a concurrent
         decision and 409 with errors[].code plan_changed when the plan changed since the caller read it (the Request page then reloads the new
         diff). On the final approval the operation is queued; the answer is the Request as it stands, and its state follows the operation within
-        ten seconds. Idempotency-Key is required. While approval workflows are off: 404 feature_disabled. Session principals only.
+        ten seconds. On a review stage the decision is recorded as a pass. The decision is recorded before the operation is released: if the
+        release is refused the answer is that refusal, the Request stays in approval, and the same call retries the release. The release needs
+        operation.approve over every item and counts only approvers whose account is active; with quorum all, every current assignee. 501 for a
+        definition with an execute stage, which cannot be run yet. Idempotency-Key is required. While approval workflows are off: 404 feature_disabled. Session principals only.
         x-permission authenticated (policy.yaml, TM-WF-PARTY).
       x-permission: authenticated
       x-activediq-stability: preview
@@ -395,8 +398,9 @@ paths:
       summary: Reject a Request
       description: >-
         Rejects the Request at the current stage with a reason of 1 to 1,000 characters, shown to the requester. The operation ends rejected and
-        nothing is applied. Same party guard, kernel checks and refusals as approveRequest (404 for a non-party, 403 not_approver,
-        self_approval, step_up_required or assignee_changed, 409 on a concurrent decision, 409 plan_changed when the hash is stale). Idempotency-Key
+        nothing is applied. The kernel rejects the operation first and needs operation.approve over every item; no step-up. Same party guard and
+        refusals as approveRequest (404 for a non-party, 403 not_approver, self_approval or assignee_changed, 409 on a concurrent decision or
+        when the caller already decided this stage, 409 plan_changed when the hash is stale). Idempotency-Key
         is required. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml,
         TM-WF-PARTY).
       x-permission: authenticated

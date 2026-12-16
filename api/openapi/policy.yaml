@@ -164,10 +164,10 @@ authenticated:
     reason: Party read (FR-25). Session only. Rows are filtered in SQL to the caller's Requests; a non-party gets a 404 identical to a missing id.
     ref: TM-WF-PARTY
   - operation: approveRequest
-    reason: Workflow decision by assignment (spec K9, FR-27). Session only. The handler answers 404 to a non-party (FR-25), calls CheckDecider (K3), and the kernel re-checks the basis and coverage (K4); no permission confers it.
+    reason: Workflow decision by assignment (spec K9, FR-27). Session only. The handler answers 404 to a non-party (FR-25), calls CheckDecision (K3), and the kernel re-checks every decision and the coverage (K4) and, with no approver basis, operation.approve over every item.
     ref: TM-WF-PARTY
   - operation: rejectRequest
-    reason: Workflow decision by assignment (spec K9, FR-27). Session only. The handler answers 404 to a non-party (FR-25), calls CheckDecider (K3), and the kernel re-checks the basis and coverage (K4); no permission confers it.
+    reason: Workflow decision by assignment (spec K9, FR-27). Session only. The handler answers 404 to a non-party (FR-25) and checks the assignee and plan hash; the kernel rejects only with operation.approve over every item.
     ref: TM-WF-PARTY
 nonApiRoutes:
   - method: GET
