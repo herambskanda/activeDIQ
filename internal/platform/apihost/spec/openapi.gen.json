@@ -9868,7 +9868,7 @@
         "x-activediq-tag": "workflow"
       },
       "RequestStateQuery": {
-        "description": "A state to filter by. Closed, so an unknown value is a 400.",
+        "description": "A state to filter by. Closed, so an unknown value is a 400. running is no Request state: it matches approved, awaiting_run and executing together.",
         "enum": [
           "submitted",
           "in_review",
@@ -9876,6 +9876,7 @@
           "approved",
           "awaiting_run",
           "executing",
+          "running",
           "closed",
           "rejected",
           "cancelled",
@@ -25551,6 +25552,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
           }
         },
         "security": [
@@ -25709,6 +25713,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
           }
         },
         "security": [
@@ -25787,6 +25794,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
           }
         },
         "summary": "Edit and resubmit a rejected or expired Request",
@@ -25859,6 +25869,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
           }
         },
         "summary": "Retry the failed items of a partial or failed Request",
@@ -25938,6 +25951,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
           }
         },
         "summary": "Withdraw an open Request",
@@ -26127,6 +26143,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
           }
         },
         "security": [

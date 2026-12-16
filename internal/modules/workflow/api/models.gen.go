@@ -1707,7 +1707,7 @@ func (v RequestState) Valid() bool {
 	return false
 }
 
-// RequestStateQuery: A state to filter by. Closed, so an unknown value is a 400.
+// RequestStateQuery: A state to filter by. Closed, so an unknown value is a 400. running is no Request state: it matches approved, awaiting_run and executing together.
 type RequestStateQuery string
 
 const (
@@ -1717,6 +1717,7 @@ const (
 	RequestStateQueryApproved    RequestStateQuery = "approved"
 	RequestStateQueryAwaitingRun RequestStateQuery = "awaiting_run"
 	RequestStateQueryExecuting   RequestStateQuery = "executing"
+	RequestStateQueryRunning     RequestStateQuery = "running"
 	RequestStateQueryClosed      RequestStateQuery = "closed"
 	RequestStateQueryRejected    RequestStateQuery = "rejected"
 	RequestStateQueryCancelled   RequestStateQuery = "cancelled"
@@ -1727,7 +1728,7 @@ const (
 // Valid reports whether v is one of the closed set of values.
 func (v RequestStateQuery) Valid() bool {
 	switch v {
-	case RequestStateQuerySubmitted, RequestStateQueryInReview, RequestStateQueryInApproval, RequestStateQueryApproved, RequestStateQueryAwaitingRun, RequestStateQueryExecuting, RequestStateQueryClosed, RequestStateQueryRejected, RequestStateQueryCancelled, RequestStateQueryExpired, RequestStateQueryWithdrawn:
+	case RequestStateQuerySubmitted, RequestStateQueryInReview, RequestStateQueryInApproval, RequestStateQueryApproved, RequestStateQueryAwaitingRun, RequestStateQueryExecuting, RequestStateQueryRunning, RequestStateQueryClosed, RequestStateQueryRejected, RequestStateQueryCancelled, RequestStateQueryExpired, RequestStateQueryWithdrawn:
 		return true
 	}
 	return false

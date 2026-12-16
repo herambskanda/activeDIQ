@@ -6040,10 +6040,10 @@ export interface components {
          */
         RequestState: "submitted" | "in_review" | "in_approval" | "approved" | "awaiting_run" | "executing" | "closed" | "rejected" | "cancelled" | "expired" | "withdrawn" | (string & {});
         /**
-         * @description A state to filter by. Closed, so an unknown value is a 400.
+         * @description A state to filter by. Closed, so an unknown value is a 400. running is no Request state: it matches approved, awaiting_run and executing together.
          * @enum {string}
          */
-        RequestStateQuery: "submitted" | "in_review" | "in_approval" | "approved" | "awaiting_run" | "executing" | "closed" | "rejected" | "cancelled" | "expired" | "withdrawn";
+        RequestStateQuery: "submitted" | "in_review" | "in_approval" | "approved" | "awaiting_run" | "executing" | "running" | "closed" | "rejected" | "cancelled" | "expired" | "withdrawn";
         RequestSummary: {
             /** @description The kind of the Request, the planned Action's id. Pass it back as kind to filter. */
             actionId: string;
@@ -14389,6 +14389,7 @@ export interface operations {
             422: components["responses"]["IdempotencyKeyReuse"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
+            501: components["responses"]["NotImplemented"];
         };
     };
     listRequestItems: {
@@ -14464,6 +14465,7 @@ export interface operations {
             422: components["responses"]["IdempotencyKeyReuse"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
+            501: components["responses"]["NotImplemented"];
         };
     };
     resubmitRequest: {
@@ -14500,6 +14502,7 @@ export interface operations {
             422: components["responses"]["IdempotencyKeyReuse"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
+            501: components["responses"]["NotImplemented"];
         };
     };
     retryRequestFailedItems: {
@@ -14536,6 +14539,7 @@ export interface operations {
             422: components["responses"]["IdempotencyKeyReuse"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
+            501: components["responses"]["NotImplemented"];
         };
     };
     withdrawRequest: {
@@ -14576,6 +14580,7 @@ export interface operations {
             422: components["responses"]["IdempotencyKeyReuse"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
+            501: components["responses"]["NotImplemented"];
         };
     };
     getRequestCounts: {
@@ -14683,6 +14688,7 @@ export interface operations {
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
+            501: components["responses"]["NotImplemented"];
         };
     };
 }
