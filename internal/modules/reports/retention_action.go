@@ -52,7 +52,7 @@ func SetRetention() (operation.Action, error) {
 		Descriptor: operation.Descriptor{
 			ID: SetRetentionActionID, Version: 1, Permission: PermSetRetention, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/ReportRetentionSet",
-			Target: operation.TargetStore, Reversibility: operation.Reversible, AuditKind: AuditRetentionSet,
+			Target: operation.TargetStore, TargetClass: TargetClassSettings, Reversibility: operation.Reversible, AuditKind: AuditRetentionSet,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in RetentionInput) ([]operation.TypedStep[retentionPayload], error) {
 			if err := run.ValidateRetentionDays(in.Days); err != nil {

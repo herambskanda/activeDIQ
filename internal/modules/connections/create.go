@@ -42,7 +42,7 @@ func CreateConnectionAction(refs connection.CredentialRefs) (operation.Action, e
 	return operation.Define(operation.Typed[CreateInput, CreateInput, createOutcome]{
 		Descriptor: operation.Descriptor{
 			ID: CreateActionID, Version: 1, Permission: ManagePermission, ScopeClass: authz.ScopeTenant,
-			Input: "#/components/schemas/ConnectionCreate", Target: operation.TargetStore,
+			Input: "#/components/schemas/ConnectionCreate", Target: operation.TargetStore, TargetClass: rbac.TargetClassTenant,
 			Reversibility: operation.Irreversible, // there is no discard operation yet
 			AuditKind:     AuditConnectionCreated, StepUp: true, ControlPlane: true,
 		},

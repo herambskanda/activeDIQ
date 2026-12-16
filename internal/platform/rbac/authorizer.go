@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -31,10 +32,12 @@ const (
 )
 
 // storeClasses are the target classes authorised as rows of activeDIQ's own store.
-// The migration module's project and job rows are named here as strings: the kernel does not import modules.
-var storeClasses = []string{TargetClassRole, TargetClassAssignment, TargetClassTenant, TargetClassReportSchedule, "settings", "migration_project", "migration_job", "report_settings", "notify_settings"}
+// Module classes are named here as strings: the kernel does not import modules. compose/server checks that
+// every Store Action's class is listed.
+var storeClasses = []string{TargetClassRole, TargetClassAssignment, TargetClassTenant, TargetClassReportSchedule, "settings", "migration_project", "migration_job", "report_settings", "notify_settings", "legal_hold", "agent_policy", "correlation"}
 
-func isStoreClass(c string) bool { return slices.Contains(storeClasses, c) }
+// IsStoreClass reports whether class c is authorised as a row of activeDIQ's own store.
+func IsStoreClass(c string) bool { return slices.Contains(storeClasses, c) }
 
 // ErrDenied is wrapped by every refusal. The reason is a stable authz.Reason or an rbac reason; it
 // carries no grant detail.
@@ -42,13 +45,14 @@ var ErrDenied = errors.New("rbac: denied")
 
 // Reasons rbac adds to authz's.
 const (
-	ReasonUnsupportedChain authz.Reason = "chain_not_a_direct_human"
-	ReasonNoTenant         authz.Reason = "no_tenant"
-	ReasonScopeOnly        authz.Reason = "tier0_scope_permission_off_scope"
-	ReasonBadTarget        authz.Reason = "target_not_a_guid"
-	ReasonTokenUnusable    authz.Reason = "token_unusable"
-	ReasonNoTokenSource    authz.Reason = "token_source_missing"
-	ReasonAutomationDenied authz.Reason = "automation_policy_not_granted"
+	ReasonUnsupportedChain  authz.Reason = "chain_not_a_direct_human"
+	ReasonNoTenant          authz.Reason = "no_tenant"
+	ReasonScopeOnly         authz.Reason = "tier0_scope_permission_off_scope"
+	ReasonBadTarget         authz.Reason = "target_not_a_guid"
+	ReasonTokenUnusable     authz.Reason = "token_unusable"
+	ReasonNoTokenSource     authz.Reason = "token_source_missing"
+	ReasonAutomationDenied  authz.Reason = "automation_policy_not_granted"
+	ReasonTokenControlPlane authz.Reason = "control_plane_is_personal"
 )
 
 func denied(r authz.Reason) error { return fmt.Errorf("%w: %s", ErrDenied, r) }
@@ -93,7 +97,7 @@ func New(src Source, opts ...Option) (*Authorizer, error) {
 // FactsQuery asks for the Tier-0 fact and the live parent chain of a directory target. A tier0_scope
 // target is a scope, not a directory object: nothing is read about it.
 func (a *Authorizer) FactsQuery(_ authority.Chain, _ authz.Permission, t authority.TargetRef) authority.FactsQuery {
-	if t.Class == TargetClassTier0Scope || isStoreClass(t.Class) { // a scope or a store row: nothing to read
+	if t.Class == TargetClassTier0Scope || IsStoreClass(t.Class) { // a scope or a store row: nothing to read
 		return authority.FactsQuery{Target: t}
 	}
 	return authority.FactsQuery{Target: t, Tier0: true, Ancestry: true}
@@ -146,6 +150,11 @@ func (a *Authorizer) Authorize(ctx context.Context, chain authority.Chain, perm 
 		if err != nil {
 			return denied(ReasonTokenUnusable)
 		}
+		// Legal hold authority is personal: no token carries it, whatever its subset says. This rule is for
+		// compliance. only; other permissions stay owner ∩ token subset (DM-32.I1, TM-TB2-T8).
+		if strings.HasPrefix(string(perm), "compliance.") {
+			return denied(ReasonTokenControlPlane)
+		}
 		tok = &c
 	}
 	scope := t.Class == TargetClassTier0Scope
@@ -194,7 +203,7 @@ func (a *Authorizer) view(tn tenant.ID, as []Assignment, t authority.TargetRef, 
 	switch {
 	case t.Class == TargetClassTier0Scope:
 		return tier0ScopeView(as, t)
-	case isStoreClass(t.Class):
+	case IsStoreClass(t.Class):
 		if t.Connection != "" {
 			return authz.Target{}, nil, denied(ReasonBadTarget)
 		}
