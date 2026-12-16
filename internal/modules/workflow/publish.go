@@ -71,15 +71,13 @@ func (h *Handlers) PublishWorkflowDefinition(ctx context.Context, in api.Publish
 			return nil, h.fail("check step-up", err)
 		}
 	}
-	if !fresh {
-		return nil, coded(apitypes.Forbidden("publishing needs a fresh step-up"), apitypes.InBody, "", "step_up_required")
-	}
+	// A stale step-up is still submitted: the runner refuses it and records the refusal.
 	raw, err := json.Marshal(publishInput{DefinitionID: fmt.Sprint(in.DefinitionID), Revision: revision})
 	if err != nil {
 		return nil, h.fail("publish definition", err)
 	}
 	res, err := h.Runner.RunStore(withSessionFactor(ctx), operation.Request{Tenant: tid, Actor: humanChain(v.Principal), Action: PublishActionID,
-		Input: raw, Operation: newOperationID(), FreshStepUp: true})
+		Input: raw, Operation: newOperationID(), FreshStepUp: fresh})
 	if err != nil {
 		return nil, h.publishProblem(err)
 	}
@@ -118,6 +116,8 @@ func (h *Handlers) publishProblem(err error) error {
 		return apitypes.Conflict("another published definition holds this order")
 	case errors.Is(err, operation.ErrStaleState), errors.Is(err, operation.ErrHeld):
 		return apitypes.Conflict("the publish could not run; read the draft again and retry")
+	case errors.Is(err, operation.ErrStepUpRequired): // also an ErrDenied: keep it first
+		return coded(apitypes.Forbidden("publishing needs a fresh step-up"), apitypes.InBody, "", "step_up_required")
 	case errors.Is(err, operation.ErrDenied):
 		return apitypes.Forbidden("")
 	}

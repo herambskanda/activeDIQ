@@ -79,6 +79,17 @@ func (h *Handlers) auditSwitch(ctx context.Context, tx dbstore.Tx, e settings.Ev
 			{Key: "before.enabled", Value: strconv.FormatBool(e.From)}, {Key: "drained", Value: strconv.Itoa(e.Drained)}}})
 }
 
+// auditSwitchRefused records a change refused for want of a fresh step-up, in its own transaction.
+func (h *Handlers) auditSwitchRefused(ctx context.Context, tid tenant.ID, principal string, want bool) error {
+	return h.DB.WithTenant(ctx, tid, func(ctx context.Context, tx dbstore.Tx) error {
+		return h.Audit.Append(ctx, tx, audit.Event{ID: rand.Text(), At: time.Now().UTC(), Kind: settings.AuditKind,
+			Actor:  authority.Chain{Requester: authority.Principal{ID: authority.PrincipalID(principal), Kind: authority.Human}},
+			Target: authority.TargetRef{GUID: tid.String(), Class: rbac.TargetClassTenant}, Component: "workflow",
+			Outcome: audit.Denied, Reason: "step_up_required",
+			Details: []chain.Detail{{Key: "after.enabled", Value: strconv.FormatBool(want)}}})
+	})
+}
+
 // SetWorkflowEnabled implements api.Handlers. It answers whatever the switch says. It is a direct
 // audited write, never an Action; the step-up is needed in both directions.
 func (h *Handlers) SetWorkflowEnabled(ctx context.Context, in api.SetWorkflowEnabledInput) (api.SetWorkflowEnabledOutput, error) {
@@ -98,6 +109,9 @@ func (h *Handlers) SetWorkflowEnabled(ctx context.Context, in api.SetWorkflowEna
 	case errors.Is(err, settings.ErrForbidden), errors.Is(err, requests.ErrForbidden):
 		return nil, apitypes.Forbidden("")
 	case errors.Is(err, settings.ErrStepUpRequired):
+		if aerr := h.auditSwitchRefused(ctx, tid, v.Principal, in.Body.Enabled); aerr != nil {
+			return nil, h.fail("audit refused switch", aerr)
+		}
 		return nil, coded(apitypes.Forbidden("this change needs a fresh step-up"), apitypes.InBody, "", "step_up_required")
 	case err != nil:
 		return nil, h.fail("set switch", err)
