@@ -308,12 +308,17 @@ func (s settingsFake) ApprovalForIrreversible(context.Context) (bool, error) {
 }
 
 type provFake struct {
-	tied map[[2]authority.PrincipalID]bool
-	err  error
+	tied        map[[2]authority.PrincipalID]bool
+	err         error
+	unexplained bool
 }
 
-func (p provFake) Tied(_ context.Context, actor, subject authority.PrincipalID, _ time.Time) (bool, error) {
-	return p.tied[[2]authority.PrincipalID{actor, subject}], p.err
+func (p provFake) Tied(_ context.Context, _ tenant.ID, actor, subject authority.Principal, _ time.Time) (bool, error) {
+	return p.tied[[2]authority.PrincipalID{actor.ID, subject.ID}], p.err
+}
+
+func (p provFake) Unexplained(context.Context, tenant.ID, authority.Principal, time.Time) (bool, error) {
+	return p.unexplained, p.err
 }
 
 type alertsFake struct {
@@ -1370,6 +1375,17 @@ func TestApprovals(t *testing.T) {
 			p.prov.err = errors.New("db down")
 			if _, err := p.r.Approve(ctx, p.tn, string(sub.Operation), sub.PlanHash, human); !errors.Is(err, ErrSockPuppet) {
 				t.Fatalf("err = %v", err)
+			}
+		})
+		t.Run("an unexplained group membership is allowed and alerts", func(t *testing.T) {
+			p, sub := held(t, rigOpt{})
+			p.prov.unexplained = true
+			got, err := p.r.Approve(ctx, p.tn, string(sub.Operation), sub.PlanHash, human)
+			if err != nil || got.State != OpQueued {
+				t.Fatalf("%+v %v", got, err)
+			}
+			if a := p.alerts.reasons(); len(a) == 0 || a[len(a)-1] != "approver_membership_unexplained" {
+				t.Fatalf("alerts = %v", a)
 			}
 		})
 		t.Run("an approver outside the scope is refused", func(t *testing.T) {

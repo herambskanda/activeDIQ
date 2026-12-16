@@ -117,7 +117,13 @@ type Approval struct {
 // kernel asks in both directions.
 type Provenance interface {
 	// Tied reports whether `actor` did any of (a) to (e) to `subject` since `since`, through activeDIQ.
-	Tied(ctx context.Context, actor, subject authority.PrincipalID, since time.Time) (bool, error)
+	// The kinds matter: only an API token or an automation policy may have no account; for any other
+	// principal a missing account is an error, never "not tied".
+	Tied(ctx context.Context, t tenant.ID, actor, subject authority.Principal, since time.Time) (bool, error)
+	// Unexplained reports whether the approver joined a group through which it holds operation.approve
+	// since `since`, by inventory history, with no add made through activeDIQ. That approval is allowed
+	// but alerts the tenant-owners.
+	Unexplained(ctx context.Context, t tenant.ID, approver authority.Principal, since time.Time) (bool, error)
 }
 
 // Alerter records a security alert for the tenant-owner accounts, in the transaction that decides what

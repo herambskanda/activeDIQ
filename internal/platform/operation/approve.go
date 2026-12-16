@@ -42,22 +42,31 @@ func (r *Runner) checkApprover(ctx context.Context, op opRecord, ap Approval, ne
 		return fmt.Errorf("%w: sock-puppet check unavailable", ErrSockPuppet)
 	}
 	since := r.cfg.Now().Add(-sockPuppetWindow)
-	members := []authority.PrincipalID{op.Chain.Requester.ID}
-	for _, v := range op.Chain.Via {
-		members = append(members, v.ID)
+	members := []authority.Principal{op.Chain.Requester}
+	members = append(members, op.Chain.Via...)
+	failed := func(err error) error {
+		r.alert(ctx, op.Tenant, r.approvalAlert(SeverityHigh, "provenance_error", op.ID, ap))
+		return fmt.Errorf("%w: sock-puppet check failed: %w", ErrSockPuppet, err)
 	}
 	for _, m := range members {
-		for _, dir := range [2][2]authority.PrincipalID{{ap.Principal.ID, m}, {m, ap.Principal.ID}} {
-			tied, err := r.cfg.Provenance.Tied(ctx, dir[0], dir[1], since)
+		for _, dir := range [2][2]authority.Principal{{ap.Principal, m}, {m, ap.Principal}} {
+			tied, err := r.cfg.Provenance.Tied(ctx, op.Tenant, dir[0], dir[1], since)
 			if err != nil {
-				r.alert(ctx, op.Tenant, r.approvalAlert(SeverityHigh, "provenance_error", op.ID, ap))
-				return fmt.Errorf("%w: sock-puppet check failed: %w", ErrSockPuppet, err)
+				return failed(err)
 			}
 			if tied {
 				r.alert(ctx, op.Tenant, r.approvalAlert(SeverityCritical, "sock_puppet_approval", op.ID, ap))
 				return ErrSockPuppet
 			}
 		}
+	}
+	// Not a refusal (ADR-0005 rule 8): the approver's group membership is new and activeDIQ did not make it.
+	unexplained, err := r.cfg.Provenance.Unexplained(ctx, op.Tenant, ap.Principal, since)
+	if err != nil {
+		return failed(err)
+	}
+	if unexplained {
+		r.alert(ctx, op.Tenant, r.approvalAlert(SeverityHigh, "approver_membership_unexplained", op.ID, ap))
 	}
 	return nil
 }
