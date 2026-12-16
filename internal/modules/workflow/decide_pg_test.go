@@ -56,6 +56,20 @@ func (a activeExcept) Active(_ context.Context, _ dbstore.Tx, _ tenant.ID, accou
 // decideRig is the read rig with a server that decides, over one planned item and a one-stage definition.
 func decideRig(t *testing.T, s *storetest.Server, k *fakeKernel, inactive activeExcept, quorum definitions.Quorum, assignees ...string) (*rig, *apihost.Server, string) {
 	t.Helper()
+	return stagedRig(t, s, k, inactive, approvalStage(quorum, assignees...))
+}
+
+func approvalStage(quorum definitions.Quorum, assignees ...string) definitions.Stage {
+	st := definitions.Stage{Kind: definitions.StageApproval, Quorum: quorum}
+	for _, a := range assignees {
+		st.Assignees = append(st.Assignees, definitions.Assignee{Kind: definitions.AssigneeAccount, ID: a})
+	}
+	return st
+}
+
+// stagedRig is decideRig over the given stages; the Request starts on the first one.
+func stagedRig(t *testing.T, s *storetest.Server, k *fakeKernel, inactive activeExcept, stages ...definitions.Stage) (*rig, *apihost.Server, string) {
+	t.Helper()
 	r := newRig(t, s)
 	doc, err := apihost.LoadDocument()
 	if err != nil {
@@ -68,11 +82,7 @@ func decideRig(t *testing.T, s *storetest.Server, k *fakeKernel, inactive active
 	h := &Handlers{DB: r.db, Authz: fakeAuthz{}, Kernel: k, Status: inactive,
 		Pinned: func(context.Context, dbstore.Tx, string, string, int) (definitions.Published, error) {
 			var def definitions.Published
-			st := definitions.Stage{Kind: definitions.StageApproval, Quorum: quorum}
-			for _, a := range assignees {
-				st.Assignees = append(st.Assignees, definitions.Assignee{Kind: definitions.AssigneeAccount, ID: a})
-			}
-			def.Stages = []definitions.Stage{st}
+			def.Stages = stages
 			return def, nil
 		}}
 	p := ports{tenant: r.a.String()}
@@ -81,7 +91,11 @@ func decideRig(t *testing.T, s *storetest.Server, k *fakeKernel, inactive active
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := r.request(r.a, "test.decide", "normal", alice, assignees...)
+	var first []string
+	for _, a := range stages[0].Assignees {
+		first = append(first, a.ID)
+	}
+	id := r.request(r.a, "test.decide", "normal", alice, first...)
 	r.item(id, 0, "planned", authority.TargetRef{Class: "user", GUID: dave})
 	return r, srv, id
 }
@@ -227,6 +241,35 @@ func TestCanDecideFollowsTheAssigneeAndTheKernel(t *testing.T) {
 		k.check = operation.ErrSockPuppet
 		if can(bob) {
 			t.Error("canDecide with a kernel refusal")
+		}
+	})
+}
+
+func TestOnePersonDoesNotDecideTwoStages(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		k := &fakeKernel{}
+		r, srv, id := stagedRig(t, s, k, nil, approvalStage(definitions.QuorumAny, bob), approvalStage(definitions.QuorumAny, bob, carol))
+		if code, body := decide(srv, bob, id, "approve", approveBody); code != 200 {
+			t.Fatalf("stage 1: %d %s", code, body)
+		}
+		if code, body := decide(srv, bob, id, "approve", approveBody); code != 409 { // the double click
+			t.Errorf("stage 2 by the same person: %d %s", code, body)
+		}
+		if code, body := decide(srv, bob, id, "reject", `{"planHash":"`+planHash+`","reason":"no"}`); code != 409 || k.rejected != 0 {
+			t.Errorf("stage 2 reject by the same person: %d %s, kernel rejects %d", code, body, k.rejected)
+		}
+		if strings.Contains(send(srv, bob, "GET", "/requests/"+id, "").Body.String(), `"canDecide":true`) {
+			t.Error("canDecide on a second stage")
+		}
+		if got := r.stateOf(id); got != "in_approval 1" || len(k.released) != 0 {
+			t.Fatalf("state %q, released %d", got, len(k.released))
+		}
+		if code, body := decide(srv, carol, id, "approve", approveBody); code != 200 {
+			t.Fatalf("stage 2: %d %s", code, body)
+		}
+		if got := r.stateOf(id); got != "approved 2" || len(k.released) != 1 || len(k.released[0]) != 1 ||
+			string(k.released[0][0].Approval.Principal.ID) != carol {
+			t.Errorf("state %q, released %+v", got, k.released)
 		}
 	})
 }

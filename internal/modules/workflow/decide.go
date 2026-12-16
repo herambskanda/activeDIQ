@@ -74,6 +74,8 @@ func approval(account string, fresh bool) operation.Approval {
 type position struct {
 	req  store.Request
 	mine requests.Decision // the viewer's decision on this stage, plan and plan revision; "" for none
+	// elsewhere says the viewer approved or passed another stage, so may not decide this one (FR-05).
+	elsewhere bool
 }
 
 // open reads the Request as a party and refuses a plan hash other than the stored one.
@@ -86,7 +88,10 @@ func (h *Handlers) open(ctx context.Context, d decider, id apitypes.UUID, planHa
 		if planHash == "" || planHash != out.req.PlanHash {
 			return planChanged()
 		}
-		out.mine, err = ownDecision(ctx, tx, d, out.req)
+		if out.mine, err = ownDecision(ctx, tx, d, out.req); err != nil {
+			return err
+		}
+		out.elsewhere, err = store.DecidedOtherStage(ctx, tx, d.tid.String(), out.req.ID, d.v.Principal)
 		return err
 	})
 	return out, err
@@ -149,7 +154,8 @@ func (h *Handlers) ApproveRequest(ctx context.Context, in api.ApproveRequestInpu
 		return nil, noEngine() // running an approved Request is not built
 	}
 	kind, decision := stageKind(pos.req.State)
-	if pos.mine != "" && pos.mine != decision {
+	// A double-clicked approval must not count for the stage it just opened.
+	if pos.elsewhere || (pos.mine != "" && pos.mine != decision) {
 		return nil, decisionProblem(store.ErrAlreadyDecided)
 	}
 	fresh := false
@@ -330,7 +336,7 @@ func (h *Handlers) RejectRequest(ctx context.Context, in api.RejectRequestInput)
 		if err := mayDecide(d, pos.req); err != nil {
 			return nil, err
 		}
-		if pos.mine != "" {
+		if pos.mine != "" || pos.elsewhere {
 			return nil, decisionProblem(store.ErrAlreadyDecided)
 		}
 		// Before the kernel is asked: a blank reason must not reject anything.
@@ -372,14 +378,18 @@ func (h *Handlers) markDecidable(ctx context.Context, tid tenant.ID, v requests.
 			continue
 		}
 		var mine requests.Decision
+		var elsewhere bool
 		err := h.DB.WithTenant(ctx, tid, func(ctx context.Context, tx dbstore.Tx) (err error) {
-			mine, err = ownDecision(ctx, tx, d, r)
+			if mine, err = ownDecision(ctx, tx, d, r); err != nil {
+				return err
+			}
+			elsewhere, err = store.DecidedOtherStage(ctx, tx, tid.String(), r.ID, v.Principal)
 			return err
 		})
 		if err != nil {
 			return h.fail("read decisions", err)
 		}
-		if mine != "" {
+		if mine != "" || elsewhere {
 			continue
 		}
 		kind, _ := stageKind(r.State)

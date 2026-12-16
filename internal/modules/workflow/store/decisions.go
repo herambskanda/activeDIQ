@@ -50,7 +50,7 @@ func samePlan(seen, stored string) error {
 // Request FOR UPDATE (concurrent decisions on one Request serialise here), and checks that the viewer
 // is a party (else ErrNotFound), that the Request awaits a decision (ErrNotOpen), that the viewer is a
 // current assignee (ErrNotAssignee), is not the requester (ErrSelfDecision) and has not decided this
-// stage, plan hash and plan revision (ErrAlreadyDecided), and read the stored plan (ErrPlanChanged), then appends the
+// stage, plan hash and plan revision, nor approved or passed another stage (ErrAlreadyDecided), and read the stored plan (ErrPlanChanged), then appends the
 // decision bound to that hash. Every later decision, run or reassign transaction takes the same order:
 // the switch row first (shareSwitch), then Request rows, including before SetAssignees and MoveTo.
 // Whether the viewer may decide at all (workflow.admin never confers it) and quorum are the caller's.
@@ -92,6 +92,13 @@ func Decide(ctx context.Context, tx dbstore.Tx, v requests.Viewer, n NewDecision
 	}
 	if !contains(req.CurrentAssignees, v.Principal) {
 		return Recorded{}, ErrNotAssignee
+	}
+	other, err := DecidedOtherStage(ctx, tx, v.Tenant, req.ID, v.Principal)
+	if err != nil {
+		return Recorded{}, err
+	}
+	if other {
+		return Recorded{}, ErrAlreadyDecided
 	}
 	const ins = `INSERT INTO public.workflow_approval_decisions
   (tenant_id, id, request_id, stage, decider, decision, plan_hash, plan_revision)
@@ -149,6 +156,21 @@ func stageDecisions(ctx context.Context, tx dbstore.Tx, tenant, request string, 
 // no viewer: the caller has already read the Request as a party.
 func StageDecisions(ctx context.Context, tx dbstore.Tx, tenant, request string, stage int, planHash string) ([]Decision, error) {
 	return stageDecisions(ctx, tx, tenant, request, stage, planHash)
+}
+
+// DecidedOtherStage reports whether decider approved or passed a stage other than the Request's current
+// one at its current plan revision: one person does not hold two levels (FR-05). It takes no viewer and
+// returns no row.
+func DecidedOtherStage(ctx context.Context, tx dbstore.Tx, tenant, request, decider string) (bool, error) {
+	const q = `SELECT EXISTS (SELECT 1 FROM public.workflow_approval_decisions d
+  JOIN public.workflow_requests r ON r.tenant_id = d.tenant_id AND r.id = d.request_id AND r.plan_revision = d.plan_revision
+  WHERE d.tenant_id = $1::uuid AND d.request_id = $2::uuid AND d.decider = $3 AND d.stage <> r.stage
+    AND d.decision IN ('approve', 'pass'))`
+	var yes bool
+	if err := tx.QueryRow(ctx, q, tenant, request, decider).Scan(&yes); err != nil {
+		return false, fmt.Errorf("workflow store: read decisions of other stages: %w", err)
+	}
+	return yes, nil
 }
 
 // maxDecisions bounds one Request's timeline read: far above any stage, quorum and reassignment count.
