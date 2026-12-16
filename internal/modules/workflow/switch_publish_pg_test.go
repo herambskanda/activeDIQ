@@ -254,6 +254,16 @@ func TestSwitchOffDrains(t *testing.T) {
 		if got := r.requestState(queued); got != "in_approval:" {
 			t.Errorf("queued request: %s", got)
 		}
+		var drained []string
+		for _, e := range r.log.events {
+			if e.Kind == kindDrained {
+				drained = append(drained, e.Target.GUID)
+			}
+		}
+		slices.Sort(drained)
+		if want := slices.Sorted(slices.Values([]string{r.mine, r.hidden})); !slices.Equal(drained, want) {
+			t.Errorf("drain events: %v, want %v", drained, want)
+		}
 	})
 }
 

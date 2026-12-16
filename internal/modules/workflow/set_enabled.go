@@ -23,6 +23,9 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
+// kindDrained is the audit kind of one Request ended by switching approvals off.
+const kindDrained audit.Kind = "workflow.request.drained"
+
 // switchGate supplies the permission answer the handler already has and the session's step-up.
 type switchGate struct {
 	h       *Handlers
@@ -52,8 +55,9 @@ func (g switchGate) FreshSession(ctx context.Context, a settings.Actor) error {
 // expireRequest is the drain's way into the kernel (K5). The Request id is the operation's
 // request_ref; a mismatch is refused by the kernel and rolls the whole switch-off back. The kernel
 // rejects the Operation and tells no one, so the Request is moved to rejected here, in the same
-// transaction. A refused expiry (ErrExpireNotAwait: already queued) leaves the Request as it is.
-func (h *Handlers) expireRequest(tid tenant.ID) store.ExpireFunc {
+// transaction, with one audit event naming the person who switched. A refused expiry
+// (ErrExpireNotAwait: already queued) leaves the Request as it is.
+func (h *Handlers) expireRequest(tid tenant.ID, principal string) store.ExpireFunc {
 	return func(ctx context.Context, tx dbstore.Tx, requestID, reason string) error {
 		const q = `SELECT operation_id::text, version, stage FROM public.workflow_requests WHERE tenant_id = $1::uuid AND id = $2::uuid`
 		var op string
@@ -65,8 +69,15 @@ func (h *Handlers) expireRequest(tid tenant.ID) store.ExpireFunc {
 			ExpireCall: operation.ExpireCall{Reason: operation.ExpireReason(reason), RequestRef: requestID}}); err != nil {
 			return err
 		}
-		return store.MoveTo(ctx, tx, tid.String(), store.Move{ID: requestID, Version: version,
-			To: requests.StateRejected, EndReason: reason, Stage: stage})
+		if err := store.MoveTo(ctx, tx, tid.String(), store.Move{ID: requestID, Version: version,
+			To: requests.StateRejected, EndReason: reason, Stage: stage}); err != nil {
+			return err
+		}
+		return h.Audit.Append(ctx, tx, audit.Event{ID: rand.Text(), At: time.Now().UTC(), Kind: kindDrained,
+			Actor:  authority.Chain{Requester: authority.Principal{ID: authority.PrincipalID(principal), Kind: authority.Human}},
+			Target: authority.TargetRef{GUID: requestID, Class: "workflow_request"}, Component: "workflow", Outcome: audit.Success,
+			// Keys are in increasing order.
+			Details: []chain.Detail{{Key: "endReason", Value: reason}, {Key: "state", Value: string(requests.StateRejected)}}})
 	}
 }
 
@@ -103,7 +114,7 @@ func (h *Handlers) SetWorkflowEnabled(ctx context.Context, in api.SetWorkflowEna
 	p, _ := apihost.PrincipalFrom(ctx)
 	gate := switchGate{h: h, admin: v.Admin, session: p.SessionID}
 	_, err = settings.SetWorkflowEnabled(ctx, settings.Deps{Auth: gate, StepUp: gate,
-		Store: store.SettingsStore{DB: h.DB, Expire: h.expireRequest(tid), Audit: h.auditSwitch}},
+		Store: store.SettingsStore{DB: h.DB, Expire: h.expireRequest(tid, v.Principal), Audit: h.auditSwitch}},
 		settings.Actor{Tenant: tid, Principal: v.Principal, Session: p.SessionID}, in.Body.Enabled)
 	switch {
 	case errors.Is(err, settings.ErrForbidden), errors.Is(err, requests.ErrForbidden):
