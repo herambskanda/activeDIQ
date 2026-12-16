@@ -14,7 +14,7 @@ CREATE FUNCTION public.authz_control_plane_prefixes() RETURNS text[]
   SET search_path = pg_catalog
 AS $fn$
   SELECT ARRAY['rbac.', 'authz.', 'delegation.', 'scope.', 'connections.', 'tenant.', 'inventory.tier0_',
-               'siem.', 'notify.', 'audit.', 'agentfleet.', 'fleet.', 'workflow.admin', 'workflow.define']::text[]
+               'siem.', 'notify.', 'audit.', 'agentfleet.', 'fleet.', 'workflow.admin', 'workflow.define', 'compliance.']::text[]
 $fn$;
 
 CREATE OR REPLACE FUNCTION public.authz_control_plane_guard() RETURNS trigger
