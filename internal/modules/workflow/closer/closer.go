@@ -295,7 +295,8 @@ func (c *Consumer) apply(ctx context.Context, tx store.Tx, t tenant.ID, cand can
 	return nil
 }
 
-// approved reports whether an approval of the final approval stage was recorded. A definition that is
+// approved reports whether an approval of the final approval stage was recorded on the plan revision the
+// Request now has; an approval of an earlier plan is spent. Stages count from 1. A definition that is
 // not stored (a built-in one resolved from config) has one stage, the Request's own.
 func approved(ctx context.Context, tx store.Tx, t tenant.ID, request, definition string, version, stage int) (bool, error) {
 	final := stage
@@ -308,14 +309,15 @@ func approved(ctx context.Context, tx store.Tx, t tenant.ID, request, definition
 		default:
 			for i, s := range d.Stages {
 				if s.Kind == definitions.StageApproval {
-					final = i
+					final = i + 1
 				}
 			}
 		}
 	}
 	var yes bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.workflow_approval_decisions
-  WHERE tenant_id = $1::uuid AND request_id = $2::uuid AND decision = 'approve' AND stage >= $3)`, t.String(), request, final).Scan(&yes); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.workflow_approval_decisions d
+  JOIN public.workflow_requests r ON r.tenant_id = d.tenant_id AND r.id = d.request_id AND r.plan_revision = d.plan_revision
+  WHERE d.tenant_id = $1::uuid AND d.request_id = $2::uuid AND d.decision = 'approve' AND d.stage >= $3)`, t.String(), request, final).Scan(&yes); err != nil {
 		return false, fmt.Errorf("workflow close: read decisions: %w", err)
 	}
 	return yes, nil

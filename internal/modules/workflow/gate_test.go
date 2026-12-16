@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/skenzeriq/activediq/internal/modules/workflow/definitions"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
@@ -74,5 +75,27 @@ func TestRequestRefAndFirstStage(t *testing.T) {
 	_, who, _, err := firstStageOf(gateDef("a", 1, nil), "requester")
 	if err != nil || len(who) != 1 || who[0] != "approver" {
 		t.Fatalf("assignees = %v, %v", who, err)
+	}
+}
+
+// A route no hold follows (a preview, a direct run, a conflict) does not stay in memory.
+func TestGateForgetsRoutesNeverHeld(t *testing.T) {
+	now := time.Unix(0, 0)
+	g := &Gate{now: func() time.Time { return now }, published: func(context.Context, tenant.ID) (bool, []definitions.Published, error) {
+		return true, []definitions.Published{gateDef("a", 1, nil)}, nil
+	}}
+	route := func(op string) {
+		t.Helper()
+		if _, err := g.Route(context.Background(), operation.PlanSummary{Operation: op, Items: 1,
+			Action: operation.Descriptor{ID: "test.action"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	route("preview-1")
+	route("preview-2")
+	now = now.Add(routedTTL)
+	route("next")
+	if len(g.routed) != 1 {
+		t.Fatalf("%d routed entries, want only the last", len(g.routed))
 	}
 }

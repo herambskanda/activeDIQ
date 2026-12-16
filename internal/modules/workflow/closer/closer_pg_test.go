@@ -219,19 +219,32 @@ func consumer(t *testing.T, server *storetest.Server) {
 		t.Fatalf("rejected = %s %q, %d outcomes, %d alerts", s, o, n, a)
 	}
 
+	// An approval of an earlier plan revision is spent: the Request does not close as an approved one.
+	spent, spentOp := open(true)
+	must(func(ctx context.Context, tx dbstore.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE public.workflow_requests SET plan_revision = 2 WHERE id = $1::uuid`, spent)
+		return err
+	})
+	st[spentOp] = operation.Status{State: operation.OpPlanFailed}
+	ev.list = append(ev.list, chain.Envelope{Seq: 5, Kind: string(operation.KindOperationCompleted), Operation: spentOp})
+	run()
+	if s, _, why, _, a := row(spent); s != "closed" || why != "" || a != 0 {
+		t.Fatalf("spent approval: %s %q, %d alerts", s, why, a)
+	}
+
 	// Five failures at one position raise one stall event and the cursor stays; a success clears it.
-	ev.list, ev.err = append(ev.list, chain.Envelope{Seq: 5, Kind: "unrelated"}), errors.New("poison")
+	ev.list, ev.err = append(ev.list, chain.Envelope{Seq: 6, Kind: "unrelated"}), errors.New("poison")
 	for range 7 {
 		if err := c.Run(ctx, ten); err == nil {
 			t.Fatal("want the poison")
 		}
 	}
-	if log.count(KindStalled) != 1 || cursorAt() != 4 {
+	if log.count(KindStalled) != 1 || cursorAt() != 5 {
 		t.Fatalf("stalled %d, cursor %d", log.count(KindStalled), cursorAt())
 	}
 	ev.err = nil
 	run()
-	if cursorAt() != 5 {
+	if cursorAt() != 6 {
 		t.Fatalf("cursor after recovery = %d", cursorAt())
 	}
 }

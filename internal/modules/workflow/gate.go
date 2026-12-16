@@ -31,13 +31,59 @@ var (
 // firstStage is the stage number of a Request's first stage; stages count from 1.
 const firstStage = 1
 
+// routedTTL is how long a routed definition waits for its hold, which the same kernel call makes.
+const routedTTL = 5 * time.Minute
+
+type routedDef struct {
+	def definitions.Published
+	at  time.Time
+}
+
 // Gate is the workflow module's operation.Gate, HoldObserver and SpentObserver.
 type Gate struct {
 	// published reads the tenant's switch and, when it is on, its published definitions.
 	published func(ctx context.Context, t tenant.ID) (bool, []definitions.Published, error)
 	// routed carries the definition Route chose to OnHeld, which is not told the item count and so
-	// cannot match again. A miss fails the hold.
-	routed sync.Map // tenant + ref -> definitions.Published
+	// cannot match again. A miss fails the hold. A preview, direct run, kept approval or conflict never
+	// reaches OnHeld, so entries also expire.
+	mu     sync.Mutex
+	routed map[string]routedDef // by tenant + ref
+	swept  time.Time
+	now    func() time.Time // nil is time.Now
+}
+
+func (g *Gate) clock() time.Time {
+	if g.now != nil {
+		return g.now()
+	}
+	return time.Now()
+}
+
+// remember keeps def for the hold of key, and drops the entries no hold came for.
+func (g *Gate) remember(key string, def definitions.Published) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := g.clock()
+	if now.Sub(g.swept) >= routedTTL {
+		for k, v := range g.routed {
+			if now.Sub(v.at) >= routedTTL {
+				delete(g.routed, k)
+			}
+		}
+		g.swept = now
+	}
+	if g.routed == nil {
+		g.routed = map[string]routedDef{}
+	}
+	g.routed[key] = routedDef{def: def, at: now}
+}
+
+func (g *Gate) take(key string) (definitions.Published, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	v, ok := g.routed[key]
+	delete(g.routed, key)
+	return v.def, ok
 }
 
 var (
@@ -82,7 +128,7 @@ func (g *Gate) Route(ctx context.Context, p operation.PlanSummary) (operation.Ro
 		return allow, nil
 	}
 	ref := requestRef(p.Tenant, p.Operation)
-	g.routed.Store(p.Tenant.String()+ref, def)
+	g.remember(p.Tenant.String()+ref, def)
 	return operation.Route{Kind: operation.RouteHold, Ref: ref}, nil
 }
 
@@ -163,7 +209,7 @@ func firstStageOf(def definitions.Published, requester string) (requests.State, 
 // takes the same Request back to its first stage with the new plan hash, under its pinned definition.
 func (g *Gate) OnHeld(ctx context.Context, tx dbstore.Tx, op operation.HeldOperation, ref string) error {
 	tid := op.Tenant.String()
-	cached, routed := g.routed.LoadAndDelete(op.Tenant.String() + ref)
+	def, routed := g.take(op.Tenant.String() + ref)
 	have, found, err := store.ForOperation(ctx, tx, tid, op.Operation)
 	if err != nil {
 		return err
@@ -184,10 +230,6 @@ func (g *Gate) OnHeld(ctx context.Context, tx dbstore.Tx, op operation.HeldOpera
 			Assignees: who, Reasons: reasons})
 	}
 	if !routed {
-		return errGateNoRoute
-	}
-	def, ok := cached.(definitions.Published)
-	if !ok {
 		return errGateNoRoute
 	}
 	requester := string(op.Chain.Requester.ID)
