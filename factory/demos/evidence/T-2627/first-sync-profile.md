@@ -26,7 +26,7 @@ the analysis section is from recorded numbers and code reading only; nothing her
 
 ## Harness
 
-internal/directory/inventory/first_sync_profile_test.go, `TestProfileFirstSync`. Skips unless ADIQ_FIRST_SYNC_PROFILE_OBJECTS is set.
+internal/directory/inventory/first_sync_profile_test.go, `TestProfileFirstSync`. Skips unless ADIQ_FIRST_SYNC_TIMING_OBJECTS is set.
 It calls Populate in batches of 500 (the sync engine's IngestBatchSize), one tenant transaction each, on a connection with no
 completed pass (history off, as in a first sync), and times every statement through a wrapper around store.Tx, grouped by SQL text:
 
@@ -42,12 +42,12 @@ names one (S3 close-out), run by hand on the same database.
 ## How to run (one Postgres container, under the lock, 5k tier first)
 
 ```
-cd /home/khushi/AD/.leads/m2a-f2-s3 && ACTIVEDIQ_TEST_PG_VERSIONS=18 ADIQ_FIRST_SYNC_PROFILE_OBJECTS=5000 \
-ADIQ_FIRST_SYNC_PROFILE_OUT=$PWD/factory/demos/evidence/T-2627/first-sync-profile.md \
+cd /home/khushi/AD/.leads/m2a-f2-s3 && ACTIVEDIQ_TEST_PG_VERSIONS=18 ADIQ_FIRST_SYNC_TIMING_OBJECTS=5000 \
+ADIQ_FIRST_SYNC_TIMING_OUT=$PWD/factory/demos/evidence/T-2627/first-sync-profile.md \
 flock -o /home/khushi/AD/workflow/.docker.lock go test ./internal/directory/inventory -run '^TestProfileFirstSync$' -count=1 -timeout 40m -v
 ```
 
-Expected about 3 passes of 1-3 minutes at 5k (about 10 min at 33/s). If the rate is flat, re-run with ADIQ_FIRST_SYNC_PROFILE_OBJECTS=20000
+Expected about 3 passes of 1-3 minutes at 5k (about 10 min at 33/s). If the rate is flat, re-run with ADIQ_FIRST_SYNC_TIMING_OBJECTS=20000
 (about 3 x 10 min on pg18 if the rate holds; add 16 by dropping ACTIVEDIQ_TEST_PG_VERSIONS only if time allows). Output is appended to this file.
 
 ## Decision rule (plan S4)

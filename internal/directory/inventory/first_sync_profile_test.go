@@ -2,7 +2,7 @@ package inventory_test
 
 // T-2627 slice S3 (M2a-F2): where the time of a first sync goes inside the store, at a stated object count.
 //
-// It never runs in normal CI: without ADIQ_FIRST_SYNC_PROFILE_OBJECTS it skips before any container starts. It
+// It never runs in normal CI: without ADIQ_FIRST_SYNC_TIMING_OBJECTS it skips before any container starts. It
 // feeds Populate the way the sync engine does (batches of IngestBatchSize = 500 observations, one tenant
 // transaction each, a connection with no completed pass yet) and times every statement Populate issues,
 // grouped by the candidate it belongs to (see classify). The per-user connector read (candidate 5,
@@ -12,7 +12,7 @@ package inventory_test
 // transaction, so the JIT share is the difference. Pass 3 (children-first) sends objects before their
 // parents, which is the order that makes repairCompleteness walk children.
 //
-// Knobs: ADIQ_FIRST_SYNC_PROFILE_OBJECTS (required), ADIQ_FIRST_SYNC_PROFILE_OUT (absolute path of the
+// Knobs: ADIQ_FIRST_SYNC_TIMING_OBJECTS (required), ADIQ_FIRST_SYNC_TIMING_OUT (absolute path of the
 // markdown file to write; default: log only). Pick one PostgreSQL version with ACTIVEDIQ_TEST_PG_VERSIONS.
 
 import (
@@ -271,17 +271,17 @@ func (r profRun) markdown() string {
 }
 
 func TestProfileFirstSync(t *testing.T) {
-	v := os.Getenv("ADIQ_FIRST_SYNC_PROFILE_OBJECTS")
+	v := os.Getenv("ADIQ_FIRST_SYNC_TIMING_OBJECTS")
 	if v == "" {
-		t.Skip("needs ADIQ_FIRST_SYNC_PROFILE_OBJECTS=5000 (T-2627 S3; run by hand under the Docker lock, see factory/demos/evidence/T-2627/first-sync-profile.md)")
+		t.Skip("needs ADIQ_FIRST_SYNC_TIMING_OBJECTS=5000 (T-2627 S3; run by hand under the Docker lock, see factory/demos/evidence/T-2627/first-sync-profile.md)")
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil || n < 100 {
-		t.Fatalf("ADIQ_FIRST_SYNC_PROFILE_OBJECTS=%q: want a whole number of at least 100", v)
+		t.Fatalf("ADIQ_FIRST_SYNC_TIMING_OBJECTS=%q: want a whole number of at least 100", v)
 	}
-	out := os.Getenv("ADIQ_FIRST_SYNC_PROFILE_OUT")
+	out := os.Getenv("ADIQ_FIRST_SYNC_TIMING_OUT")
 	if out != "" && !strings.HasPrefix(out, "/") {
-		t.Fatalf("ADIQ_FIRST_SYNC_PROFILE_OUT must be an absolute path (the test runs in its package directory)")
+		t.Fatalf("ADIQ_FIRST_SYNC_TIMING_OUT must be an absolute path (the test runs in its package directory)")
 	}
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		var md strings.Builder
