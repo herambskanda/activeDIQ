@@ -46,11 +46,9 @@ func createDraft(ctx context.Context, tx dbstore.Tx, tenant, id string, body []b
 	if err != nil {
 		return err
 	}
-	// The revision starts above every earlier one of the definition, so an ETag of a published draft
-	// never matches the next one.
-	const q = `INSERT INTO public.workflow_definitions (tenant_id, definition_id, version, state, name, match_order, body, updated_by, revision)
-  VALUES ($1::uuid, $2::uuid, 0, 'draft', $3, $4, $5::jsonb, $6, 1 + coalesce(
-    (SELECT max(o.revision) FROM public.workflow_definitions o WHERE o.tenant_id = $1::uuid AND o.definition_id = $2::uuid), 0))`
+	// The revision is the column's identity: deleting and recreating a draft never reuses one.
+	const q = `INSERT INTO public.workflow_definitions (tenant_id, definition_id, version, state, name, match_order, body, updated_by)
+  VALUES ($1::uuid, $2::uuid, 0, 'draft', $3, $4, $5::jsonb, $6)`
 	if _, err := tx.Exec(ctx, q, tenant, id, d.Name, d.Order, string(body), by); err != nil {
 		if constraint(err, "workflow_definitions_pkey") {
 			return ErrDraftExists
@@ -91,7 +89,7 @@ func updateDraft(ctx context.Context, tx dbstore.Tx, tenant, id string, revision
 		return err
 	}
 	const q = `UPDATE public.workflow_definitions
-  SET name = $4, match_order = $5, body = $6::jsonb, updated_by = $7, updated_at = now(), revision = revision + 1
+  SET name = $4, match_order = $5, body = $6::jsonb, updated_by = $7, updated_at = now(), revision = DEFAULT
   WHERE tenant_id = $1::uuid AND definition_id = $2::uuid AND version = 0 AND revision = $3`
 	tag, err := tx.Exec(ctx, q, tenant, id, revision, d.Name, d.Order, string(body), by)
 	if err != nil {

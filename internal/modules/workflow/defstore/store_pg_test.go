@@ -251,6 +251,28 @@ func Test_delete_draft_keeps_versions(t *testing.T) {
 			if got.Draft != nil || got.Published == nil || got.Published.Version != 1 {
 				t.Errorf("after delete: %+v", got)
 			}
+			// A recreated draft never takes a deleted draft's revision, also with no version left to
+			// count from: a stale If-Match must not reach another admin's draft.
+			const fresh = "7b2f9c10-5d4e-4a8b-9c31-2e6f8a0b1d25"
+			if err := createDraft(ctx, tx, tenantID, fresh, body(t, 20, "mine"), "admin"); err != nil {
+				return err
+			}
+			old, err := GetDraft(ctx, tx, tenantID, fresh)
+			if err != nil {
+				return err
+			}
+			if err := deleteDraft(ctx, tx, tenantID, fresh, old.Revision); err != nil {
+				return err
+			}
+			if err := createDraft(ctx, tx, tenantID, fresh, body(t, 20, "theirs"), "other"); err != nil {
+				return err
+			}
+			if err := updateDraft(ctx, tx, tenantID, fresh, old.Revision, body(t, 20, "clobbered"), "admin"); !errors.Is(err, ErrStale) {
+				t.Errorf("stale update of a recreated draft: %v", err)
+			}
+			if err := deleteDraft(ctx, tx, tenantID, fresh, old.Revision); !errors.Is(err, ErrStale) {
+				t.Errorf("stale delete of a recreated draft: %v", err)
+			}
 			return nil
 		}); err != nil {
 			t.Fatal(err)
