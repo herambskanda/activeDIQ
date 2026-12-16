@@ -23,7 +23,7 @@ import {
 import { FailurePanel } from "./failure-panel";
 import { t } from "./messages";
 import { requestPath, REQUESTS_PATH } from "./paths";
-import { effectText, isOpen, isRunning, StateChip } from "./status";
+import { effectText, isOpen, isRunning, requestNumber, StateChip } from "./status";
 import { type RequestDecision, type RequestDetail, type RequestItem, WorkflowError } from "./types";
 import { useAsync } from "./use-async";
 
@@ -56,7 +56,7 @@ export function RequestPage() {
   if (detail.state.status === "loading") {
     return (
       <div className="diq-page">
-        <Breadcrumb label={t("crumbsLabel")} items={crumbs(id)} />
+        <Breadcrumb label={t("crumbsLabel")} items={crumbs(t("crumbRequest"))} />
         <h1 className="diq-page__title">{t("loadingRequest")}</h1>
         <Skeleton rows={8} label={t("loadingRequest")} />
       </div>
@@ -66,7 +66,10 @@ export function RequestPage() {
     const notFound = detail.state.error.kind === "not_found";
     return (
       <div className="diq-page">
-        <Breadcrumb label={t("crumbsLabel")} items={crumbs(notFound ? t("notFoundTitle") : id)} />
+        <Breadcrumb
+          label={t("crumbsLabel")}
+          items={crumbs(notFound ? t("notFoundTitle") : t("crumbRequest"))}
+        />
         <h1 className="diq-page__title">{notFound ? t("notFoundTitle") : t("title")}</h1>
         <div className="wf-gap">
           <FailurePanel
@@ -88,7 +91,7 @@ export function RequestPage() {
       note={note}
       setNote={setNote}
       reload={detail.reload}
-      crumbs={crumbs(d.request.actionName)}
+      crumbs={crumbs(requestNumber(d.request.number))}
     />
   );
 }
@@ -115,6 +118,8 @@ function RequestView({
         <div>
           <h1 className="diq-page__title">{r.actionName}</h1>
           <p className="wf-sub">
+            <span className="diq-mono">{requestNumber(r.number)}</span>
+            {" · "}
             {t("raisedBy", { at: formatDateTime(r.submittedAt), by: r.requester.displayName })}
           </p>
         </div>
@@ -346,6 +351,15 @@ function ObjectsCard({ detail: d }: { readonly detail: RequestDetail }) {
   );
   const go = (next: string) =>
     navigate(`${loc.pathname}${next === "" ? "" : `?items=${encodeURIComponent(next)}`}`);
+  const rows = items.state.status === "ready" ? items.state.value.items : [];
+  // A column the plan has no value for, on any row of the page, is left out.
+  const textColumn = (
+    key: "userPrincipalName" | "container",
+    header: string,
+  ): Column<RequestItem>[] =>
+    rows.some((r) => r[key] !== null)
+      ? [{ key, header, mono: true, wrap: true, cell: (r) => r[key] ?? "" }]
+      : [];
   const columns: Column<RequestItem>[] = [
     {
       key: "name",
@@ -354,6 +368,8 @@ function ObjectsCard({ detail: d }: { readonly detail: RequestDetail }) {
       cell: (r) => r.targetName,
       title: (r) => r.targetName,
     },
+    ...textColumn("userPrincipalName", t("colUpn")),
+    ...textColumn("container", t("colContainer")),
     {
       key: "effect",
       header: t("colEffect"),
@@ -425,6 +441,8 @@ function WhyCard({ detail: d }: { readonly detail: RequestDetail }) {
         <dd>{r.requester.displayName}</dd>
         <dt>{t("factRaised")}</dt>
         <dd className="diq-mono">{formatDateTime(r.submittedAt)}</dd>
+        <dt>{t("factKind")}</dt>
+        <dd>{r.actionName}</dd>
         <dt>{t("factObjects")}</dt>
         <dd className="diq-mono">{r.itemCount}</dd>
         <dt>{t("factStage")}</dt>

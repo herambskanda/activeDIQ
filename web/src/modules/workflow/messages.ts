@@ -87,7 +87,8 @@ export const catalogue = defineCatalogue("workflow", {
   stateClosed: "Closed",
 
   crumbsLabel: "Breadcrumb",
-  raisedBy: "Raised {at} by {by}",
+  crumbRequest: "Request",
+  raisedBy: "raised {at} by {by}",
   validUntil: "Plan valid until {at}",
   planOpenTitle: "What will happen if approved",
   planOpenSub:
@@ -96,6 +97,8 @@ export const catalogue = defineCatalogue("workflow", {
   objectsTitle: "Items ({n, number})",
   objectsCaption: "Objects in this request",
   colObject: "Target",
+  colUpn: "UPN",
+  colContainer: "Container",
   colEffect: "Effect",
   colNote: "Note",
   effectCreate: "Creates",
@@ -171,6 +174,7 @@ export const catalogue = defineCatalogue("workflow", {
   whyTitle: "Why it needs approval",
   factRequestedBy: "Requested by",
   factRaised: "Raised",
+  factKind: "Kind",
   factObjects: "Objects",
   factApprovers: "Approvers",
   factStage: "Stage",

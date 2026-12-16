@@ -396,6 +396,47 @@ describe("Requests list: number, sort, search, kind", () => {
   });
 });
 
+describe("Request page: number, kind and item columns", () => {
+  const headers = () => [...host.querySelectorAll("th[scope=col]")].map((h) => h.textContent);
+
+  it("names the request by its number and shows its kind", async () => {
+    await show(<RequestPage />, fakeApi(), "/requests/id-1");
+    expect(host.querySelector(".diq-breadcrumb [aria-current=page]")?.textContent).toBe("R-0001");
+    expect(text()).toContain("R-0001 · raised");
+    expect(text()).toContain("Kind");
+  });
+
+  it("leaves out UPN and container when the plan has neither", async () => {
+    await show(<RequestPage />, fakeApi(), "/requests/id-1");
+    expect(headers()).toEqual(["Target", "Effect", "Note"]);
+  });
+
+  it("shows UPN and container when any row has one", async () => {
+    const api = fakeApi({
+      listItems: vi.fn(async () => ({
+        items: [
+          {
+            index: 0,
+            effect: "create" as const,
+            irreversible: false,
+            blocked: false,
+            blockedReason: null,
+            targetName: "Amara Nwosu",
+            targetObjectGuid: null,
+            connectionId: null,
+            userPrincipalName: "anwosu@example.test",
+            container: "OU=Treasury,DC=example,DC=test",
+          },
+        ],
+        nextCursor: null,
+      })),
+    });
+    await show(<RequestPage />, api, "/requests/id-1");
+    expect(headers()).toEqual(["Target", "UPN", "Container", "Effect", "Note"]);
+    expect(text()).toContain("OU=Treasury,DC=example,DC=test");
+  });
+});
+
 describe("Request page", () => {
   const at = "/requests/id-1";
 
