@@ -313,6 +313,19 @@
         },
         "x-activediq-tag": "workflow"
       },
+      "RequestKindFilter": {
+        "description": "Only Requests of this kind (the planned Action's id).",
+        "in": "query",
+        "name": "kind",
+        "required": false,
+        "schema": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._-]+$",
+          "type": "string"
+        },
+        "x-activediq-tag": "workflow"
+      },
       "RequestPageLimit": {
         "description": "The page size. Default 50, at most 50.",
         "in": "query",
@@ -332,6 +345,30 @@
         "required": false,
         "schema": {
           "$ref": "#/components/schemas/RequestPriorityQuery"
+        },
+        "x-activediq-tag": "workflow"
+      },
+      "RequestSearch": {
+        "description": "Case-insensitive text found in the Request number as shown (R-0112) or in the kind (the Action id). Matched as plain text, never as a pattern.",
+        "in": "query",
+        "name": "q",
+        "required": false,
+        "schema": {
+          "maxLength": 100,
+          "minLength": 1,
+          "type": "string"
+        },
+        "x-activediq-tag": "workflow"
+      },
+      "RequestSort": {
+        "description": "The order; a leading minus is descending. Default -submitted.",
+        "in": "query",
+        "name": "sort",
+        "required": false,
+        "schema": {
+          "maxLength": 16,
+          "pattern": "^-?(submitted|number|kind|state)$",
+          "type": "string"
         },
         "x-activediq-tag": "workflow"
       },
@@ -9568,6 +9605,14 @@
               "null"
             ]
           },
+          "container": {
+            "description": "The distinguished name of the container a create is planned into, resolved from the plan's parent objectGUID in the synced inventory; null for any other row, or when the parent is not known there.",
+            "maxLength": 2048,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "effect": {
             "$ref": "#/components/schemas/RequestItemEffect"
           },
@@ -9591,6 +9636,14 @@
               "string",
               "null"
             ]
+          },
+          "userPrincipalName": {
+            "description": "The userPrincipalName the recorded plan sets for the target; null when the plan does not set one.",
+            "maxLength": 1024,
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -9601,7 +9654,9 @@
           "blockedReason",
           "targetName",
           "targetObjectGuid",
-          "connectionId"
+          "connectionId",
+          "userPrincipalName",
+          "container"
         ],
         "type": "object",
         "x-activediq-tag": "workflow"
@@ -9662,6 +9717,24 @@
         "type": "object",
         "x-activediq-tag": "workflow"
       },
+      "RequestKind": {
+        "properties": {
+          "actionId": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "actionName": {
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "actionId",
+          "actionName"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
       "RequestOutcome": {
         "description": "How a closed Request ended; RequestDetail omits it until the Request is closed. Clients ignore values they do not know.",
         "enum": [
@@ -9682,6 +9755,14 @@
             "maxItems": 50,
             "type": "array"
           },
+          "kinds": {
+            "description": "The kinds present in the box, whatever the filters, for the kind filter.",
+            "items": {
+              "$ref": "#/components/schemas/RequestKind"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
           "nextCursor": {
             "description": "Pass back as cursor for the next page; null on the last page.",
             "maxLength": 1024,
@@ -9689,11 +9770,19 @@
               "string",
               "null"
             ]
+          },
+          "total": {
+            "description": "How many Requests match the box and the filters, over all pages.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "items",
-          "nextCursor"
+          "nextCursor",
+          "total",
+          "kinds"
         ],
         "type": "object",
         "x-activediq-tag": "workflow"
@@ -9798,6 +9887,11 @@
       },
       "RequestSummary": {
         "properties": {
+          "actionId": {
+            "description": "The kind of the Request, the planned Action's id. Pass it back as kind to filter.",
+            "maxLength": 200,
+            "type": "string"
+          },
           "actionName": {
             "maxLength": 256,
             "type": "string"
@@ -9840,6 +9934,12 @@
             "format": "uuid",
             "type": "string"
           },
+          "number": {
+            "description": "The Request's number, counted from 1 in the tenant. Shown as R-0112; never a key in a path.",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
           "planValidUntil": {
             "description": "Until when the approved plan may be released without a re-plan. Null when it does not lapse.",
             "format": "date-time",
@@ -9871,6 +9971,8 @@
         },
         "required": [
           "requestId",
+          "number",
+          "actionId",
           "state",
           "priority",
           "linkedOperationId",
@@ -25143,7 +25245,7 @@
     },
     "/requests": {
       "get": {
-        "description": "Pages the Requests the caller is a party to, in one box: to-approve (the caller is a current assignee), mine (the caller is the requester) or all (needs workflow.admin, checked in the handler: without it 403 forbidden, because a box is not a resource). Newest first, stable order, cursor paging, at most 50 rows a page. The party filter is part of the SQL, so a Request the caller is not a party to never appears. Each row carries canDecide, canWithdraw and the like, set by the server; a client never derives them. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).",
+        "description": "Pages the Requests the caller is a party to, in one box: to-approve (the caller is a current assignee), mine (the caller is the requester) or all (needs workflow.admin, checked in the handler: without it 403 forbidden, because a box is not a resource). Sorted by sort, newest first by default, stable order (the Request number breaks ties), cursor paging, at most 50 rows a page; a cursor belongs to the sort it was issued for. q, kind, state and priority narrow the box, and total counts every match, not only the page. The party filter is part of the SQL, so a Request the caller is not a party to never appears. Each row carries canDecide, canWithdraw and the like, set by the server; a client never derives them. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).",
         "operationId": "listRequests",
         "parameters": [
           {
@@ -25154,6 +25256,15 @@
           },
           {
             "$ref": "#/components/parameters/RequestPriorityFilter"
+          },
+          {
+            "$ref": "#/components/parameters/RequestKindFilter"
+          },
+          {
+            "$ref": "#/components/parameters/RequestSearch"
+          },
+          {
+            "$ref": "#/components/parameters/RequestSort"
           },
           {
             "$ref": "#/components/parameters/PageCursor"
@@ -25172,6 +25283,7 @@
                     "value": {
                       "items": [
                         {
+                          "actionId": "ad.user.bulkCreate",
                           "actionName": "Create users (bulk)",
                           "assignees": [
                             {
@@ -25186,6 +25298,7 @@
                           "dueAt": "2026-12-28T10:02:11Z",
                           "itemCount": 20,
                           "linkedOperationId": "3a9c7e51-1b2d-4c6f-8e40-5d7a9b0c2e11",
+                          "number": 112,
                           "planValidUntil": "2026-12-14T22:02:11Z",
                           "priority": "normal",
                           "requestId": "0d6b1c2e-4f3a-4b8e-9d21-7c5a8e1f3b90",
@@ -25202,7 +25315,14 @@
                           "submittedAt": "2026-12-14T10:02:11Z"
                         }
                       ],
-                      "nextCursor": null
+                      "kinds": [
+                        {
+                          "actionId": "ad.user.bulkCreate",
+                          "actionName": "Create users (bulk)"
+                        }
+                      ],
+                      "nextCursor": null,
+                      "total": 1
                     }
                   }
                 },

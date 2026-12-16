@@ -20,6 +20,10 @@ CREATE TABLE public.workflow_requests (
   tenant_id uuid NOT NULL REFERENCES public.tenants (id),
   id uuid NOT NULL,
   operation_id uuid NOT NULL,
+  -- The number people quote (R-0112), counted from 1 in the tenant by workflow_settings.last_request_number.
+  number bigint NOT NULL CHECK (number >= 1),
+  -- The kind: the planned Action's id, copied at the hold (the operations table is the kernel's own).
+  action_id text NOT NULL CHECK (action_id <> '' AND length(action_id) <= 200),
   requester_id text NOT NULL CHECK (requester_id <> '' AND length(requester_id) <= 200),
   -- The pinned definition (DM-64.I3). A built-in definition resolved from config carries its config id.
   definition_id text NOT NULL CHECK (definition_id <> '' AND length(definition_id) <= 200),
@@ -51,6 +55,7 @@ CREATE TABLE public.workflow_requests (
 
 -- 1:1 with the Operation.
 CREATE UNIQUE INDEX workflow_requests_operation ON public.workflow_requests (tenant_id, operation_id);
+CREATE UNIQUE INDEX workflow_requests_number ON public.workflow_requests (tenant_id, number);
 -- The /requests boxes: mine, and the open list the switch-off drain walks.
 CREATE INDEX workflow_requests_requester ON public.workflow_requests (tenant_id, requester_id, created_at DESC, id);
 CREATE INDEX workflow_requests_state ON public.workflow_requests (tenant_id, state, created_at DESC, id);
@@ -108,6 +113,8 @@ CREATE TABLE public.workflow_settings (
   changed_at timestamptz,
   changed_to boolean,
   drained_count integer NOT NULL DEFAULT 0 CHECK (drained_count >= 0),
+  -- The last Request number handed out in this tenant; a Create locks the row, so numbers never repeat.
+  last_request_number bigint NOT NULL DEFAULT 0 CHECK (last_request_number >= 0),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CHECK ((changed_by IS NULL) = (changed_at IS NULL) AND (changed_by IS NULL) = (changed_to IS NULL))
 );

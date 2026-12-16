@@ -3237,7 +3237,7 @@ export interface paths {
         };
         /**
          * List Requests in a box
-         * @description Pages the Requests the caller is a party to, in one box: to-approve (the caller is a current assignee), mine (the caller is the requester) or all (needs workflow.admin, checked in the handler: without it 403 forbidden, because a box is not a resource). Newest first, stable order, cursor paging, at most 50 rows a page. The party filter is part of the SQL, so a Request the caller is not a party to never appears. Each row carries canDecide, canWithdraw and the like, set by the server; a client never derives them. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
+         * @description Pages the Requests the caller is a party to, in one box: to-approve (the caller is a current assignee), mine (the caller is the requester) or all (needs workflow.admin, checked in the handler: without it 403 forbidden, because a box is not a resource). Sorted by sort, newest first by default, stable order (the Request number breaks ties), cursor paging, at most 50 rows a page; a cursor belongs to the sort it was issued for. q, kind, state and priority narrow the box, and total counts every match, not only the page. The party filter is part of the SQL, so a Request the caller is not a party to never appears. Each row carries canDecide, canWithdraw and the like, set by the server; a client never derives them. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
          */
         get: operations["listRequests"];
         put?: never;
@@ -5967,6 +5967,8 @@ export interface components {
             blockedReason: string | null;
             /** Format: uuid */
             connectionId: string | null;
+            /** @description The distinguished name of the container a create is planned into, resolved from the plan's parent objectGUID in the synced inventory; null for any other row, or when the parent is not known there. */
+            container: string | null;
             effect: components["schemas"]["RequestItemEffect"];
             index: number;
             irreversible: boolean;
@@ -5977,6 +5979,8 @@ export interface components {
              * @description The target's objectGUID when it already exists; null for a create. A link built from it goes through the objects module's permission.
              */
             targetObjectGuid: string | null;
+            /** @description The userPrincipalName the recorded plan sets for the target; null when the plan does not set one. */
+            userPrincipalName: string | null;
         };
         /**
          * @description What the plan row would do. Clients ignore values they do not know.
@@ -5993,6 +5997,10 @@ export interface components {
             /** @description Pass back as cursor for the next page; null on the last page. */
             nextCursor: string | null;
         };
+        RequestKind: {
+            actionId: string;
+            actionName: string;
+        };
         /**
          * @description How a closed Request ended; RequestDetail omits it until the Request is closed. Clients ignore values they do not know.
          * @enum {string}
@@ -6000,8 +6008,12 @@ export interface components {
         RequestOutcome: "completed" | "partial" | "failed" | (string & {});
         RequestPage: {
             items: components["schemas"]["RequestSummary"][];
+            /** @description The kinds present in the box, whatever the filters, for the kind filter. */
+            kinds: components["schemas"]["RequestKind"][];
             /** @description Pass back as cursor for the next page; null on the last page. */
             nextCursor: string | null;
+            /** @description How many Requests match the box and the filters, over all pages. */
+            total: number;
         };
         /**
          * @description The Request's priority. Clients ignore values they do not know.
@@ -6033,6 +6045,8 @@ export interface components {
          */
         RequestStateQuery: "submitted" | "in_review" | "in_approval" | "approved" | "awaiting_run" | "executing" | "closed" | "rejected" | "cancelled" | "expired" | "withdrawn";
         RequestSummary: {
+            /** @description The kind of the Request, the planned Action's id. Pass it back as kind to filter. */
+            actionId: string;
             actionName: string;
             assignees: components["schemas"]["PersonRef"][];
             /** @description True when the caller may approve or reject now. Set by the server from the kernel's own check; never derived in the client. */
@@ -6051,6 +6065,8 @@ export interface components {
              * @description The linked Operation.
              */
             linkedOperationId: string;
+            /** @description The Request's number, counted from 1 in the tenant. Shown as R-0112; never a key in a path. */
+            number: number;
             /**
              * Format: date-time
              * @description Until when the approved plan may be released without a re-plan. Null when it does not lapse.
@@ -7053,10 +7069,16 @@ export interface components {
         RequestId: string;
         /** @description Only plan rows with this effect. */
         RequestItemEffectFilter: components["schemas"]["RequestItemEffectQuery"];
+        /** @description Only Requests of this kind (the planned Action's id). */
+        RequestKindFilter: string;
         /** @description The page size. Default 50, at most 50. */
         RequestPageLimit: number;
         /** @description Only Requests of this priority. */
         RequestPriorityFilter: components["schemas"]["RequestPriorityQuery"];
+        /** @description Case-insensitive text found in the Request number as shown (R-0112) or in the kind (the Action id). Matched as plain text, never as a pattern. */
+        RequestSearch: string;
+        /** @description The order; a leading minus is descending. Default -submitted. */
+        RequestSort: string;
         /** @description Only Requests in this state. */
         RequestStateFilter: components["schemas"]["RequestStateQuery"];
         /** @description The request ID. It names the audit events of the change and makes a retry of a create safe. */
@@ -14266,10 +14288,16 @@ export interface operations {
                 box: components["parameters"]["RequestBox"];
                 /** @description The nextCursor of the previous page. */
                 cursor?: components["parameters"]["PageCursor"];
+                /** @description Only Requests of this kind (the planned Action's id). */
+                kind?: components["parameters"]["RequestKindFilter"];
                 /** @description The page size. Default 50, at most 50. */
                 limit?: components["parameters"]["RequestPageLimit"];
                 /** @description Only Requests of this priority. */
                 priority?: components["parameters"]["RequestPriorityFilter"];
+                /** @description Case-insensitive text found in the Request number as shown (R-0112) or in the kind (the Action id). Matched as plain text, never as a pattern. */
+                q?: components["parameters"]["RequestSearch"];
+                /** @description The order; a leading minus is descending. Default -submitted. */
+                sort?: components["parameters"]["RequestSort"];
                 /** @description Only Requests in this state. */
                 state?: components["parameters"]["RequestStateFilter"];
             };

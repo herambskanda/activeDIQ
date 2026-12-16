@@ -105,7 +105,7 @@ func (e *env) request(tid tenant.ID, requester string, assignees ...string) stri
 		if _, err := tx.Exec(ctx, ins, tid.String(), op, requester); err != nil {
 			return err
 		}
-		_, _, err := Create(ctx, tx, tid.String(), NewRequest{ID: id, OperationID: op, RequesterID: requester,
+		_, _, err := Create(ctx, tx, tid.String(), NewRequest{ID: id, OperationID: op, ActionID: "test.action", RequesterID: requester,
 			DefinitionID: "builtin", DefinitionVersion: 1, Priority: "normal", CurrentAssignees: assignees,
 			PlanHash: fmt.Sprintf("%064x", 1)})
 		return err
@@ -161,18 +161,18 @@ func TestPartyVisibility(t *testing.T) {
 			if _, err := Get(ctx, tx, requests.Viewer{}, id); !errors.Is(err, requests.ErrInvalidViewer) {
 				t.Errorf("zero viewer must fail closed: %v", err)
 			}
-			if _, err := List(ctx, tx, viewer(e.a, "req", false), requests.BoxAll, nil, 10); !errors.Is(err, requests.ErrForbidden) {
+			if _, err := List(ctx, tx, viewer(e.a, "req", false), ListOptions{Box: requests.BoxAll, After: nil, Limit: 10}); !errors.Is(err, requests.ErrForbidden) {
 				t.Errorf("all box without workflow.admin: %v", err)
 			}
-			if _, err := List(ctx, tx, viewer(e.a, "req", false), "nope", nil, 10); !errors.Is(err, requests.ErrBadBox) {
+			if _, err := List(ctx, tx, viewer(e.a, "req", false), ListOptions{Box: "nope", After: nil, Limit: 10}); !errors.Is(err, requests.ErrBadBox) {
 				t.Errorf("unknown box: %v", err)
 			}
 			// Boxes and counts. appr is a former assignee only: sees it, but it is not in their to-approve box.
-			p, _ := List(ctx, tx, viewer(e.a, "appr", false), requests.BoxToApprove, nil, 10)
+			p, _ := List(ctx, tx, viewer(e.a, "appr", false), ListOptions{Box: requests.BoxToApprove, After: nil, Limit: 10})
 			if len(p.Items) != 0 {
 				t.Errorf("former assignee to-approve: %v", ids(p))
 			}
-			p, _ = List(ctx, tx, viewer(e.a, "appr2", false), requests.BoxToApprove, nil, 10)
+			p, _ = List(ctx, tx, viewer(e.a, "appr2", false), ListOptions{Box: requests.BoxToApprove, After: nil, Limit: 10})
 			if got := ids(p); !slices.Equal(got, []string{id}) {
 				t.Errorf("current assignee to-approve: %v", got)
 			}
@@ -212,7 +212,7 @@ func TestPredicatesMatchRequestsFragments(t *testing.T) {
 					var got []string
 					var cur *Cursor
 					for {
-						p, err := List(ctx, tx, v, box, cur, 2)
+						p, err := List(ctx, tx, v, ListOptions{Box: box, After: cur, Limit: 2})
 						if !errors.Is(err, ferr) {
 							t.Fatalf("%+v %s: list err %v, fragment err %v", v, box, err, ferr)
 						}
@@ -364,7 +364,7 @@ func TestTenancy(t *testing.T) {
 				if _, err := Get(ctx, tx, v, id); !errors.Is(err, ErrNotFound) {
 					t.Errorf("%+v from tenant B's transaction: %v", v, err)
 				}
-				p, err := List(ctx, tx, v, requests.BoxAll, nil, 10)
+				p, err := List(ctx, tx, v, ListOptions{Box: requests.BoxAll, After: nil, Limit: 10})
 				if err != nil || len(p.Items) != 0 {
 					t.Errorf("%+v list: %v %v", v, ids(p), err)
 				}
@@ -381,7 +381,7 @@ func TestTenancy(t *testing.T) {
 		// A write naming another tenant is refused by row-level security.
 		err = e.in(e.b, func(ctx context.Context, tx dbstore.Tx) error {
 			_, _, err := Create(ctx, tx, e.a.String(), NewRequest{ID: tenanttest.NewID(t).String(), OperationID: tenanttest.NewID(t).String(),
-				RequesterID: "x", DefinitionID: "builtin", DefinitionVersion: 1})
+				ActionID: "test.action", RequesterID: "x", DefinitionID: "builtin", DefinitionVersion: 1})
 			return err
 		})
 		if err == nil {
@@ -410,7 +410,7 @@ func TestSwitchGatesCreateAndDecide(t *testing.T) {
   VALUES ($1::uuid, $2::uuid, 'test.action', 1, 'workflow', 'req', 'human', 'awaiting_approval')`, e.a.String(), op)
 			return err
 		})
-		n := NewRequest{ID: tenanttest.NewID(t).String(), OperationID: op, RequesterID: "req", DefinitionID: "builtin", DefinitionVersion: 1}
+		n := NewRequest{ID: tenanttest.NewID(t).String(), OperationID: op, ActionID: "test.action", RequesterID: "req", DefinitionID: "builtin", DefinitionVersion: 1}
 		if err := e.in(e.a, func(ctx context.Context, tx dbstore.Tx) error {
 			_, _, err := Create(ctx, tx, e.a.String(), n)
 			return err
@@ -522,6 +522,71 @@ func TestDecisionsAreAppendOnly(t *testing.T) {
 			ds, err := Decisions(ctx, tx, viewer(e.a, "req", false), id)
 			if err != nil || len(ds) != 1 || ds[0].Comment != "" || ds[0].Decision != requests.DecisionApprove {
 				t.Errorf("after erase: %+v %v", ds, err)
+			}
+			return nil
+		})
+	})
+}
+
+// Numbers count from 1 per tenant; sort, search, kind, state, the total and the cursor's sort all hold.
+func TestListNarrowsSortsAndCounts(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		e.setSwitch(e.a, true)
+		e.setSwitch(e.b, true)
+		var want []string
+		for i := 0; i < 3; i++ {
+			want = append(want, e.request(e.a, "req", "appr"))
+		}
+		e.request(e.b, "req", "appr")
+		e.must(e.a, func(ctx context.Context, tx dbstore.Tx) error {
+			v := viewer(e.a, "req", false)
+			asc := requests.Sort{Field: requests.SortNumber}
+			var got []string
+			var cur *Cursor
+			for {
+				p, err := List(ctx, tx, v, ListOptions{Box: requests.BoxMine, Sort: asc, After: cur, Limit: 2})
+				if err != nil {
+					return err
+				}
+				if p.Total != 3 || !slices.Equal(p.Kinds, []string{"test.action"}) {
+					t.Errorf("total %d kinds %v", p.Total, p.Kinds)
+				}
+				for _, r := range p.Items {
+					got = append(got, r.ID)
+					if r.Number != int64(len(got)) {
+						t.Errorf("number %d at position %d", r.Number, len(got))
+					}
+				}
+				if p.Next == nil {
+					break
+				}
+				cur = p.Next
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("by number: %v want %v", got, want)
+			}
+			if _, err := List(ctx, tx, v, ListOptions{Box: requests.BoxMine, After: cur}); !errors.Is(err, ErrBadCursor) {
+				t.Errorf("a number cursor on the default sort: %v", err)
+			}
+			for _, f := range []requests.SortField{requests.SortSubmitted, requests.SortKind, requests.SortState} {
+				p, err := List(ctx, tx, v, ListOptions{Box: requests.BoxMine, Sort: requests.Sort{Field: f, Desc: true}})
+				if err != nil || len(p.Items) != 3 {
+					t.Errorf("sort %s: %v %v", f, ids(p), err)
+				}
+			}
+			for q, n := range map[string]int{"r-0002": 1, "TEST.ACT": 3, "%": 0, "_": 0, "' OR true --": 0} {
+				p, err := List(ctx, tx, v, ListOptions{Box: requests.BoxMine, Search: q})
+				if err != nil || p.Total != n || len(p.Items) != n {
+					t.Errorf("search %q: total %d err %v, want %d", q, p.Total, err, n)
+				}
+			}
+			for _, o := range []ListOptions{{Kind: "other"}, {State: requests.StateClosed}, {Priority: "urgent"}} {
+				o.Box = requests.BoxMine
+				p, err := List(ctx, tx, v, o)
+				if err != nil || p.Total != 0 || len(p.Kinds) != 1 {
+					t.Errorf("%+v: total %d kinds %v err %v", o, p.Total, p.Kinds, err)
+				}
 			}
 			return nil
 		})

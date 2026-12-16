@@ -913,16 +913,20 @@ func (v *RequestDetail) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 
 // RequestItem: One recorded plan row.
 type RequestItem struct {
-	Blocked       bool              `json:"blocked"`
-	BlockedReason *string           `json:"blockedReason"`
-	ConnectionID  *apitypes.UUID    `json:"connectionId"`
-	Effect        RequestItemEffect `json:"effect"`
-	Index         int64             `json:"index"`
-	Irreversible  bool              `json:"irreversible"`
+	Blocked       bool           `json:"blocked"`
+	BlockedReason *string        `json:"blockedReason"`
+	ConnectionID  *apitypes.UUID `json:"connectionId"`
+	// The distinguished name of the container a create is planned into, resolved from the plan's parent objectGUID in the synced inventory; null for any other row, or when the parent is not known there.
+	Container    *string           `json:"container"`
+	Effect       RequestItemEffect `json:"effect"`
+	Index        int64             `json:"index"`
+	Irreversible bool              `json:"irreversible"`
 	// The name to show for the target as planned. A label, never a key.
 	TargetName string `json:"targetName"`
 	// The target's objectGUID when it already exists; null for a create. A link built from it goes through the objects module's permission.
 	TargetObjectGUID *apitypes.UUID `json:"targetObjectGuid"`
+	// The userPrincipalName the recorded plan sets for the target; null when the plan does not set one.
+	UserPrincipalName *string `json:"userPrincipalName"`
 
 	p apitypes.Presence
 }
@@ -966,12 +970,17 @@ func (v *RequestItem) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err := json.UnmarshalDecode(d, &v.ConnectionID); err != nil {
 				return err
 			}
+		case "container":
+			v.p.Mark(3, false)
+			if err := json.UnmarshalDecode(d, &v.Container); err != nil {
+				return err
+			}
 		case "effect":
 			null, err := apitypes.TakeNull(d)
 			if err != nil {
 				return err
 			}
-			v.p.Mark(3, null)
+			v.p.Mark(4, null)
 			if null {
 				continue
 			}
@@ -983,7 +992,7 @@ func (v *RequestItem) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(4, null)
+			v.p.Mark(5, null)
 			if null {
 				continue
 			}
@@ -995,7 +1004,7 @@ func (v *RequestItem) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(5, null)
+			v.p.Mark(6, null)
 			if null {
 				continue
 			}
@@ -1007,7 +1016,7 @@ func (v *RequestItem) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(6, null)
+			v.p.Mark(7, null)
 			if null {
 				continue
 			}
@@ -1015,8 +1024,13 @@ func (v *RequestItem) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 				return err
 			}
 		case "targetObjectGuid":
-			v.p.Mark(7, false)
+			v.p.Mark(8, false)
 			if err := json.UnmarshalDecode(d, &v.TargetObjectGUID); err != nil {
+				return err
+			}
+		case "userPrincipalName":
+			v.p.Mark(9, false)
+			if err := json.UnmarshalDecode(d, &v.UserPrincipalName); err != nil {
 				return err
 			}
 		default:
@@ -1048,51 +1062,65 @@ func (v *RequestItem) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 	if v.p.Decoded() && !v.p.Has(2) {
 		errs.Required(at, "connectionId")
 	}
+	// container
+	if v.p.Decoded() && !v.p.Has(3) {
+		errs.Required(at, "container")
+	}
+	if v.Container != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("container"), string((*v.Container)), 0, 2048)
+	}
 	// effect
 	if v.p.Decoded() {
-		if !v.p.Has(3) {
+		if !v.p.Has(4) {
 			errs.Required(at, "effect")
 		}
-		if v.p.IsNull(3) {
+		if v.p.IsNull(4) {
 			errs.NullNotAllowed(at, "effect")
 		}
 	}
 	// index
 	if v.p.Decoded() {
-		if !v.p.Has(4) {
+		if !v.p.Has(5) {
 			errs.Required(at, "index")
 		}
-		if v.p.IsNull(4) {
+		if v.p.IsNull(5) {
 			errs.NullNotAllowed(at, "index")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(4) && !v.p.IsNull(4)) {
+	if !v.p.Decoded() || (v.p.Has(5) && !v.p.IsNull(5)) {
 		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("index"), int64(v.Index), 0, 9007199254740991)
 	}
 	// irreversible
 	if v.p.Decoded() {
-		if !v.p.Has(5) {
+		if !v.p.Has(6) {
 			errs.Required(at, "irreversible")
 		}
-		if v.p.IsNull(5) {
+		if v.p.IsNull(6) {
 			errs.NullNotAllowed(at, "irreversible")
 		}
 	}
 	// targetName
 	if v.p.Decoded() {
-		if !v.p.Has(6) {
+		if !v.p.Has(7) {
 			errs.Required(at, "targetName")
 		}
-		if v.p.IsNull(6) {
+		if v.p.IsNull(7) {
 			errs.NullNotAllowed(at, "targetName")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(6) && !v.p.IsNull(6)) {
+	if !v.p.Decoded() || (v.p.Has(7) && !v.p.IsNull(7)) {
 		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("targetName"), string(v.TargetName), 0, 512)
 	}
 	// targetObjectGuid
-	if v.p.Decoded() && !v.p.Has(7) {
+	if v.p.Decoded() && !v.p.Has(8) {
 		errs.Required(at, "targetObjectGuid")
+	}
+	// userPrincipalName
+	if v.p.Decoded() && !v.p.Has(9) {
+		errs.Required(at, "userPrincipalName")
+	}
+	if v.UserPrincipalName != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("userPrincipalName"), string((*v.UserPrincipalName)), 0, 1024)
 	}
 }
 
@@ -1226,6 +1254,90 @@ func (v *RequestItemPage) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 	}
 }
 
+// RequestKind is the RequestKind schema.
+type RequestKind struct {
+	ActionID   string `json:"actionId"`
+	ActionName string `json:"actionName"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *RequestKind) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = RequestKind{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "actionId":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ActionID); err != nil {
+				return err
+			}
+		case "actionName":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ActionName); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *RequestKind) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// actionId
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "actionId")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "actionId")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("actionId"), string(v.ActionID), 0, 200)
+	}
+	// actionName
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "actionName")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "actionName")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("actionName"), string(v.ActionName), 0, 256)
+	}
+}
+
 // RequestOutcome: How a closed Request ended; RequestDetail omits it until the Request is closed. Clients ignore values they do not know.
 type RequestOutcome string
 
@@ -1248,8 +1360,12 @@ func (v RequestOutcome) Valid() bool {
 // RequestPage is the RequestPage schema.
 type RequestPage struct {
 	Items []RequestSummary `json:"items"`
+	// The kinds present in the box, whatever the filters, for the kind filter.
+	Kinds []RequestKind `json:"kinds"`
 	// Pass back as cursor for the next page; null on the last page.
 	NextCursor *string `json:"nextCursor"`
+	// How many Requests match the box and the filters, over all pages.
+	Total int64 `json:"total"`
 
 	p apitypes.Presence
 }
@@ -1283,9 +1399,33 @@ func (v *RequestPage) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err := apitypes.DecodeArray(d, &v.Items); err != nil {
 				return err
 			}
+		case "kinds":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.Kinds); err != nil {
+				return err
+			}
 		case "nextCursor":
-			v.p.Mark(1, false)
+			v.p.Mark(2, false)
 			if err := json.UnmarshalDecode(d, &v.NextCursor); err != nil {
+				return err
+			}
+		case "total":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Total); err != nil {
 				return err
 			}
 		default:
@@ -1312,12 +1452,39 @@ func (v *RequestPage) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 			v.Items[i].Validate(apitypes.Index(at.AppendToken("items"), i), errs)
 		}
 	}
+	// kinds
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "kinds")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "kinds")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("kinds"), len(v.Kinds), 0, 200, apitypes.CodeMaxItems)
+		for i := range v.Kinds {
+			v.Kinds[i].Validate(apitypes.Index(at.AppendToken("kinds"), i), errs)
+		}
+	}
 	// nextCursor
-	if v.p.Decoded() && !v.p.Has(1) {
+	if v.p.Decoded() && !v.p.Has(2) {
 		errs.Required(at, "nextCursor")
 	}
 	if v.NextCursor != nil {
 		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("nextCursor"), string((*v.NextCursor)), 0, 1024)
+	}
+	// total
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "total")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "total")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(3) && !v.p.IsNull(3)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("total"), int64(v.Total), 0, 9007199254740991)
 	}
 }
 
@@ -1575,6 +1742,8 @@ func (v RequestStateQuery) Validate(at jsontext.Pointer, errs *apitypes.Errors) 
 
 // RequestSummary is the RequestSummary schema.
 type RequestSummary struct {
+	// The kind of the Request, the planned Action's id. Pass it back as kind to filter.
+	ActionID   string      `json:"actionId"`
 	ActionName string      `json:"actionName"`
 	Assignees  []PersonRef `json:"assignees"`
 	// True when the caller may approve or reject now. Set by the server from the kernel's own check; never derived in the client.
@@ -1587,6 +1756,8 @@ type RequestSummary struct {
 	ItemCount int64               `json:"itemCount"`
 	// The linked Operation.
 	LinkedOperationID apitypes.UUID `json:"linkedOperationId"`
+	// The Request's number, counted from 1 in the tenant. Shown as R-0112; never a key in a path.
+	Number int64 `json:"number"`
 	// Until when the approved plan may be released without a re-plan. Null when it does not lapse.
 	PlanValidUntil *apitypes.Timestamp `json:"planValidUntil"`
 	Priority       RequestPriority     `json:"priority"`
@@ -1616,12 +1787,24 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			return nil
 		}
 		switch name {
-		case "actionName":
+		case "actionId":
 			null, err := apitypes.TakeNull(d)
 			if err != nil {
 				return err
 			}
 			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ActionID); err != nil {
+				return err
+			}
+		case "actionName":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
 			if null {
 				continue
 			}
@@ -1633,7 +1816,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(1, null)
+			v.p.Mark(2, null)
 			if null {
 				continue
 			}
@@ -1645,7 +1828,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(2, null)
+			v.p.Mark(3, null)
 			if null {
 				continue
 			}
@@ -1657,7 +1840,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(3, null)
+			v.p.Mark(4, null)
 			if null {
 				continue
 			}
@@ -1669,7 +1852,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(4, null)
+			v.p.Mark(5, null)
 			if null {
 				continue
 			}
@@ -1681,7 +1864,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(5, null)
+			v.p.Mark(6, null)
 			if null {
 				continue
 			}
@@ -1689,7 +1872,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 				return err
 			}
 		case "dueAt":
-			v.p.Mark(6, false)
+			v.p.Mark(7, false)
 			if err := json.UnmarshalDecode(d, &v.DueAt); err != nil {
 				return err
 			}
@@ -1698,7 +1881,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(7, null)
+			v.p.Mark(8, null)
 			if null {
 				continue
 			}
@@ -1710,15 +1893,27 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(8, null)
+			v.p.Mark(9, null)
 			if null {
 				continue
 			}
 			if err := json.UnmarshalDecode(d, &v.LinkedOperationID); err != nil {
 				return err
 			}
+		case "number":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(10, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Number); err != nil {
+				return err
+			}
 		case "planValidUntil":
-			v.p.Mark(9, false)
+			v.p.Mark(11, false)
 			if err := json.UnmarshalDecode(d, &v.PlanValidUntil); err != nil {
 				return err
 			}
@@ -1727,7 +1922,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(10, null)
+			v.p.Mark(12, null)
 			if null {
 				continue
 			}
@@ -1739,7 +1934,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(11, null)
+			v.p.Mark(13, null)
 			if null {
 				continue
 			}
@@ -1751,7 +1946,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(12, null)
+			v.p.Mark(14, null)
 			if null {
 				continue
 			}
@@ -1763,7 +1958,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(13, null)
+			v.p.Mark(15, null)
 			if null {
 				continue
 			}
@@ -1775,7 +1970,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(14, null)
+			v.p.Mark(16, null)
 			if null {
 				continue
 			}
@@ -1787,7 +1982,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(15, null)
+			v.p.Mark(17, null)
 			if null {
 				continue
 			}
@@ -1803,28 +1998,40 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 // Validate records every violation of the object's schema under at: missing required members,
 // null on a non-nullable member, bounds, patterns and closed enums.
 func (v *RequestSummary) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
-	// actionName
+	// actionId
 	if v.p.Decoded() {
 		if !v.p.Has(0) {
-			errs.Required(at, "actionName")
+			errs.Required(at, "actionId")
 		}
 		if v.p.IsNull(0) {
-			errs.NullNotAllowed(at, "actionName")
+			errs.NullNotAllowed(at, "actionId")
 		}
 	}
 	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("actionId"), string(v.ActionID), 0, 200)
+	}
+	// actionName
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "actionName")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "actionName")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
 		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("actionName"), string(v.ActionName), 0, 256)
 	}
 	// assignees
 	if v.p.Decoded() {
-		if !v.p.Has(1) {
+		if !v.p.Has(2) {
 			errs.Required(at, "assignees")
 		}
-		if v.p.IsNull(1) {
+		if v.p.IsNull(2) {
 			errs.NullNotAllowed(at, "assignees")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
 		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("assignees"), len(v.Assignees), 0, 100, apitypes.CodeMaxItems)
 		for i := range v.Assignees {
 			v.Assignees[i].Validate(apitypes.Index(at.AppendToken("assignees"), i), errs)
@@ -1832,126 +2039,138 @@ func (v *RequestSummary) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 	}
 	// canDecide
 	if v.p.Decoded() {
-		if !v.p.Has(2) {
+		if !v.p.Has(3) {
 			errs.Required(at, "canDecide")
 		}
-		if v.p.IsNull(2) {
+		if v.p.IsNull(3) {
 			errs.NullNotAllowed(at, "canDecide")
 		}
 	}
 	// canResubmit
 	if v.p.Decoded() {
-		if !v.p.Has(3) {
+		if !v.p.Has(4) {
 			errs.Required(at, "canResubmit")
 		}
-		if v.p.IsNull(3) {
+		if v.p.IsNull(4) {
 			errs.NullNotAllowed(at, "canResubmit")
 		}
 	}
 	// canRetryFailedItems
 	if v.p.Decoded() {
-		if !v.p.Has(4) {
+		if !v.p.Has(5) {
 			errs.Required(at, "canRetryFailedItems")
 		}
-		if v.p.IsNull(4) {
+		if v.p.IsNull(5) {
 			errs.NullNotAllowed(at, "canRetryFailedItems")
 		}
 	}
 	// canWithdraw
 	if v.p.Decoded() {
-		if !v.p.Has(5) {
+		if !v.p.Has(6) {
 			errs.Required(at, "canWithdraw")
 		}
-		if v.p.IsNull(5) {
+		if v.p.IsNull(6) {
 			errs.NullNotAllowed(at, "canWithdraw")
 		}
 	}
 	// dueAt
-	if v.p.Decoded() && !v.p.Has(6) {
+	if v.p.Decoded() && !v.p.Has(7) {
 		errs.Required(at, "dueAt")
 	}
 	// itemCount
 	if v.p.Decoded() {
-		if !v.p.Has(7) {
+		if !v.p.Has(8) {
 			errs.Required(at, "itemCount")
 		}
-		if v.p.IsNull(7) {
+		if v.p.IsNull(8) {
 			errs.NullNotAllowed(at, "itemCount")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(7) && !v.p.IsNull(7)) {
+	if !v.p.Decoded() || (v.p.Has(8) && !v.p.IsNull(8)) {
 		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("itemCount"), int64(v.ItemCount), 0, 9007199254740991)
 	}
 	// linkedOperationId
 	if v.p.Decoded() {
-		if !v.p.Has(8) {
+		if !v.p.Has(9) {
 			errs.Required(at, "linkedOperationId")
 		}
-		if v.p.IsNull(8) {
+		if v.p.IsNull(9) {
 			errs.NullNotAllowed(at, "linkedOperationId")
 		}
 	}
+	// number
+	if v.p.Decoded() {
+		if !v.p.Has(10) {
+			errs.Required(at, "number")
+		}
+		if v.p.IsNull(10) {
+			errs.NullNotAllowed(at, "number")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(10) && !v.p.IsNull(10)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("number"), int64(v.Number), 1, 9007199254740991)
+	}
 	// planValidUntil
-	if v.p.Decoded() && !v.p.Has(9) {
+	if v.p.Decoded() && !v.p.Has(11) {
 		errs.Required(at, "planValidUntil")
 	}
 	// priority
 	if v.p.Decoded() {
-		if !v.p.Has(10) {
+		if !v.p.Has(12) {
 			errs.Required(at, "priority")
 		}
-		if v.p.IsNull(10) {
+		if v.p.IsNull(12) {
 			errs.NullNotAllowed(at, "priority")
 		}
 	}
 	// requestId
 	if v.p.Decoded() {
-		if !v.p.Has(11) {
+		if !v.p.Has(13) {
 			errs.Required(at, "requestId")
 		}
-		if v.p.IsNull(11) {
+		if v.p.IsNull(13) {
 			errs.NullNotAllowed(at, "requestId")
 		}
 	}
 	// requester
 	if v.p.Decoded() {
-		if !v.p.Has(12) {
+		if !v.p.Has(14) {
 			errs.Required(at, "requester")
 		}
-		if v.p.IsNull(12) {
+		if v.p.IsNull(14) {
 			errs.NullNotAllowed(at, "requester")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(12) && !v.p.IsNull(12)) {
+	if !v.p.Decoded() || (v.p.Has(14) && !v.p.IsNull(14)) {
 		v.Requester.Validate(at.AppendToken("requester"), errs)
 	}
 	// stage
 	if v.p.Decoded() {
-		if !v.p.Has(13) {
+		if !v.p.Has(15) {
 			errs.Required(at, "stage")
 		}
-		if v.p.IsNull(13) {
+		if v.p.IsNull(15) {
 			errs.NullNotAllowed(at, "stage")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(13) && !v.p.IsNull(13)) {
+	if !v.p.Decoded() || (v.p.Has(15) && !v.p.IsNull(15)) {
 		v.Stage.Validate(at.AppendToken("stage"), errs)
 	}
 	// state
 	if v.p.Decoded() {
-		if !v.p.Has(14) {
+		if !v.p.Has(16) {
 			errs.Required(at, "state")
 		}
-		if v.p.IsNull(14) {
+		if v.p.IsNull(16) {
 			errs.NullNotAllowed(at, "state")
 		}
 	}
 	// submittedAt
 	if v.p.Decoded() {
-		if !v.p.Has(15) {
+		if !v.p.Has(17) {
 			errs.Required(at, "submittedAt")
 		}
-		if v.p.IsNull(15) {
+		if v.p.IsNull(17) {
 			errs.NullNotAllowed(at, "submittedAt")
 		}
 	}

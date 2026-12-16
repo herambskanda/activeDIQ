@@ -44,6 +44,8 @@ var (
 type Request struct {
 	ID                string
 	OperationID       string
+	Number            int64
+	ActionID          string
 	RequesterID       string
 	DefinitionID      string
 	DefinitionVersion int
@@ -72,6 +74,7 @@ func (r Request) Snapshot() requests.Snapshot {
 type NewRequest struct {
 	ID                string
 	OperationID       string
+	ActionID          string
 	RequesterID       string
 	DefinitionID      string
 	DefinitionVersion int
@@ -84,7 +87,7 @@ type NewRequest struct {
 }
 
 // requestCols is the column list every read selects, in scan order.
-const requestCols = `r.id, r.operation_id, r.requester_id, r.definition_id, r.definition_version, r.state,
+const requestCols = `r.id, r.operation_id, r.number, r.action_id, r.requester_id, r.definition_id, r.definition_version, r.state,
   coalesce(r.outcome, ''), coalesce(r.end_reason, ''), r.stage, r.priority, coalesce(r.plan_hash, ''), r.due_at,
   r.current_assignees, r.former_assignees, r.assignee_reasons::text, r.version, r.created_at, r.updated_at, r.ended_at`
 
@@ -112,7 +115,7 @@ func scanRequest(s scanner) (Request, error) {
 	var r Request
 	var state, outcome string
 	var reasons string
-	if err := s.Scan(&r.ID, &r.OperationID, &r.RequesterID, &r.DefinitionID, &r.DefinitionVersion, &state,
+	if err := s.Scan(&r.ID, &r.OperationID, &r.Number, &r.ActionID, &r.RequesterID, &r.DefinitionID, &r.DefinitionVersion, &state,
 		&outcome, &r.EndReason, &r.Stage, &r.Priority, &r.PlanHash, &r.DueAt,
 		&r.CurrentAssignees, &r.FormerAssignees, &reasons, &r.Version, &r.CreatedAt, &r.UpdatedAt, &r.EndedAt); err != nil {
 		return Request{}, err
@@ -148,77 +151,162 @@ func notFound(r Request, err error) (Request, error) {
 	return r, nil
 }
 
-// Cursor is the keyset position of a list: the last row of the previous page.
+// Cursor is the keyset position of a list: the sort it was read with and the last row of the previous
+// page. A cursor used with another sort is ErrBadCursor.
 type Cursor struct {
-	CreatedAt time.Time
-	ID        string
+	Sort   requests.Sort
+	Key    string // the last row's sort key, as the query computes it
+	Number int64  // the tie-break
 }
 
-// Page is one page of a box, newest first.
+// ListOptions narrows and orders a box. The zero value of every member but Box means "no narrowing",
+// newest first, the default page size.
+type ListOptions struct {
+	Box      requests.Box
+	State    requests.State
+	Priority string
+	Kind     string // the Action id
+	Search   string // plain text found in the number as shown or the Action id
+	Sort     requests.Sort
+	After    *Cursor
+	Limit    int
+}
+
+// Page is one page of a box.
 type Page struct {
 	Items []Request
-	Next  *Cursor // nil on the last page
+	Next  *Cursor  // nil on the last page
+	Total int      // every match of the box and the filters
+	Kinds []string // the Action ids present in the box, whatever the filters
 }
 
 // MaxPageSize bounds a list page.
 const MaxPageSize = 200
 
-// List returns one page of a box the viewer may see (newest first, keyset). The box predicate is part
-// of the SQL: to-approve is the viewer as current assignee of a Request awaiting a decision, mine the
-// requester's own, all needs workflow.admin (requests.ErrForbidden otherwise).
-func List(ctx context.Context, tx dbstore.Tx, v requests.Viewer, box requests.Box, after *Cursor, limit int) (Page, error) {
+// The box and filter predicate: $1 tenant, $2 principal, $3 admin, $4 box, $5 awaiting states, then the
+// optional filters, each off when empty: $6 state, $7 priority, $8 Action id, $9 search text.
+const boxR = partyR + `
+    AND (($4::text = 'all')
+      OR ($4::text = 'mine' AND r.requester_id = $2)
+      OR ($4::text = 'to-approve' AND $2 = ANY(r.current_assignees) AND r.state = ANY($5::text[])))`
+
+const filteredR = boxR + `
+    AND ($6::text = '' OR r.state = $6)
+    AND ($7::text = '' OR r.priority = $7)
+    AND ($8::text = '' OR r.action_id = $8)
+    AND ($9::text = '' OR strpos(lower('R-' || lpad(r.number::text, greatest(4, length(r.number::text)), '0') || ' ' || r.action_id), lower($9)) > 0)`
+
+// keyedR is the filtered box with the sort key $10 picks as column k, so one keyset serves every sort.
+const keyedR = `(SELECT r.*, (CASE $10::text
+      WHEN 'number' THEN lpad(r.number::text, 19, '0')
+      WHEN 'kind' THEN r.action_id
+      WHEN 'state' THEN r.state
+      ELSE to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') END) COLLATE "C" AS k
+  FROM public.workflow_requests r WHERE ` + filteredR + `) r`
+
+// listAscQ and listDescQ add the cursor: $11 whether there is one, $12 its key, $13 its number, $14 limit.
+const (
+	listAscQ = `SELECT ` + requestCols + `, r.k FROM ` + keyedR + `
+  WHERE NOT $11::boolean OR (r.k, r.number) > ($12::text, $13::bigint)
+  ORDER BY r.k ASC, r.number ASC LIMIT $14`
+	listDescQ = `SELECT ` + requestCols + `, r.k FROM ` + keyedR + `
+  WHERE NOT $11::boolean OR (r.k, r.number) < ($12::text, $13::bigint)
+  ORDER BY r.k DESC, r.number DESC LIMIT $14`
+)
+
+const countFilteredQ = `SELECT count(*) FROM public.workflow_requests r WHERE ` + filteredR
+
+const boxKindsQ = `SELECT DISTINCT r.action_id FROM public.workflow_requests r WHERE ` + boxR + ` ORDER BY r.action_id LIMIT 200`
+
+type keyed struct {
+	s   scanner
+	key *string
+}
+
+func (k keyed) Scan(dest ...any) error { return k.s.Scan(append(dest, k.key)...) }
+
+// List returns one page of a box the viewer may see (keyset), with the total of the filtered box and the
+// kinds in it. The box predicate is part of the SQL: to-approve is the viewer as current assignee of a
+// Request awaiting a decision, mine the requester's own, all needs workflow.admin (requests.ErrForbidden
+// otherwise). Every filter value is a placeholder.
+func List(ctx context.Context, tx dbstore.Tx, v requests.Viewer, o ListOptions) (Page, error) {
 	if err := checkViewer(v); err != nil {
 		return Page{}, err
 	}
+	if err := boxAllowed(v, o.Box); err != nil {
+		return Page{}, err
+	}
+	sort := o.Sort.OrDefault()
+	limit := o.Limit
 	if limit <= 0 || limit > MaxPageSize {
 		limit = 50
 	}
 	var useCursor bool
-	var curAt time.Time
-	var curID string
-	if after != nil {
-		if after.ID == "" || after.CreatedAt.IsZero() {
+	var curKey string
+	var curNumber int64
+	if o.After != nil {
+		if o.After.Sort != sort || o.After.Key == "" || o.After.Number < 1 {
 			return Page{}, ErrBadCursor
 		}
-		useCursor, curAt, curID = true, after.CreatedAt, after.ID
+		useCursor, curKey, curNumber = true, o.After.Key, o.After.Number
 	}
-	const q = `SELECT ` + requestCols + ` FROM public.workflow_requests r
-  WHERE ` + partyR + `
-    AND (($4::text = 'all')
-      OR ($4::text = 'mine' AND r.requester_id = $2)
-      OR ($4::text = 'to-approve' AND $2 = ANY(r.current_assignees) AND r.state = ANY($5::text[])))
-    AND (NOT $6::boolean OR (r.created_at, r.id) < ($7::timestamptz, $8::uuid))
-  ORDER BY r.created_at DESC, r.id DESC LIMIT $9`
-	if err := boxAllowed(v, box); err != nil {
-		return Page{}, err
+	filters := []any{v.Tenant, v.Principal, v.Admin, string(o.Box), awaitingStates(), string(o.State), o.Priority, o.Kind, o.Search}
+	q := listAscQ
+	if sort.Desc {
+		q = listDescQ
 	}
-	// curID is only read when useCursor is set; an all-zero uuid keeps the placeholder typed.
-	if !useCursor {
-		curAt, curID = time.Unix(0, 0).UTC(), "00000000-0000-0000-0000-000000000000"
-	}
-	rows, err := tx.Query(ctx, q, v.Tenant, v.Principal, v.Admin, string(box), awaitingStates(), useCursor, curAt, curID, limit+1)
+	rows, err := tx.Query(ctx, q, append(filters[:len(filters):len(filters)], string(sort.Field), useCursor, curKey, curNumber, limit+1)...)
 	if err != nil {
 		return Page{}, fmt.Errorf("workflow store: list requests: %w", err)
 	}
 	defer rows.Close()
 	var items []Request
+	var keys []string
 	for rows.Next() {
-		r, err := scanRequest(rows)
+		var key string
+		r, err := scanRequest(keyed{s: rows, key: &key})
 		if err != nil {
 			return Page{}, fmt.Errorf("workflow store: scan request: %w", err)
 		}
-		items = append(items, r)
+		items, keys = append(items, r), append(keys, key)
 	}
 	if err := rows.Err(); err != nil {
 		return Page{}, fmt.Errorf("workflow store: list requests: %w", err)
 	}
+	rows.Close()
 	p := Page{Items: items}
 	if len(items) > limit {
 		p.Items = items[:limit]
-		last := p.Items[limit-1]
-		p.Next = &Cursor{CreatedAt: last.CreatedAt, ID: last.ID}
+		p.Next = &Cursor{Sort: sort, Key: keys[limit-1], Number: p.Items[limit-1].Number}
+	}
+	if err := tx.QueryRow(ctx, countFilteredQ, filters...).Scan(&p.Total); err != nil {
+		return Page{}, fmt.Errorf("workflow store: count matches: %w", err)
+	}
+	p.Kinds, err = boxKinds(ctx, tx, filters[:5])
+	if err != nil {
+		return Page{}, err
 	}
 	return p, nil
+}
+
+func boxKinds(ctx context.Context, tx dbstore.Tx, args []any) ([]string, error) {
+	rows, err := tx.Query(ctx, boxKindsQ, args...)
+	if err != nil {
+		return nil, fmt.Errorf("workflow store: list kinds: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, fmt.Errorf("workflow store: list kinds: %w", err)
+		}
+		out = append(out, k)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("workflow store: list kinds: %w", err)
+	}
+	return out, nil
 }
 
 // boxAllowed applies the same refusals as requests.BoxPredicate, which also yields ErrBadBox.
@@ -282,15 +370,31 @@ func NeedsYou(ctx context.Context, tx dbstore.Tx, v requests.Viewer) (requests.N
 // race a switch-off drain. A repeated hold for the same operation is idempotent: the existing Request
 // is kept and created is false. The id of the stored Request is returned, never its content.
 func Create(ctx context.Context, tx dbstore.Tx, tenant string, n NewRequest) (id string, created bool, err error) {
-	if tenant == "" || n.ID == "" || n.OperationID == "" || n.RequesterID == "" || n.DefinitionID == "" || n.DefinitionVersion < 1 {
+	if tenant == "" || n.ID == "" || n.OperationID == "" || n.ActionID == "" || n.RequesterID == "" || n.DefinitionID == "" || n.DefinitionVersion < 1 {
 		return "", false, fmt.Errorf("workflow store: create request: missing field")
 	}
-	on, err := shareSwitch(ctx, tx, tenant)
-	if err != nil {
-		return "", false, err
+	// The switch row is taken exclusively from the start: it serialises with a switch-off drain, and the
+	// number is counted on it (taking it shared first and then writing would deadlock two submits).
+	const lock = `SELECT workflow_enabled FROM public.workflow_settings WHERE tenant_id = $1::uuid FOR NO KEY UPDATE`
+	var on bool
+	if err := tx.QueryRow(ctx, lock, tenant).Scan(&on); err != nil && !dbstore.IsNoRows(err) {
+		return "", false, fmt.Errorf("workflow store: create request: lock switch: %w", err)
 	}
 	if !on {
 		return "", false, ErrDisabled
+	}
+	const existing = `SELECT id::text FROM public.workflow_requests WHERE tenant_id = $1::uuid AND operation_id = $2::uuid`
+	switch err := tx.QueryRow(ctx, existing, tenant, n.OperationID).Scan(&id); {
+	case err == nil:
+		return id, false, nil
+	case !dbstore.IsNoRows(err):
+		return "", false, fmt.Errorf("workflow store: create request: read existing: %w", err)
+	}
+	const next = `UPDATE public.workflow_settings SET last_request_number = last_request_number + 1
+  WHERE tenant_id = $1::uuid RETURNING last_request_number`
+	var number int64
+	if err := tx.QueryRow(ctx, next, tenant).Scan(&number); err != nil {
+		return "", false, fmt.Errorf("workflow store: create request: number: %w", err)
 	}
 	prio := n.Priority
 	if prio == "" {
@@ -306,22 +410,13 @@ func Create(ctx context.Context, tx dbstore.Tx, tenant string, n NewRequest) (id
 	}
 	const ins = `INSERT INTO public.workflow_requests
   (tenant_id, id, operation_id, requester_id, definition_id, definition_version, state, stage, priority, plan_hash,
-   due_at, current_assignees, assignee_reasons)
-  VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, 'submitted', $7, $8, NULLIF($9, ''), $10, $11::text[], $12::jsonb)
-  ON CONFLICT (tenant_id, operation_id) DO NOTHING`
-	tag, err := tx.Exec(ctx, ins, tenant, n.ID, n.OperationID, n.RequesterID, n.DefinitionID, n.DefinitionVersion, n.Stage, prio,
-		n.PlanHash, n.DueAt, assignees, string(reasons))
-	if err != nil {
+   due_at, current_assignees, assignee_reasons, number, action_id)
+  VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, 'submitted', $7, $8, NULLIF($9, ''), $10, $11::text[], $12::jsonb, $13, $14)`
+	if _, err := tx.Exec(ctx, ins, tenant, n.ID, n.OperationID, n.RequesterID, n.DefinitionID, n.DefinitionVersion, n.Stage, prio,
+		n.PlanHash, n.DueAt, assignees, string(reasons), number, n.ActionID); err != nil {
 		return "", false, fmt.Errorf("workflow store: create request: %w", err)
 	}
-	if tag.RowsAffected() == 1 {
-		return n.ID, true, nil
-	}
-	const existing = `SELECT id::text FROM public.workflow_requests WHERE tenant_id = $1::uuid AND operation_id = $2::uuid`
-	if err := tx.QueryRow(ctx, existing, tenant, n.OperationID).Scan(&id); err != nil {
-		return "", false, fmt.Errorf("workflow store: create request: read existing: %w", err)
-	}
-	return id, false, nil
+	return n.ID, true, nil
 }
 
 // Move is one state change of a Request.

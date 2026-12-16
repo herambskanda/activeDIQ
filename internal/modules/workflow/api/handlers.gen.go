@@ -303,6 +303,9 @@ type ListRequestsInput struct {
 	Box      RequestBox            // query "box"
 	State    *RequestStateQuery    // query "state"
 	Priority *RequestPriorityQuery // query "priority"
+	Kind     *string               // query "kind"
+	Q        *string               // query "q"
+	Sort     *string               // query "sort"
 	Cursor   *apitypes.Cursor      // query "cursor"
 	Limit    *int64                // query "limit"
 }
@@ -343,6 +346,42 @@ func (in *ListRequestsInput) BindRequest(r *apihost.Request, errs *apitypes.Erro
 			var e RequestPriorityQuery
 			e = RequestPriorityQuery(s)
 			in.Priority = &e
+		}
+	}
+	{
+		vs := r.Query["kind"]
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InQuery, jsontext.Pointer("kind"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			var e string
+			e = string(s)
+			in.Kind = &e
+		}
+	}
+	{
+		vs := r.Query["q"]
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InQuery, jsontext.Pointer("q"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			var e string
+			e = string(s)
+			in.Q = &e
+		}
+	}
+	{
+		vs := r.Query["sort"]
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InQuery, jsontext.Pointer("sort"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			var e string
+			e = string(s)
+			in.Sort = &e
 		}
 	}
 	{
@@ -392,6 +431,21 @@ func (in *ListRequestsInput) Validate(errs *apitypes.Errors) {
 	if in.Priority != nil {
 		if !(*in.Priority).Valid() {
 			errs.Add(apitypes.InQuery, jsontext.Pointer("priority"), apitypes.CodeEnum, "value is not one of the allowed values")
+		}
+	}
+	if in.Kind != nil {
+		apitypes.CheckLen(errs, apitypes.InQuery, jsontext.Pointer("kind"), string((*in.Kind)), 1, 200)
+		if !pattern2.MatchString(string((*in.Kind))) {
+			errs.Add(apitypes.InQuery, jsontext.Pointer("kind"), apitypes.CodePattern, "value does not match the required pattern")
+		}
+	}
+	if in.Q != nil {
+		apitypes.CheckLen(errs, apitypes.InQuery, jsontext.Pointer("q"), string((*in.Q)), 1, 100)
+	}
+	if in.Sort != nil {
+		apitypes.CheckLen(errs, apitypes.InQuery, jsontext.Pointer("sort"), string((*in.Sort)), 0, 16)
+		if !pattern3.MatchString(string((*in.Sort))) {
+			errs.Add(apitypes.InQuery, jsontext.Pointer("sort"), apitypes.CodePattern, "value does not match the required pattern")
 		}
 	}
 	if in.Cursor != nil {
@@ -952,4 +1006,6 @@ func Bind(h Handlers) apihost.TagHandlers {
 
 var (
 	pattern1 = regexp.MustCompile("^[A-Za-z0-9._~-]+$")
+	pattern2 = regexp.MustCompile("^[A-Za-z0-9._-]+$")
+	pattern3 = regexp.MustCompile("^-?(submitted|number|kind|state)$")
 )

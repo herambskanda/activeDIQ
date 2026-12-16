@@ -128,8 +128,9 @@ paths:
       summary: List Requests in a box
       description: >-
         Pages the Requests the caller is a party to, in one box: to-approve (the caller is a current assignee), mine (the caller is the
-        requester) or all (needs workflow.admin, checked in the handler: without it 403 forbidden, because a box is not a resource). Newest
-        first, stable order, cursor paging, at most 50 rows a page. The party filter is part of the SQL, so a Request the caller is not a party to
+        requester) or all (needs workflow.admin, checked in the handler: without it 403 forbidden, because a box is not a resource). Sorted
+        by sort, newest first by default, stable order (the Request number breaks ties), cursor paging, at most 50 rows a page; a cursor
+        belongs to the sort it was issued for. q, kind, state and priority narrow the box, and total counts every match, not only the page. The party filter is part of the SQL, so a Request the caller is not a party to
         never appears. Each row carries canDecide, canWithdraw and the like, set by the server; a client never derives them. While approval
         workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
       x-permission: authenticated
@@ -144,6 +145,9 @@ paths:
         - $ref: modules/workflow.yaml#/components/parameters/RequestBox
         - $ref: modules/workflow.yaml#/components/parameters/RequestStateFilter
         - $ref: modules/workflow.yaml#/components/parameters/RequestPriorityFilter
+        - $ref: modules/workflow.yaml#/components/parameters/RequestKindFilter
+        - $ref: modules/workflow.yaml#/components/parameters/RequestSearch
+        - $ref: modules/workflow.yaml#/components/parameters/RequestSort
         - $ref: shared/paging.yaml#/components/parameters/PageCursor
         - $ref: modules/workflow.yaml#/components/parameters/RequestPageLimit
       responses:
@@ -159,6 +163,8 @@ paths:
                   value:
                     items:
                       - requestId: 0d6b1c2e-4f3a-4b8e-9d21-7c5a8e1f3b90
+                        number: 112
+                        actionId: ad.user.bulkCreate
                         state: in_approval
                         priority: normal
                         linkedOperationId: 3a9c7e51-1b2d-4c6f-8e40-5d7a9b0c2e11
@@ -182,6 +188,10 @@ paths:
                         canResubmit: false
                         canRetryFailedItems: false
                     nextCursor: null
+                    total: 1
+                    kinds:
+                      - actionId: ad.user.bulkCreate
+                        actionName: Create users (bulk)
         "400":
           $ref: shared/problems.yaml#/components/responses/Validation
         "401":
@@ -615,6 +625,36 @@ components:
       description: Only Requests of this priority.
       schema:
         $ref: modules/workflow.yaml#/components/schemas/RequestPriorityQuery
+    RequestKindFilter:
+      name: kind
+      in: query
+      required: false
+      description: Only Requests of this kind (the planned Action's id).
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 200
+        pattern: ^[A-Za-z0-9._-]+$
+    RequestSearch:
+      name: q
+      in: query
+      required: false
+      description: >-
+        Case-insensitive text found in the Request number as shown (R-0112) or in the kind (the Action id). Matched as plain text, never as
+        a pattern.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 100
+    RequestSort:
+      name: sort
+      in: query
+      required: false
+      description: The order; a leading minus is descending. Default -submitted.
+      schema:
+        type: string
+        maxLength: 16
+        pattern: ^-?(submitted|number|kind|state)$
     RequestItemEffectFilter:
       name: effect
       in: query
@@ -772,11 +812,20 @@ components:
           description: Present only for a workflow.admin holder.
     RequestSummary:
       type: object
-      required: [requestId, state, priority, linkedOperationId, actionName, itemCount, requester, stage, assignees, submittedAt, dueAt, planValidUntil, canDecide, canWithdraw, canResubmit, canRetryFailedItems]
+      required: [requestId, number, actionId, state, priority, linkedOperationId, actionName, itemCount, requester, stage, assignees, submittedAt, dueAt, planValidUntil, canDecide, canWithdraw, canResubmit, canRetryFailedItems]
       properties:
         requestId:
           type: string
           format: uuid
+        number:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+          description: The Request's number, counted from 1 in the tenant. Shown as R-0112; never a key in a path.
+        actionId:
+          type: string
+          maxLength: 200
+          description: The kind of the Request, the planned Action's id. Pass it back as kind to filter.
         state:
           $ref: modules/workflow.yaml#/components/schemas/RequestState
         priority:
@@ -821,9 +870,19 @@ components:
           type: boolean
         canRetryFailedItems:
           type: boolean
+    RequestKind:
+      type: object
+      required: [actionId, actionName]
+      properties:
+        actionId:
+          type: string
+          maxLength: 200
+        actionName:
+          type: string
+          maxLength: 256
     RequestPage:
       type: object
-      required: [items, nextCursor]
+      required: [items, nextCursor, total, kinds]
       properties:
         items:
           type: array
@@ -834,6 +893,17 @@ components:
           type: [string, "null"]
           maxLength: 1024
           description: Pass back as cursor for the next page; null on the last page.
+        total:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          description: How many Requests match the box and the filters, over all pages.
+        kinds:
+          type: array
+          maxItems: 200
+          description: The kinds present in the box, whatever the filters, for the kind filter.
+          items:
+            $ref: modules/workflow.yaml#/components/schemas/RequestKind
     PlanCount:
       type: object
       required: [effect, count]
@@ -916,7 +986,7 @@ components:
     RequestItem:
       description: One recorded plan row.
       type: object
-      required: [index, effect, irreversible, blocked, blockedReason, targetName, targetObjectGuid, connectionId]
+      required: [index, effect, irreversible, blocked, blockedReason, targetName, targetObjectGuid, connectionId, userPrincipalName, container]
       properties:
         index:
           type: integer
@@ -935,6 +1005,16 @@ components:
           type: string
           maxLength: 512
           description: The name to show for the target as planned. A label, never a key.
+        userPrincipalName:
+          type: [string, "null"]
+          maxLength: 1024
+          description: The userPrincipalName the recorded plan sets for the target; null when the plan does not set one.
+        container:
+          type: [string, "null"]
+          maxLength: 2048
+          description: >-
+            The distinguished name of the container a create is planned into, resolved from the plan's parent objectGUID in the synced
+            inventory; null for any other row, or when the parent is not known there.
         targetObjectGuid:
           type: [string, "null"]
           format: uuid
