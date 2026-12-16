@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/skenzeriq/activediq/internal/modules/workflow/requests"
 	"github.com/skenzeriq/activediq/internal/modules/workflow/store"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	dbstore "github.com/skenzeriq/activediq/internal/platform/store"
@@ -33,6 +37,16 @@ func (s *sink) count(k audit.Kind) (n int) {
 		}
 	}
 	return n
+}
+
+type queued struct {
+	got []delivery.NewDelivery
+	to  []string
+}
+
+func (q *queued) EnqueueEach(_ context.Context, _ dbstore.Tx, nd delivery.NewDelivery, accounts []string, _ authority.Chain) error {
+	q.got, q.to = append(q.got, nd), append(q.to, accounts...)
+	return nil
 }
 
 // Raise, replay, party-filtered reads, own-row acknowledge, tenant isolation and settings (AC-58, 59, 63,
@@ -76,13 +90,16 @@ func raiseReadAcknowledge(t *testing.T, server *storetest.Server) {
 		return err
 	})
 	log := &sink{}
-	raiser := Raiser{Holders: rbac.Owners{}, Audit: log, AdminPermission: "workflow.admin", NewID: id}
+	mails := &queued{}
+	mail := Mail{Deliveries: mails, Configured: func(context.Context, dbstore.Tx) (bool, error) { return true, nil }}
+	notice := Notice{Mail: mail, Holders: rbac.Owners{}, AdminPermission: "workflow.admin"}
+	raiser := Raiser{Holders: rbac.Owners{}, Audit: log, AdminPermission: "workflow.admin", Mail: mail, NewID: id}
 	closed := Closed{RequestID: request, Operation: operation.OpPartiallySucceeded, Approved: true, Items: Counts{Failed: 3, Succeeded: 17, Total: 20}}
 	raise := func(ctx context.Context, tx dbstore.Tx) error { return raiser.OnClosed(ctx, tx, a, closed) }
 
 	// Switched off: no row, one suppressed event (AC-66).
 	must(a, func(ctx context.Context, tx dbstore.Tx) error {
-		return SetSettings(ctx, tx, log, id(), a.String(), requester, Settings{false, true}, true)
+		return SetSettings(ctx, tx, log, notice, id(), a.String(), requester, Settings{false, true, true}, true)
 	})
 	must(a, raise)
 	v := requests.Viewer{Tenant: a.String(), Principal: requester}
@@ -96,10 +113,10 @@ func raiseReadAcknowledge(t *testing.T, server *storetest.Server) {
 		t.Fatalf("suppressed events: %d", log.count(KindSuppressed))
 	}
 	must(a, func(ctx context.Context, tx dbstore.Tx) error {
-		return SetSettings(ctx, tx, log, id(), a.String(), requester, Settings{true, true}, false) // widening needs no step-up
+		return SetSettings(ctx, tx, log, notice, id(), a.String(), requester, Settings{true, true, true}, false) // widening needs no step-up
 	})
 	err = db.WithTenant(ctx, a, func(ctx context.Context, tx dbstore.Tx) error {
-		return SetSettings(ctx, tx, log, id(), a.String(), requester, Settings{true, false}, false)
+		return SetSettings(ctx, tx, log, notice, id(), a.String(), requester, Settings{true, false, true}, false)
 	})
 	if !errors.Is(err, ErrStepUp) || log.count(KindSettingsChanged) != 2 {
 		t.Fatalf("reduction without step-up: %v, %d changes", err, log.count(KindSettingsChanged))
@@ -111,6 +128,26 @@ func raiseReadAcknowledge(t *testing.T, server *storetest.Server) {
 	if log.count(KindRaised) != 1 {
 		t.Fatalf("raised events: %d", log.count(KindRaised))
 	}
+	// One mail for one raise, none while alerts were off or on the replay; it holds the Request id only.
+	if len(mails.got) != 1 || mails.got[0].Purpose != PurposeFailed || len(mails.got[0].Variables) != 1 ||
+		!slices.Equal(mails.to, []string{requester}) {
+		t.Fatalf("mails: %+v to %v", mails.got, mails.to)
+	}
+	renderer := MailRenderer{Origin: "https://iq.example.test", Holders: rbac.Owners{}, AdminPermission: "workflow.admin"}
+	must(a, func(ctx context.Context, tx dbstore.Tx) error {
+		c, err := renderer.Render(ctx, tx, delivery.Delivery{Purpose: PurposeFailed, Variables: mails.got[0].Variables,
+			Recipient: delivery.Recipient{Account: requester}})
+		if err != nil || strings.Contains(c.Text, "Items:") || !strings.Contains(c.Text, "https://iq.example.test/requests/"+request) {
+			t.Errorf("mail without a tenant-wide scope: %q %v", c.Text, err)
+		}
+		_, err = renderer.Render(ctx, tx, delivery.Delivery{Purpose: PurposeFailed, Variables: mails.got[0].Variables,
+			Recipient: delivery.Recipient{Account: other}})
+		var refused delivery.Refused
+		if !errors.As(err, &refused) {
+			t.Errorf("mail to a non-recipient: %v", err)
+		}
+		return nil
+	})
 	must(a, func(ctx context.Context, tx dbstore.Tx) error {
 		if narrow, withheld, err := ForRequest(ctx, tx, v, request, false); err != nil || !withheld || narrow.Counts != (Counts{}) {
 			t.Errorf("narrow scope: %+v %v %v", narrow.Counts, withheld, err)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tablekind"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -43,6 +44,7 @@ type Raiser struct {
 	Holders         Holders
 	Audit           audit.Sink
 	AdminPermission string
+	Mail            Mail
 	NewID           func() string    // audit event ids
 	Now             func() time.Time // nil: time.Now
 }
@@ -52,7 +54,7 @@ var _ Closer = Raiser{}
 var by = authority.Chain{Requester: authority.Principal{ID: "workflow-failed-change-alert", Kind: authority.System}}
 
 // OnClosed raises the alerts of one ended Request in tx: the settings row FOR SHARE (a concurrent
-// switch-off waits), one recipient resolution, one batched insert, then the audit events. A replay
+// switch-off waits), one recipient resolution, one batched insert, then one mail per recipient (when email_enabled) and the audit events. A replay
 // inserts nothing and writes no raised event. The number of statements does not depend on the item count.
 func (r Raiser) OnClosed(ctx context.Context, tx store.Tx, t tenant.ID, c Closed) error {
 	class, raise := Classify(c)
@@ -62,9 +64,9 @@ func (r Raiser) OnClosed(ctx context.Context, tx store.Tx, t tenant.ID, c Closed
 	if r.Holders == nil || r.Audit == nil || r.NewID == nil || r.AdminPermission == "" {
 		return errors.New("workflow alerts: the raiser is not wired")
 	}
-	s := Settings{AlertsEnabled: true, NotifyAdmins: true}
-	err := tx.QueryRow(ctx, `SELECT alerts_enabled, notify_admins FROM public.workflow_alert_settings
-  WHERE tenant_id = $1::uuid FOR SHARE`, t.String()).Scan(&s.AlertsEnabled, &s.NotifyAdmins)
+	s := Settings{AlertsEnabled: true, NotifyAdmins: true, EmailEnabled: true}
+	err := tx.QueryRow(ctx, `SELECT alerts_enabled, notify_admins, email_enabled FROM public.workflow_alert_settings
+  WHERE tenant_id = $1::uuid FOR SHARE`, t.String()).Scan(&s.AlertsEnabled, &s.NotifyAdmins, &s.EmailEnabled)
 	if err != nil && !store.IsNoRows(err) {
 		return fmt.Errorf("workflow alerts: read settings: %w", err)
 	}
@@ -106,6 +108,13 @@ func (r Raiser) OnClosed(ctx context.Context, tx store.Tx, t tenant.ID, c Closed
 	}
 	if len(to) > 0 && tag.RowsAffected() == 0 {
 		return nil // already raised
+	}
+	if s.EmailEnabled {
+		if err := r.Mail.enqueue(ctx, tx, delivery.NewDelivery{DedupKey: "wfalert:" + c.RequestID + ":" + string(class),
+			Purpose: PurposeFailed, Variables: map[string]string{"request": c.RequestID},
+			Source: delivery.SourceRef{Kind: "workflow_request", ID: c.RequestID}}, to, by); err != nil {
+			return err
+		}
 	}
 	if unowned {
 		if err := r.audit(ctx, tx, KindNoRecipient, c.RequestID, info); err != nil {

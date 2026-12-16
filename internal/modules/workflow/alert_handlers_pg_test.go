@@ -13,6 +13,8 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
+	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	dbstore "github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -39,6 +41,12 @@ type alertRig struct {
 	fresh bool
 }
 
+type noMail struct{}
+
+func (noMail) EnqueueEach(context.Context, dbstore.Tx, delivery.NewDelivery, []string, authority.Chain) error {
+	return nil
+}
+
 // newAlertRig is the read rig with the alert ports wired; alice may read the whole directory, and alice,
 // bob and eve (no party) each have an alert on alice's Request.
 func newAlertRig(t *testing.T, s *storetest.Server) *alertRig {
@@ -53,6 +61,7 @@ func newAlertRig(t *testing.T, s *storetest.Server) *alertRig {
 		t.Fatal(err)
 	}
 	h := &Handlers{DB: r.db, Authz: fakeAuthz{}, Audit: r.log, Scopes: wideFor(alice),
+		AlertNotice: alerts.Notice{Mail: alerts.Mail{Deliveries: noMail{}}, Holders: rbac.Owners{}, AdminPermission: string(AdminPermission)},
 		FreshStepUp: func(context.Context, tenant.ID, string) (bool, error) { return r.fresh, nil }}
 	p := ports{tenant: r.a.String()}
 	r.srv, err = apihost.Build(doc, []apihost.TagHandlers{api.Bind(h)}, pol, apitest.Catalogue(doc),
@@ -184,14 +193,15 @@ func TestAlertSettingsStepUpAndAudit(t *testing.T) {
 			w := send(r.srv, user, "PUT", "/workflow/alert-settings", body)
 			return w.Code, w.Body.String()
 		}
-		const off, on = `{"alertsEnabled":false,"notifyAdmins":true}`, `{"alertsEnabled":true,"notifyAdmins":true}`
+		const off, on = `{"alertsEnabled":false,"notifyAdmins":true,"emailEnabled":true}`, `{"alertsEnabled":true,"notifyAdmins":true,"emailEnabled":true}`
 		if code, body := put(alice, off); code != 403 {
 			t.Errorf("not an admin: %d %s", code, body)
 		}
 		if w := r.get(alice, "/workflow/alert-settings"); w.Code != 403 {
 			t.Errorf("not an admin reads: %d %s", w.Code, w.Body)
 		}
-		for _, body := range []string{off, `{"alertsEnabled":true,"notifyAdmins":false}`} {
+		for _, body := range []string{off, `{"alertsEnabled":true,"notifyAdmins":false,"emailEnabled":true}`,
+			`{"alertsEnabled":true,"notifyAdmins":true,"emailEnabled":false}`} {
 			if code, got := put(admin, body); code != 403 || !strings.Contains(got, "step_up_required") {
 				t.Errorf("stale reduction %s: %d %s", body, code, got)
 			}
@@ -213,7 +223,7 @@ func TestAlertSettingsStepUpAndAudit(t *testing.T) {
 		if len(r.log.events) != 2 || r.log.events[0].Kind != alerts.KindSettingsChanged {
 			t.Errorf("events: %+v", r.log.events)
 		}
-		if code, got := put(admin, `{"alertsEnabled":true,"notifyAdmins":true,"emailEnabled":true}`); code != 400 {
+		if code, got := put(admin, `{"alertsEnabled":true,"notifyAdmins":true,"emailEnabled":true,"other":true}`); code != 400 {
 			t.Errorf("unknown member: %d %s", code, got)
 		}
 	})

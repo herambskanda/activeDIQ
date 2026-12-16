@@ -97,7 +97,7 @@ func alertSettings(ctx context.Context, tx dbstore.Tx, tid tenant.ID) (api.Workf
 	if err != nil {
 		return out, err
 	}
-	out.AlertsEnabled, out.NotifyAdmins = s.AlertsEnabled, s.NotifyAdmins
+	out.AlertsEnabled, out.NotifyAdmins, out.EmailEnabled = s.AlertsEnabled, s.NotifyAdmins, s.EmailEnabled
 	by, at, err := alerts.LastChange(ctx, tx, tid.String())
 	if err != nil || at == nil {
 		return out, err
@@ -148,10 +148,10 @@ func (h *Handlers) SetWorkflowAlertSettings(ctx context.Context, in api.SetWorkf
 			return nil, h.fail("check step-up", err)
 		}
 	}
-	next := alerts.Settings{AlertsEnabled: in.Body.AlertsEnabled, NotifyAdmins: in.Body.NotifyAdmins}
+	next := alerts.Settings{AlertsEnabled: in.Body.AlertsEnabled, NotifyAdmins: in.Body.NotifyAdmins, EmailEnabled: in.Body.EmailEnabled}
 	var out api.WorkflowAlertSettings
 	err = h.read(ctx, tid, "set alert settings", func(ctx context.Context, tx dbstore.Tx) error {
-		err := alerts.SetSettings(ctx, tx, h.Audit, rand.Text(), tid.String(), v.Principal, next, fresh)
+		err := alerts.SetSettings(ctx, tx, h.Audit, h.AlertNotice, rand.Text(), tid.String(), v.Principal, next, fresh)
 		if errors.Is(err, alerts.ErrStepUp) {
 			return coded(apitypes.Forbidden("telling fewer people needs a fresh step-up"), apitypes.InBody, "", "step_up_required")
 		}

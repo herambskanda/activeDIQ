@@ -644,9 +644,10 @@ paths:
       operationId: setWorkflowAlertSettings
       summary: Change the failed-change alert settings
       description: >-
-        A direct audited settings write. A change that tells fewer people (alertsEnabled or notifyAdmins turned off) needs a fresh step-up,
+        A direct audited settings write. A change that tells fewer people (alertsEnabled, notifyAdmins or emailEnabled turned off) needs a fresh step-up,
         else 403 with errors[].code step_up_required and nothing written; a change that tells more needs none. An unchanged value is 200 with
-        no write and no event. Audit: workflow.alert_settings.changed (before and after). Needs workflow.admin (control-plane). Session
+        no write and no event. A change that tells fewer people also mails the other tenant-owners and workflow.admin holders when mail is
+        configured; emailEnabled does not switch that notice off. Audit: workflow.alert_settings.changed (before and after). Needs workflow.admin (control-plane). Session
         principals only. While approval workflows are off: 404 feature_disabled.
       x-permission: workflow.admin
       x-activediq-stability: preview
@@ -967,11 +968,13 @@ components:
           maximum: 9007199254740991
     WorkflowAlertSettings:
       type: object
-      required: [alertsEnabled, notifyAdmins]
+      required: [alertsEnabled, notifyAdmins, emailEnabled]
       properties:
         alertsEnabled:
           type: boolean
         notifyAdmins:
+          type: boolean
+        emailEnabled:
           type: boolean
         lastChange:
           $ref: modules/workflow.yaml#/components/schemas/WorkflowAlertSettingsChange
@@ -991,12 +994,14 @@ components:
           maxLength: 256
     SetWorkflowAlertSettingsRequest:
       type: object
-      required: [alertsEnabled, notifyAdmins]
+      required: [alertsEnabled, notifyAdmins, emailEnabled]
       additionalProperties: false
       properties:
         alertsEnabled:
           type: boolean
         notifyAdmins:
+          type: boolean
+        emailEnabled:
           type: boolean
     RequestCounts:
       type: object

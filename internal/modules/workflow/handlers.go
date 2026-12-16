@@ -42,6 +42,8 @@ type Handlers struct {
 	// Scopes yields the viewer's directory read scope for the container of a create; nil names no container.
 	Scopes rbac.ReadScopeProducer
 	Audit  audit.Sink // nil refuses the alert writes
+	// AlertNotice mails the other admins when alerting is reduced; unwired, a reduction fails.
+	AlertNotice alerts.Notice
 	// FreshStepUp says whether the session's step-up is fresh; nil is never fresh.
 	FreshStepUp func(ctx context.Context, t tenant.ID, sessionID string) (bool, error)
 }
