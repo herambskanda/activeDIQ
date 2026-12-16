@@ -48,14 +48,7 @@ func (m *Module) Register(r *module.Registrar) error {
 			return err
 		}
 	}
-	h := &Handlers{DB: m.deps.DB, Authz: m.deps.Authz}
-	if m.deps.ReadScopes != nil {
-		h.Scopes = m.deps.ReadScopes
-	}
-	h.Audit = m.deps.Audit
-	if m.deps.StepUp != nil {
-		h.FreshStepUp = m.deps.StepUp.FreshSession
-	}
+	h := m.handlers()
 	var mail alerts.Mail
 	if m.deps.Audit != nil {
 		deliveries, err := delivery.New(m.deps.Audit)
@@ -78,6 +71,18 @@ func (m *Module) Register(r *module.Registrar) error {
 		return err
 	}
 	return m.registerCloser(r, mail)
+}
+
+// handlers wires the API handlers to the ports the module was given; Register adds the alert notice.
+func (m *Module) handlers() *Handlers {
+	h := &Handlers{DB: m.deps.DB, Authz: m.deps.Authz, Audit: m.deps.Audit}
+	if m.deps.ReadScopes != nil {
+		h.Scopes = m.deps.ReadScopes
+	}
+	if m.deps.StepUp != nil {
+		h.FreshStepUp = m.deps.StepUp.FreshSession
+	}
+	return h
 }
 
 // registerCloser contributes the Request completion consumer (K7). Without a runner no Operation can

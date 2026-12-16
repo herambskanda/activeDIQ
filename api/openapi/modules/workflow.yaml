@@ -719,6 +719,8 @@ paths:
           $ref: shared/problems.yaml#/components/responses/Validation
         "401":
           $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
         "404":
           $ref: shared/problems.yaml#/components/responses/NotFound
         "422":

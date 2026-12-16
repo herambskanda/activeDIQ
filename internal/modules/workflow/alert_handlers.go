@@ -39,13 +39,19 @@ func (h *Handlers) tenantWideRead(ctx context.Context, tx dbstore.Tx, tid tenant
 // requestAlert is the viewer's own alert on a Request, or alerts.ErrNoAlert. The caller has applied the
 // party guard.
 func (h *Handlers) requestAlert(ctx context.Context, tx dbstore.Tx, tid tenant.ID, v requests.Viewer, requestID string) (*api.RequestAlert, error) {
+	a, withheld, err := alerts.ForRequest(ctx, tx, v, requestID, false)
+	if err != nil {
+		return nil, err
+	}
+	// The read scope is asked for only when there is an alert with something to disclose.
 	wide, err := h.tenantWideRead(ctx, tx, tid, v.Principal)
 	if err != nil {
 		return nil, err
 	}
-	a, withheld, err := alerts.ForRequest(ctx, tx, v, requestID, wide)
-	if err != nil {
-		return nil, err
+	if wide {
+		if a, withheld, err = alerts.ForRequest(ctx, tx, v, requestID, true); err != nil {
+			return nil, err
+		}
 	}
 	out := &api.RequestAlert{Class: api.RequestAlertClass(a.Class), RaisedAt: apitypes.NewTimestamp(a.RaisedAt),
 		Acknowledged: a.AcknowledgedAt != nil}
