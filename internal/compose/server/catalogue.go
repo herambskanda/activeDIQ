@@ -23,8 +23,7 @@ func kernelPermissions() []string {
 	// internal/modules/uiprefs and grants it to every built-in role; delete it here in that change.
 	// BitLockerKeyRead gates the BitLocker key-ID search kind (ADR-0011 rule 9). No built-in role holds it: it
 	// is granted by name, so directory.read never admits a key ID.
-	// rbac.WorkflowDefine is in no built-in role. The workflow module registers it (S1); delete it here in that change.
-	set := []string{syslog.ManagePermission, syslog.ReadPermission, auditread.Permission, "uiprefs.self", searchkey.BitLockerKeyRead, string(rbac.WorkflowDefine)}
+	set := []string{syslog.ManagePermission, syslog.ReadPermission, auditread.Permission, "uiprefs.self", searchkey.BitLockerKeyRead}
 	for _, r := range rbac.BuiltInRoles() {
 		for _, p := range r.Permissions {
 			set = append(set, string(p))
