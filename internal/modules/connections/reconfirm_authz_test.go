@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/directory/attr/secretattr"
-	"github.com/skenzeriq/activediq/internal/directory/client"
+	dirclient "github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/modules/connections"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
@@ -34,8 +34,8 @@ func (ownerOnly) SubjectAssignments(context.Context, tenant.ID, rbac.Subjects, t
 // noObject is the connector's answer for a GUID the directory does not hold, as a correlation ID is.
 type noObject struct{}
 
-func (noObject) Object(context.Context, authority.Pins, authority.TargetRef, string, bool) (client.ObjectRead, error) {
-	return client.ObjectRead{}, nil
+func (noObject) Object(context.Context, authority.Pins, authority.TargetRef, string, bool) (dirclient.ObjectRead, error) {
+	return dirclient.ObjectRead{}, nil
 }
 
 // The re-confirmation with the authoriser and the facts reader the server runs: a tenant owner is allowed.
@@ -56,7 +56,7 @@ func Test_reconfirm_authorised_for_the_tenant_owner(t *testing.T) {
 			t.Fatal(err)
 		}
 		if e.runner, err = operation.NewRunner(operation.Config{SecretAttr: secretattr.IsStatic, DB: e.db, Audit: e.rec, Registry: reg,
-			Now: time.Now, Authz: az, Facts: client.New(client.WithFacts(client.NewConnectorFacts(noObject{})))}); err != nil {
+			Now: time.Now, Authz: az, Facts: dirclient.New(dirclient.WithFacts(dirclient.NewConnectorFacts(noObject{})))}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := e.run(l.ID, ownerHex, authority.Human, true); err != nil {
