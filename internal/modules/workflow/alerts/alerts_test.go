@@ -80,10 +80,10 @@ func TestFW4AlertBodyTyped(t *testing.T) {
 
 func TestDisclosedWithholdsCounts(t *testing.T) {
 	a := Alert{Counts: Counts{Failed: 3, Total: 20}}
-	if got, withheld := a.Disclosed(false); !withheld || got.Counts != (Counts{}) {
+	if got, withheld := a.disclosed(false); !withheld || got.Counts != (Counts{}) {
 		t.Fatalf("narrow scope: %+v %v", got.Counts, withheld)
 	}
-	if got, withheld := a.Disclosed(true); withheld || got.Counts != a.Counts {
+	if got, withheld := a.disclosed(true); withheld || got.Counts != a.Counts {
 		t.Fatalf("tenant-wide: %+v %v", got.Counts, withheld)
 	}
 }

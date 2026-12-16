@@ -19,7 +19,7 @@ const KindAcknowledged audit.Kind = "workflow.alert.acknowledged"
 // viewer's, never request input; no other row, Request or Operation changes. An already acknowledged alert
 // writes nothing; no alert at all is ErrNoAlert. The caller applies the party guard first.
 func Acknowledge(ctx context.Context, tx store.Tx, sink audit.Sink, eventID string, v requests.Viewer, requestID string) error {
-	a, err := ForRequest(ctx, tx, v, requestID)
+	a, _, err := ForRequest(ctx, tx, v, requestID, false)
 	if err != nil {
 		return err
 	}

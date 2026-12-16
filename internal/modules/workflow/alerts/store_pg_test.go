@@ -112,7 +112,10 @@ func raiseReadAcknowledge(t *testing.T, server *storetest.Server) {
 		t.Fatalf("raised events: %d", log.count(KindRaised))
 	}
 	must(a, func(ctx context.Context, tx dbstore.Tx) error {
-		got, err := ForRequest(ctx, tx, v, request)
+		if narrow, withheld, err := ForRequest(ctx, tx, v, request, false); err != nil || !withheld || narrow.Counts != (Counts{}) {
+			t.Errorf("narrow scope: %+v %v %v", narrow.Counts, withheld, err)
+		}
+		got, _, err := ForRequest(ctx, tx, v, request, true)
 		if err != nil || got.Class != ItemFailed || got.Counts != closed.Items {
 			t.Errorf("alert: %+v %v", got, err)
 		}
@@ -135,7 +138,7 @@ func raiseReadAcknowledge(t *testing.T, server *storetest.Server) {
 	}
 	// The other tenant sees nothing, even with the same ids.
 	must(b, func(ctx context.Context, tx dbstore.Tx) error {
-		if _, err := ForRequest(ctx, tx, requests.Viewer{Tenant: b.String(), Principal: requester, Admin: true}, request); !errors.Is(err, ErrNoAlert) {
+		if _, _, err := ForRequest(ctx, tx, requests.Viewer{Tenant: b.String(), Principal: requester, Admin: true}, request, true); !errors.Is(err, ErrNoAlert) {
 			t.Errorf("second tenant: %v", err)
 		}
 		return nil

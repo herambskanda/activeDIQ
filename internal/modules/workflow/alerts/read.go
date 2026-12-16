@@ -22,10 +22,11 @@ const cols = `f.request_id::text, f.class, f.failed, f.succeeded, f.skipped, f.b
 // ErrNoAlert is a party who has no alert on the Request. A non-party is answered by the party read first.
 var ErrNoAlert = errors.New("workflow alerts: no alert")
 
-// ForRequest returns the viewer's own alert on a Request, or ErrNoAlert.
-func ForRequest(ctx context.Context, tx store.Tx, v requests.Viewer, requestID string) (Alert, error) {
+// ForRequest returns the viewer's own alert on a Request, or ErrNoAlert. tenantWideRead is the viewer's
+// directory read scope; without it the counts are withheld and the second result is true.
+func ForRequest(ctx context.Context, tx store.Tx, v requests.Viewer, requestID string, tenantWideRead bool) (Alert, bool, error) {
 	if !v.Valid() {
-		return Alert{}, requests.ErrInvalidViewer
+		return Alert{}, false, requests.ErrInvalidViewer
 	}
 	var a Alert
 	var class string
@@ -33,13 +34,14 @@ func ForRequest(ctx context.Context, tx store.Tx, v requests.Viewer, requestID s
 		v.Tenant, v.Principal, v.Admin, requestID).Scan(&a.RequestID, &class, &a.Counts.Failed, &a.Counts.Succeeded,
 		&a.Counts.Skipped, &a.Counts.Blocked, &a.Counts.Cancelled, &a.Counts.Total, &a.RaisedAt, &a.AcknowledgedAt)
 	if store.IsNoRows(err) {
-		return Alert{}, ErrNoAlert
+		return Alert{}, false, ErrNoAlert
 	}
 	if err != nil {
-		return Alert{}, fmt.Errorf("workflow alerts: read: %w", err)
+		return Alert{}, false, fmt.Errorf("workflow alerts: read: %w", err)
 	}
 	a.Class = Class(class)
-	return a, nil
+	a, withheld := a.disclosed(tenantWideRead)
+	return a, withheld, nil
 }
 
 // Attention counts the viewer's Requests with an unacknowledged alert (the badge and box).

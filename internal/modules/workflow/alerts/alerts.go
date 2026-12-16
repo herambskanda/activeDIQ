@@ -116,10 +116,10 @@ type Alert struct {
 	AcknowledgedAt *time.Time
 }
 
-// Disclosed is what a viewer is shown: the counts only when the viewer's directory read scope is
+// disclosed is what a viewer is shown: the counts only when the viewer's directory read scope is
 // tenant-wide. Request items are not yet filtered by target scope (ruling c8), and a count of items the
 // viewer may not read is detail they must not get, so any narrower scope sees the class alone.
-func (a Alert) Disclosed(tenantWideRead bool) (Alert, bool) {
+func (a Alert) disclosed(tenantWideRead bool) (Alert, bool) {
 	if !tenantWideRead {
 		a.Counts = Counts{}
 		return a, true
