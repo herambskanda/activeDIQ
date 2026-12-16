@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/skenzeriq/activediq/tools/fitness/internal/boundtest"
 )
@@ -24,6 +25,8 @@ type binding struct {
 	// Nightly bindings run only under -nightly (the large-dataset switch) and are listed pending until
 	// they land.
 	Nightly bool
+	// Timeout is the go test -timeout for the bound test; zero keeps go test's 10 minute default.
+	Timeout time.Duration
 	Landed  bool
 	Owner   string
 }
@@ -45,6 +48,11 @@ const (
 	key = "./internal/platform/searchkey"
 	srv = "./internal/directory/search"
 )
+
+// se6Timeout is SE6's go test -timeout. The 50k run measured about 76 minutes (seed 15 to 28 minutes per
+// version, then the timed classes); 100 minutes leaves about a third of headroom for a slower host, and is
+// still far below a wedged run's cost. go test's 10 minute default killed it before.
+const se6Timeout = 100 * time.Minute
 
 var defaultBindings = []binding{
 	{Check: "SE3", Name: "Test_search_scope_matches_read_oracle", Pkg: inv, Landed: true, Owner: "T-1095",
@@ -82,7 +90,7 @@ var defaultBindings = []binding{
 		What: "the plan-shape checker the SE5 plan tests use fails on a Seq Scan, a Hash or Merge Join onto directory_objects and an index probe without tenant_id (failing self-test fixture)"},
 	{Check: "SE5", Name: "Test_search_fuzzy_reads_only_the_tenants_own_postings", Pkg: inv, Landed: true, Owner: "T-1335", Subtests: pg(),
 		What: "at the default W, rows examined on every search relation, directory_objects included, are exactly equal with tenant B empty, equal to A and ten times A (ADR-0011 rule 16)"},
-	{Check: "SE6", Name: "TestSearchLatency50k", Pkg: "./internal/modules/directory/latency", Nightly: true, Landed: true, Owner: "T-1102",
+	{Check: "SE6", Name: "TestSearchLatency50k", Pkg: "./internal/modules/directory/latency", Nightly: true, Timeout: se6Timeout, Landed: true, Owner: "T-1102",
 		Subtests: []string{"pg16", "pg18"},
 		What:     "universal search answers within rule 14's budget per class, scoped and unscoped, over 50,000 objects on PostgreSQL 16 and 18 (ADR-0011 SE6)"},
 }
@@ -109,7 +117,7 @@ func runBindings(ctx context.Context, root string, bs []binding, nightly bool, r
 		if b.Nightly != nightly {
 			continue // landed, but runs in the other job
 		}
-		tests = append(tests, boundtest.Test{Check: b.Check, What: b.What, Name: b.Name, Pkgs: []string{b.Pkg}, Subtests: b.Subtests})
+		tests = append(tests, boundtest.Test{Check: b.Check, What: b.What, Name: b.Name, Pkgs: []string{b.Pkg}, Subtests: b.Subtests, Timeout: b.Timeout})
 		ran = append(ran, b.Check+" "+b.Name+" ("+b.Pkg+")")
 	}
 	if len(tests) == 0 {
