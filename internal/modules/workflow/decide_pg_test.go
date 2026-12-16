@@ -30,19 +30,29 @@ type fakeKernel struct {
 	resume                 error // what resuming an earlier release answers
 	resumed                int
 	plan                   string // the operation's plan hash now; "" matches any
+	stepUp, fresh          bool   // the operation needs a step-up; the session has one
+	kinds                  []operation.DeciderKind
 }
 
-func (k *fakeKernel) CheckDecider(context.Context, tenant.ID, string, operation.Approval, operation.DeciderKind) error {
+// CheckDecider asks a fresh step-up of an approval only, as the kernel does.
+func (k *fakeKernel) CheckDecider(_ context.Context, _ tenant.ID, _ string, ap operation.Approval, kind operation.DeciderKind) error {
+	if k.check == nil && k.stepUp && kind == operation.DeciderApproval && !ap.FreshStepUp {
+		return operation.ErrStepUpRequired
+	}
 	return k.check
 }
 
-func (k *fakeKernel) CheckDecision(context.Context, tenant.ID, string, operation.Approval, operation.DeciderKind) error {
-	return k.check
+func (k *fakeKernel) CheckDecision(ctx context.Context, t tenant.ID, op string, ap operation.Approval, kind operation.DeciderKind) error {
+	k.kinds = append(k.kinds, kind)
+	return k.CheckDecider(ctx, t, op, ap, kind)
 }
 
 func (k *fakeKernel) ApproveRequest(_ context.Context, _ tenant.ID, _, _, _ string, ds []operation.BasisDecision) (operation.Submission, error) {
 	if k.approve != nil {
 		return operation.Submission{}, k.approve
+	}
+	if k.stepUp && !ds[len(ds)-1].Approval.FreshStepUp {
+		return operation.Submission{}, operation.ErrStepUpRequired
 	}
 	k.released = append(k.released, ds)
 	return operation.Submission{State: cmp.Or(k.after, operation.OpQueued)}, nil
@@ -103,17 +113,23 @@ func stagedRig(t *testing.T, s *storetest.Server, k *fakeKernel, inactive active
 		t.Fatal(err)
 	}
 	h := &Handlers{DB: r.db, Authz: fakeAuthz{}, Kernel: k, Status: inactive,
+		FreshStepUp: func(context.Context, tenant.ID, string) (bool, error) { return k.fresh, nil },
 		Pinned: func(context.Context, dbstore.Tx, string, string, int) (definitions.Published, error) {
 			var def definitions.Published
 			def.Stages = stages
 			return def, nil
 		}}
-	p := ports{tenant: r.a.String()}
-	srv, err := apihost.Build(doc, []apihost.TagHandlers{api.Bind(h)}, pol, apitest.Catalogue(doc),
-		apihost.Ports{Authn: p, Authz: p, Limits: p, StepUp: p})
-	if err != nil {
-		t.Fatal(err)
+	build := func(tid tenant.ID) *apihost.Server {
+		p := ports{tenant: tid.String()}
+		srv, err := apihost.Build(doc, []apihost.TagHandlers{api.Bind(h)}, pol, apitest.Catalogue(doc),
+			apihost.Ports{Authn: p, Authz: p, Limits: p, StepUp: p})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return srv
 	}
+	srv := build(r.a)
+	r.srvB = build(r.b) // tenant b decides too
 	var first []string
 	for _, a := range stages[0].Assignees {
 		first = append(first, a.ID)
@@ -360,6 +376,68 @@ func TestRejectRefusesAPlanMadeSince(t *testing.T) {
 		}
 		if got := r.stateOf(id); got != "in_approval 0" {
 			t.Errorf("state %q", got)
+		}
+	})
+}
+
+func TestReviewNeedsNoStepUpAndApprovalDoes(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		k := &fakeKernel{stepUp: true}
+		review := approvalStage(definitions.QuorumAny, bob)
+		review.Kind = definitions.StageReview
+		r, srv, id := stagedRig(t, s, k, nil, review, approvalStage(definitions.QuorumAny, carol))
+		r.exec(r.a, `UPDATE public.workflow_requests SET state = 'in_review' WHERE id = $1::uuid`, id)
+		if code, body := decide(srv, bob, id, "approve", approveBody); code != 200 {
+			t.Fatalf("review: %d %s", code, body)
+		}
+		if code, body := decide(srv, carol, id, "approve", approveBody); code != 403 || !strings.Contains(body, "step_up_required") {
+			t.Errorf("approve without step-up: %d %s", code, body)
+		}
+		if got := r.stateOf(id); got != "in_approval 1" || len(k.released) != 0 {
+			t.Errorf("state %q, released %d", got, len(k.released))
+		}
+		k.fresh = true
+		if code, body := decide(srv, carol, id, "approve", approveBody); code != 200 {
+			t.Errorf("approve: %d %s", code, body)
+		}
+		want := []operation.DeciderKind{operation.DeciderReview, operation.DeciderApproval, operation.DeciderApproval}
+		if got := r.stateOf(id); got != "approved 2" || !slices.Equal(k.kinds, want) {
+			t.Errorf("state %q, kinds %v", got, k.kinds)
+		}
+	})
+}
+
+func TestAnotherTenantDecidesNothing(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		k := &fakeKernel{}
+		r, _, id := decideRig(t, s, k, nil, definitions.QuorumAny, bob)
+		if code, body := decide(r.srvB, bob, id, "approve", approveBody); code != 404 {
+			t.Errorf("approve: %d %s", code, body)
+		}
+		if code, body := decide(r.srvB, bob, id, "reject", `{"planHash":"`+planHash+`","reason":"no"}`); code != 404 {
+			t.Errorf("reject: %d %s", code, body)
+		}
+		if got := r.stateOf(id); got != "in_approval 0" || len(k.released) != 0 || k.rejected != 0 {
+			t.Errorf("state %q, released %d, rejected %d", got, len(k.released), k.rejected)
+		}
+	})
+}
+
+func TestADisabledApproverDoesNotRelease(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		k := &fakeKernel{}
+		r, srv, id := decideRig(t, s, k, activeExcept{bob}, definitions.QuorumAny, bob, carol)
+		if code, body := decide(srv, bob, id, "approve", approveBody); code != 200 {
+			t.Errorf("disabled: %d %s", code, body)
+		}
+		if got := r.stateOf(id); got != "in_approval 1" || len(k.released) != 0 {
+			t.Fatalf("state %q, released %d", got, len(k.released))
+		}
+		if code, body := decide(srv, carol, id, "approve", approveBody); code != 200 {
+			t.Errorf("active: %d %s", code, body)
+		}
+		if len(k.released) != 1 || len(k.released[0]) != 1 || string(k.released[0][0].Approval.Principal.ID) != carol {
+			t.Errorf("released %+v", k.released)
 		}
 	})
 }
