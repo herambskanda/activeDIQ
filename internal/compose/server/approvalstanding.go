@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/skenzeriq/activediq/internal/modules/workflow/approvers"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
+	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
@@ -16,7 +16,9 @@ var errApproverGone = errors.New("server: an approver's account is no longer act
 // approvalStanding serves operation.Standing: the kernel's approver, and for a workflow Request every
 // recorded approve decision on the plan, must be an active console account now.
 type approvalStanding struct {
-	status   approvers.AccountStatus
+	status rbac.OwnerStatus
+	// deciders is bound with the gate after the modules boot; until then a request's approval cannot be
+	// shown to stand.
 	deciders func(ctx context.Context, tx store.Tx, tenant, request, operation, planHash string) ([]string, error)
 }
 
@@ -27,6 +29,9 @@ func (a approvalStanding) Standing(ctx context.Context, tx store.Tx, t tenant.ID
 	}
 	who := []string{c.ApprovedBy}
 	if c.RequestRef != "" {
+		if a.deciders == nil {
+			return fmt.Errorf("%w: no approval gate reads the request", operation.ErrStandingUnavailable)
+		}
 		decided, err := a.deciders(ctx, tx, t.String(), c.RequestRef, c.Operation, c.PlanHash)
 		if err != nil {
 			return fmt.Errorf("%w: %w", operation.ErrStandingUnavailable, err)
@@ -36,12 +41,14 @@ func (a approvalStanding) Standing(ctx context.Context, tx store.Tx, t tenant.ID
 		}
 		who = append(who, decided...)
 	}
-	counted, err := approvers.Counted(ctx, a.status, tx, t, who)
-	if err != nil {
-		return fmt.Errorf("%w: %w", operation.ErrStandingUnavailable, err)
-	}
-	if len(counted) != len(who) {
-		return errApproverGone
+	for _, id := range who {
+		active, err := a.status.Active(ctx, tx, t, id)
+		if err != nil {
+			return fmt.Errorf("%w: %w", operation.ErrStandingUnavailable, err)
+		}
+		if !active {
+			return errApproverGone
+		}
 	}
 	return nil
 }

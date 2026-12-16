@@ -20,6 +20,14 @@ func (a activeAccounts) Active(_ context.Context, _ store.Tx, _ tenant.ID, accou
 	return a[account], nil
 }
 
+func TestApprovalStandingWithoutAGate(t *testing.T) {
+	s := approvalStanding{status: activeAccounts{"bob": true}}
+	err := s.Standing(context.Background(), nil, tenant.ID{}, operation.StandingClaim{ApprovedBy: "bob", RequestRef: "req"})
+	if !errors.Is(err, operation.ErrStandingUnavailable) {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestApprovalStanding(t *testing.T) {
 	active := activeAccounts{"ann": true, "bob": true}
 	kernel := func(by string) operation.StandingClaim {

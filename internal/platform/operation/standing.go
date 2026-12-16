@@ -26,6 +26,12 @@ type Standing interface {
 	Standing(ctx context.Context, tx store.Tx, t tenant.ID, c StandingClaim) error
 }
 
+// RequestDeciders is an optional Gate port for Standing: everyone who recorded an approval of the plan
+// on the request that holds the operation.
+type RequestDeciders interface {
+	ApproveDeciders(ctx context.Context, tx store.Tx, tenant, request, operation, planHash string) ([]string, error)
+}
+
 // ErrApprovalLapsed is returned when an approval no longer counts, or cannot be shown to.
 var ErrApprovalLapsed = errors.New("operation: the approval no longer stands")
 

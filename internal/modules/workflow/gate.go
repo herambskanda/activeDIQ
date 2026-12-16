@@ -90,9 +90,10 @@ func (g *Gate) take(key string) (routedDef, bool) {
 }
 
 var (
-	_ operation.Gate          = (*Gate)(nil)
-	_ operation.HoldObserver  = (*Gate)(nil)
-	_ operation.SpentObserver = (*Gate)(nil)
+	_ operation.Gate            = (*Gate)(nil)
+	_ operation.HoldObserver    = (*Gate)(nil)
+	_ operation.SpentObserver   = (*Gate)(nil)
+	_ operation.RequestDeciders = (*Gate)(nil)
 )
 
 // NewGate builds the gate over the module's database.
@@ -257,6 +258,11 @@ func (g *Gate) OnHeld(ctx context.Context, tx dbstore.Tx, op operation.HeldOpera
 		return err
 	}
 	return store.MoveTo(ctx, tx, tid, store.Move{ID: ref, Version: 1, To: state, Stage: firstStage})
+}
+
+// ApproveDeciders implements operation.RequestDeciders.
+func (*Gate) ApproveDeciders(ctx context.Context, tx dbstore.Tx, tenant, request, operation, planHash string) ([]string, error) {
+	return store.ApproveDeciders(ctx, tx, tenant, request, operation, planHash)
 }
 
 // OnSpent implements operation.SpentObserver.

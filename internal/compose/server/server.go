@@ -193,7 +193,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return fmt.Errorf("server: boot modules: %w", err)
 	}
-	ok.Runner.BindGate(contrib.ApprovalGate())
+	ok.bindGate(contrib.ApprovalGate())
 	if err := bindActions(reg, contrib); err != nil {
 		return err
 	}

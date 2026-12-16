@@ -746,7 +746,8 @@ func (r *Runner) route(ctx context.Context, t tenant.ID, opID string) (Submissio
 			return ErrConflict
 		}
 		ev := func(kind audit.Kind, out audit.Outcome, reason string, dt ...any) audit.Event {
-			return audit.Event{ID: "op-" + opID + "-" + string(kind) + "-" + cur.PlanHash[:12], Kind: kind, Actor: cur.Chain,
+			// The revision is in the id: a re-plan that holds again with the same hash is a second event.
+			return audit.Event{ID: fmt.Sprintf("op-%s-%s-%s-r%d", opID, kind, cur.PlanHash[:12], cur.Revision), Kind: kind, Actor: cur.Chain,
 				Key: step.Key{Operation: step.OperationID(opID)}, Outcome: out, Reason: reason, PlanHash: cur.PlanHash, Details: detail(dt...)}
 		}
 		switch {

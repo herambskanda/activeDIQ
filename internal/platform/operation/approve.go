@@ -215,7 +215,8 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, string(ap.Princ
 			return err
 		}
 		sub.State = OpApproved
-		return r.emit(ctx, tx, audit.Event{ID: "op-" + opID + "-approved-" + planHash[:12], Kind: KindOperationApproved,
+		// Per revision: an approval spent by a re-plan with the same hash is followed by another.
+		return r.emit(ctx, tx, audit.Event{ID: fmt.Sprintf("op-%s-approved-%s-r%d", opID, planHash[:12], cur.Revision), Kind: KindOperationApproved,
 			Actor: authority.Chain{Requester: ap.Principal}, Key: step.Key{Operation: step.OperationID(opID)},
 			Outcome: audit.Success, PlanHash: planHash, Details: detail("hold_reason", string(cur.Hold), "initiator", string(cur.Chain.Requester.ID))})
 	})

@@ -199,9 +199,19 @@ func consumer(t *testing.T, server *storetest.Server) {
 	run()
 	check := func() {
 		t.Helper()
-		if s, o, why, n, a := row(req); s != "closed" || o != "failed" || why != "plan_failed" || n != 1 || a != 1 {
+		// FR-34: the requester and the approver are each told, once.
+		if s, o, why, n, a := row(req); s != "closed" || o != "failed" || why != "plan_failed" || n != 1 || a != 2 {
 			t.Fatalf("closed = %s %s %q, %d outcomes, %d alerts", s, o, why, n, a)
 		}
+		must(func(ctx context.Context, tx dbstore.Tx) error {
+			var both int
+			err := tx.QueryRow(ctx, `SELECT count(DISTINCT recipient_account_id) FROM public.workflow_failure_alerts
+  WHERE request_id = $1::uuid AND recipient_account_id::text = ANY($2::text[])`, req, []string{requester, approver}).Scan(&both)
+			if err == nil && both != 2 {
+				t.Fatalf("recipients: %d of requester and approver", both)
+			}
+			return err
+		})
 		if log.count(KindClosed) != 1 || log.count(alerts.KindRaised) != 1 {
 			t.Fatalf("closed events %d, raised %d", log.count(KindClosed), log.count(alerts.KindRaised))
 		}

@@ -1387,6 +1387,8 @@
       "column": "public.inventory_operation_effects.attributes",
       "value": "{description}",
       "reason": "CHECK: attributes is a non-empty array of attribute names; the probe row carries one."
-    }
+    },
+    {"column": "public.workflow_failure_alerts.class", "value": "run_failed", "reason": "CHECK: class is a closed set; the probe row is a failed run."},
+    {"column": "public.workflow_request_outcomes.phase", "value": "started", "reason": "CHECK: phase is started or terminal; the probe row is a start."}
   ]
 }

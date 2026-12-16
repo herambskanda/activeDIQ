@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/modules/workflow/alerts"
@@ -44,6 +45,9 @@ const (
 	stallAfter = 5
 	codeFailed = "close_failed"
 )
+
+// storedDefinition matches the id of a definition in the store; other ids are built in.
+var storedDefinition = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 var by = authority.Chain{Requester: authority.Principal{ID: "workflow-request-close", Kind: authority.System}}
 
@@ -300,7 +304,7 @@ func (c *Consumer) apply(ctx context.Context, tx store.Tx, t tenant.ID, cand can
 // not stored (a built-in one resolved from config) has one stage, the Request's own.
 func approved(ctx context.Context, tx store.Tx, t tenant.ID, request, definition string, version, stage int) (bool, error) {
 	final := stage
-	if _, err := tenant.Parse(definition); err == nil {
+	if storedDefinition.MatchString(definition) {
 		d, err := defstore.Pinned(ctx, tx, t.String(), definition, version)
 		switch {
 		case errors.Is(err, defstore.ErrNotFound):
