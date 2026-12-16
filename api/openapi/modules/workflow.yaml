@@ -15,7 +15,7 @@
 # Step-up for a decision is the authenticator code (TOTP), not a password (user, 2026-12-14). It is checked by the kernel on an
 # Irreversible or StepUp plan when the session's multi-factor time is stale; the answer is 403 with errors[].code step_up_required.
 #
-# Not here (later slices, same file): the other definition operations (S2), passRequestReview, runRequest and reassignRequestStage (S3).
+# Not here (later slices, same file): preview, archive, assignee resolution and manager admission of definitions (S2), passRequestReview, runRequest and reassignRequestStage (S3).
 paths:
   /workflow/settings:
     get:
@@ -117,6 +117,308 @@ paths:
           $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
         "415":
           $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+  /workflow/definitions:
+    get:
+      tags: [workflow]
+      operationId: listWorkflowDefinitions
+      summary: List workflow definitions
+      description: >-
+        One row per definition, whether it is a draft, published or only archived, by order then id, cursor paging, at most 50 rows a page. While approval workflows are off: 404 feature_disabled. Session principals only.
+      x-permission: workflow.define
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-116]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: shared/paging.yaml#/components/parameters/PageCursor
+        - $ref: modules/workflow.yaml#/components/parameters/RequestPageLimit
+      responses:
+        "200":
+          description: One page of definitions
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionPage
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+    post:
+      tags: [workflow]
+      operationId: createWorkflowDefinitionDraft
+      summary: Create a workflow definition draft
+      description: >-
+        Stores a new draft as the Action workflow.definition.create (permission check, diff, audit workflow.definition.created). With definitionId it starts the draft of the next version of that definition (409 when it already has a draft); published versions never change. A draft may be incomplete; publishing checks it. Needs workflow.define (control-plane). While approval workflows are off: 404 feature_disabled. Session principals only.
+      x-permission: workflow.define
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 65536
+      x-activediq-parity: [ADM-116]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: modules/workflow.yaml#/components/parameters/WorkflowIdempotencyKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionDraftCreate
+            examples:
+              managerApproves:
+                summary: A manager approves new group members
+                value:
+                  definition:
+                    name: Manager approves
+                    order: 10
+                    appliesTo:
+                      actions: [ad.group.addMember]
+                    stages:
+                      - kind: approval
+                        assignees:
+                          - kind: manager_of_target
+                        fallback:
+                          - kind: role
+                            id: tenant-owner
+                        quorum: all
+                    expireAfterSeconds: 1209600
+      responses:
+        "201":
+          description: The draft
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+                maxLength: 256
+            ETag:
+              required: true
+              description: The revision of the draft, or "0" when the definition has none.
+              schema:
+                type: string
+                maxLength: 32
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionDetail
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "415":
+          $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "422":
+          $ref: shared/problems.yaml#/components/responses/IdempotencyKeyReuse
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+  /workflow/definitions/{definitionId}:
+    get:
+      tags: [workflow]
+      operationId: getWorkflowDefinition
+      summary: Read a workflow definition
+      description: >-
+        The draft, if any, and the published version, if any. The ETag is the draft revision. While approval workflows are off: 404 feature_disabled. Session principals only.
+      x-permission: workflow.define
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-116]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - name: definitionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The definition
+          headers:
+            ETag:
+              required: true
+              description: The revision of the draft, or "0" when the definition has none.
+              schema:
+                type: string
+                maxLength: 32
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionDetail
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+  /workflow/definitions/{definitionId}/draft:
+    put:
+      tags: [workflow]
+      operationId: updateWorkflowDefinitionDraft
+      summary: Replace a workflow definition draft
+      description: >-
+        Replaces the draft read at the If-Match revision, as the Action workflow.definition.update (permission check, before and after diff, audit workflow.definition.updated). Published versions are not touched. Needs workflow.define (control-plane). While approval workflows are off: 404 feature_disabled. Session principals only.
+      x-permission: workflow.define
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 65536
+      x-activediq-parity: [ADM-116]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - name: definitionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: If-Match
+          in: header
+          required: true
+          description: The ETag of the draft being changed. A stale value answers precondition-failed.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 32
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionDraftUpdate
+            examples:
+              managerApproves:
+                summary: A manager approves new group members
+                value:
+                  definition:
+                    name: Manager approves
+                    order: 10
+                    appliesTo:
+                      actions: [ad.group.addMember]
+                    stages:
+                      - kind: approval
+                        assignees:
+                          - kind: manager_of_target
+                        fallback:
+                          - kind: role
+                            id: tenant-owner
+                        quorum: all
+                    expireAfterSeconds: 1209600
+      responses:
+        "200":
+          description: The definition after the change
+          headers:
+            ETag:
+              required: true
+              description: The revision of the draft, or "0" when the definition has none.
+              schema:
+                type: string
+                maxLength: 32
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionDetail
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "412":
+          $ref: shared/problems.yaml#/components/responses/PreconditionFailed
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "415":
+          $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "428":
+          $ref: shared/problems.yaml#/components/responses/PreconditionRequired
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+    delete:
+      tags: [workflow]
+      operationId: deleteWorkflowDefinitionDraft
+      summary: Delete a workflow definition draft
+      description: >-
+        Deletes the draft read at the If-Match revision, as the Action workflow.definition.delete (permission check, diff, audit workflow.definition.deleted). Only a draft can be deleted; published and archived versions stay. Needs workflow.define (control-plane). While approval workflows are off: 404 feature_disabled. Session principals only.
+      x-permission: workflow.define
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+      x-activediq-parity: [ADM-116]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - name: definitionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: If-Match
+          in: header
+          required: true
+          description: The ETag of the draft being changed. A stale value answers precondition-failed.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 32
+      responses:
+        "204":
+          description: The draft is deleted
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "412":
+          $ref: shared/problems.yaml#/components/responses/PreconditionFailed
+        "428":
+          $ref: shared/problems.yaml#/components/responses/PreconditionRequired
         "429":
           $ref: shared/problems.yaml#/components/responses/RateLimited
         "500":
@@ -906,6 +1208,270 @@ components:
           format: int64
           minimum: 0
           maximum: 9007199254740991
+    WorkflowAssignee:
+      type: object
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum: [account, role, group, manager_of_target, manager_of_requester]
+        id:
+          type: string
+          maxLength: 200
+        connection:
+          type: string
+          maxLength: 200
+    WorkflowStage:
+      type: object
+      required: [kind, assignees, quorum]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum: [review, approval, execute]
+        assignees:
+          type: array
+          maxItems: 50
+          items:
+            $ref: modules/workflow.yaml#/components/schemas/WorkflowAssignee
+        fallback:
+          type: array
+          maxItems: 50
+          items:
+            $ref: modules/workflow.yaml#/components/schemas/WorkflowAssignee
+        quorum:
+          type: string
+          enum: [any, all]
+    WorkflowScope:
+      type: object
+      required: [kind, connection]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum: [ou, group, connection]
+        connection:
+          type: string
+          maxLength: 200
+        object:
+          type: string
+          maxLength: 200
+    WorkflowAppliesTo:
+      description: An empty or absent criterion means any.
+      type: object
+      additionalProperties: false
+      properties:
+        actions:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+        scopes:
+          type: array
+          maxItems: 50
+          items:
+            $ref: modules/workflow.yaml#/components/schemas/WorkflowScope
+        requesterRoles:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+        requesterGroups:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+        origins:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+        holdReasons:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+        minItems:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 20000
+    WorkflowDefinitionBody:
+      type: object
+      required: [name, order, appliesTo, stages, expireAfterSeconds]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+        order:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1000000
+        appliesTo:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowAppliesTo
+        stages:
+          type: array
+          maxItems: 11
+          items:
+            $ref: modules/workflow.yaml#/components/schemas/WorkflowStage
+        expireAfterSeconds:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+    WorkflowDefinitionDraftCreate:
+      type: object
+      required: [definition]
+      additionalProperties: false
+      properties:
+        definitionId:
+          type: string
+          format: uuid
+        definition:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionBody
+    WorkflowDefinitionDraftUpdate:
+      type: object
+      required: [definition]
+      additionalProperties: false
+      properties:
+        definition:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionBody
+    WorkflowDefinitionCreateInput:
+      description: The input of the Action workflow.definition.create.
+      type: object
+      required: [definitionId, nextVersion, definition]
+      additionalProperties: false
+      properties:
+        definitionId:
+          type: string
+          format: uuid
+        nextVersion:
+          type: boolean
+        definition:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionBody
+    WorkflowDefinitionUpdateInput:
+      description: The input of the Action workflow.definition.update.
+      type: object
+      required: [definitionId, revision, definition]
+      additionalProperties: false
+      properties:
+        definitionId:
+          type: string
+          format: uuid
+        revision:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+        definition:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionBody
+    WorkflowDefinitionDeleteInput:
+      description: The input of the Action workflow.definition.delete.
+      type: object
+      required: [definitionId, revision]
+      additionalProperties: false
+      properties:
+        definitionId:
+          type: string
+          format: uuid
+        revision:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+    WorkflowDefinitionDraftState:
+      type: object
+      required: [revision, definition]
+      additionalProperties: false
+      properties:
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+        definition:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionBody
+    WorkflowDefinitionVersionState:
+      type: object
+      required: [version, releasesHolds, definition]
+      additionalProperties: false
+      properties:
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+        releasesHolds:
+          type: boolean
+        definition:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionBody
+    WorkflowDefinitionDetail:
+      type: object
+      required: [definitionId]
+      additionalProperties: false
+      properties:
+        definitionId:
+          type: string
+          format: uuid
+        draft:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionDraftState
+        published:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionVersionState
+    WorkflowDefinitionSummary:
+      type: object
+      required: [definitionId, name, order, hasDraft, latestVersion]
+      additionalProperties: false
+      properties:
+        definitionId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          maxLength: 200
+        order:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+        hasDraft:
+          type: boolean
+        publishedVersion:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+        latestVersion:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+    WorkflowDefinitionPage:
+      type: object
+      required: [items, nextCursor]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionSummary
+        nextCursor:
+          type: [string, "null"]
+          maxLength: 1024
     RequestStateQuery:
       description: >-
         A state to filter by. Closed, so an unknown value is a 400. running is no Request state: it matches approved, awaiting_run and
