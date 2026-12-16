@@ -50,16 +50,23 @@ func (g switchGate) FreshSession(ctx context.Context, a settings.Actor) error {
 }
 
 // expireRequest is the drain's way into the kernel (K5). The Request id is the operation's
-// request_ref; a mismatch is refused by the kernel and rolls the whole switch-off back.
+// request_ref; a mismatch is refused by the kernel and rolls the whole switch-off back. The kernel
+// rejects the Operation and tells no one, so the Request is moved to rejected here, in the same
+// transaction. A refused expiry (ErrExpireNotAwait: already queued) leaves the Request as it is.
 func (h *Handlers) expireRequest(tid tenant.ID) store.ExpireFunc {
 	return func(ctx context.Context, tx dbstore.Tx, requestID, reason string) error {
-		const q = `SELECT operation_id::text FROM public.workflow_requests WHERE tenant_id = $1::uuid AND id = $2::uuid`
+		const q = `SELECT operation_id::text, version, stage FROM public.workflow_requests WHERE tenant_id = $1::uuid AND id = $2::uuid`
 		var op string
-		if err := tx.QueryRow(ctx, q, tid.String(), requestID).Scan(&op); err != nil {
+		var version, stage int
+		if err := tx.QueryRow(ctx, q, tid.String(), requestID).Scan(&op, &version, &stage); err != nil {
 			return fmt.Errorf("workflow: read operation of request: %w", err)
 		}
-		return h.Runner.ExpireRequestTx(ctx, tx, tid, operation.Expiry{Operation: op,
-			ExpireCall: operation.ExpireCall{Reason: operation.ExpireReason(reason), RequestRef: requestID}})
+		if err := h.Runner.ExpireRequestTx(ctx, tx, tid, operation.Expiry{Operation: op,
+			ExpireCall: operation.ExpireCall{Reason: operation.ExpireReason(reason), RequestRef: requestID}}); err != nil {
+			return err
+		}
+		return store.MoveTo(ctx, tx, tid.String(), store.Move{ID: requestID, Version: version,
+			To: requests.StateRejected, EndReason: reason, Stage: stage})
 	}
 }
 

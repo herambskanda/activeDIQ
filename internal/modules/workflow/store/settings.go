@@ -60,7 +60,7 @@ func ReadSettings(ctx context.Context, tx dbstore.Tx, v requests.Viewer) (Settin
 }
 
 // ExpireFunc ends one open Request inside the caller's transaction: the kernel's ExpireRequest (K5),
-// supplied when the module is wired. The store never writes a Request's end state itself on a drain.
+// supplied when the module is wired. It also records the Request's end state; the drain here writes none.
 type ExpireFunc func(ctx context.Context, tx dbstore.Tx, requestID, reason string) error
 
 // AuditFunc appends the settings audit event in the same transaction (the module wires it to the
