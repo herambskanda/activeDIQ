@@ -62,7 +62,7 @@ func (m *Module) Register(r *module.Registrar) error {
 	if m.deps.ReadScopes != nil {
 		renderer.Scopes = m.deps.ReadScopes
 	}
-	for _, purpose := range []string{alerts.PurposeFailed, alerts.PurposeReduced} {
+	for _, purpose := range []string{alerts.PurposeFailed, alerts.PurposeReduced, alerts.PurposeDigest} {
 		if err := r.Mail(mailcontrib.Renderer{Purpose: purpose, Renderer: renderer}); err != nil {
 			return err
 		}

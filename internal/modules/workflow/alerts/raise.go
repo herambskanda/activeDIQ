@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -26,6 +27,7 @@ const (
 	KindNoRecipient audit.Kind = "workflow.alert.no_recipient"
 	KindCapped      audit.Kind = "workflow.alert.recipients_capped"
 	KindSuppressed  audit.Kind = "workflow.alert.suppressed"
+	KindDigested    audit.Kind = "workflow.alert.digested"
 )
 
 // Closer is what the Request completion consumer calls, in the transaction that ends the Request.
@@ -54,7 +56,7 @@ var _ Closer = Raiser{}
 var by = authority.Chain{Requester: authority.Principal{ID: "workflow-failed-change-alert", Kind: authority.System}}
 
 // OnClosed raises the alerts of one ended Request in tx: the settings row FOR SHARE (a concurrent
-// switch-off waits), one recipient resolution, one batched insert, then one mail per recipient (when email_enabled) and the audit events. A replay
+// switch-off waits), one recipient resolution, one batched insert, then the mail (when email_enabled) and the audit events. A replay
 // inserts nothing and writes no raised event. The number of statements does not depend on the item count.
 func (r Raiser) OnClosed(ctx context.Context, tx store.Tx, t tenant.ID, c Closed) error {
 	class, raise := Classify(c)
@@ -110,9 +112,7 @@ func (r Raiser) OnClosed(ctx context.Context, tx store.Tx, t tenant.ID, c Closed
 		return nil // already raised
 	}
 	if s.EmailEnabled {
-		if err := r.Mail.enqueue(ctx, tx, delivery.NewDelivery{DedupKey: "wfalert:" + c.RequestID + ":" + string(class),
-			Purpose: PurposeFailed, Variables: map[string]string{"request": c.RequestID},
-			Source: delivery.SourceRef{Kind: "workflow_request", ID: c.RequestID}}, to, by); err != nil {
+		if err := r.mail(ctx, tx, t, c.RequestID, class, to); err != nil {
 			return err
 		}
 	}
@@ -130,12 +130,48 @@ func (r Raiser) OnClosed(ctx context.Context, tx store.Tx, t tenant.ID, c Closed
 	return r.audit(ctx, tx, KindRaised, c.RequestID, info)
 }
 
-func (r Raiser) audit(ctx context.Context, tx store.Tx, kind audit.Kind, request string, info map[string]string) error {
-	now := time.Now
-	if r.Now != nil {
-		now = r.Now
+// The most failed-change alert mails one recipient gets in an hour; the rest fold into one digest (FR-39).
+const maxAlertMailsPerHour = 10
+
+// mail queues the mail of one raised alert. A recipient over the hourly budget gets no mail of their own
+// but, once per clock hour, one digest. The budget counts the recipient's alert rows, so it is separate
+// from every other mail purpose, and the in-app row is written whatever it says. The completion consumer's
+// cursor lock serialises the raises of a tenant, so concurrent closes cannot overrun it.
+func (r Raiser) mail(ctx context.Context, tx store.Tx, t tenant.ID, request string, class Class, to []string) error {
+	var over []string
+	if err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT f.recipient_account_id::text FROM public.workflow_failure_alerts f
+  WHERE f.tenant_id = $1::uuid AND f.recipient_account_id::text = ANY($2::text[]) AND f.raised_at > now() - interval '1 hour'
+  GROUP BY f.recipient_account_id HAVING count(*) > $3::int ORDER BY 1)`, t.String(), to, maxAlertMailsPerHour).Scan(&over); err != nil {
+		return fmt.Errorf("workflow alerts: mail budget: %w", err)
 	}
-	if err := r.Audit.Append(ctx, tx, audit.Event{ID: r.NewID(), At: now().UTC(), Kind: kind, Actor: by,
+	each := slices.DeleteFunc(slices.Clone(to), func(a string) bool { return slices.Contains(over, a) })
+	if _, err := r.Mail.enqueue(ctx, tx, delivery.NewDelivery{DedupKey: "wfalert:" + request + ":" + string(class),
+		Purpose: PurposeFailed, Variables: map[string]string{"request": request},
+		Source: delivery.SourceRef{Kind: "workflow_request", ID: request}}, each, by); err != nil {
+		return err
+	}
+	if len(over) == 0 {
+		return nil
+	}
+	// Every field of the digest is the same for the whole hour, so the next overflow finds this Delivery.
+	hour := r.now().UTC().Format("2006010215")
+	queued, err := r.Mail.enqueue(ctx, tx, delivery.NewDelivery{DedupKey: "wfalertdig:" + hour, Purpose: PurposeDigest,
+		Variables: map[string]string{"hour": hour}, Source: delivery.SourceRef{Kind: "workflow_alert_digest", ID: hour}}, over, by)
+	if err != nil || !queued {
+		return err
+	}
+	return r.audit(ctx, tx, KindDigested, request, map[string]string{"class": string(class), "digested": strconv.Itoa(len(over))})
+}
+
+func (r Raiser) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
+
+func (r Raiser) audit(ctx context.Context, tx store.Tx, kind audit.Kind, request string, info map[string]string) error {
+	if err := r.Audit.Append(ctx, tx, audit.Event{ID: r.NewID(), At: r.now().UTC(), Kind: kind, Actor: by,
 		Target: authority.TargetRef{GUID: request, Class: "workflow_request"}, Component: "workflow", Outcome: audit.Success,
 		Details: details(info)}); err != nil {
 		return fmt.Errorf("workflow alerts: audit %s: %w", kind, err)

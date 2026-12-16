@@ -35,6 +35,8 @@ CREATE TABLE public.workflow_failure_alerts (
 -- De-duplication (FR-39): a replayed close or a second worker inserts nothing.
 CREATE UNIQUE INDEX workflow_failure_alerts_once ON public.workflow_failure_alerts (tenant_id, request_id, recipient_account_id, class);
 CREATE INDEX workflow_failure_alerts_open ON public.workflow_failure_alerts (tenant_id, recipient_account_id, request_id) WHERE acknowledged_at IS NULL;
+-- The hourly mail budget per recipient (FR-39).
+CREATE INDEX workflow_failure_alerts_recent ON public.workflow_failure_alerts (tenant_id, recipient_account_id, raised_at);
 
 ALTER TABLE public.workflow_failure_alerts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.workflow_failure_alerts FORCE ROW LEVEL SECURITY;

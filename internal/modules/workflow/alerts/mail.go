@@ -22,6 +22,7 @@ import (
 const (
 	PurposeFailed  = "workflow.request.failed"
 	PurposeReduced = "workflow.alert_settings.reduced"
+	PurposeDigest  = "workflow.request.failed.digest"
 )
 
 // The codes of a mail that must no longer be sent.
@@ -54,9 +55,9 @@ type Mail struct {
 	Configured func(ctx context.Context, tx store.Tx) (bool, error)
 }
 
-func (m Mail) enqueue(ctx context.Context, tx store.Tx, nd delivery.NewDelivery, accounts []string, by authority.Chain) error {
+func (m Mail) enqueue(ctx context.Context, tx store.Tx, nd delivery.NewDelivery, accounts []string, by authority.Chain) (queued bool, err error) {
 	if m.Deliveries == nil {
-		return errors.New("workflow alerts: mail is not wired")
+		return false, errors.New("workflow alerts: mail is not wired")
 	}
 	configured := m.Configured
 	if configured == nil {
@@ -64,16 +65,16 @@ func (m Mail) enqueue(ctx context.Context, tx store.Tx, nd delivery.NewDelivery,
 	}
 	ok, err := configured(ctx, tx)
 	if err != nil {
-		return fmt.Errorf("workflow alerts: mail settings: %w", err)
+		return false, fmt.Errorf("workflow alerts: mail settings: %w", err)
 	}
 	if !ok || len(accounts) == 0 {
-		return nil
+		return false, nil
 	}
 	nd.TemplateVersion = templateVersion
 	if err := m.Deliveries.EnqueueEach(ctx, tx, nd, accounts, by); err != nil {
-		return fmt.Errorf("workflow alerts: queue mail: %w", err)
+		return false, fmt.Errorf("workflow alerts: queue mail: %w", err)
 	}
-	return nil
+	return true, nil
 }
 
 func relayConfigured(ctx context.Context, tx store.Tx) (bool, error) {
@@ -81,7 +82,7 @@ func relayConfigured(ctx context.Context, tx store.Tx) (bool, error) {
 	return s.Relay != nil, err
 }
 
-// MailRenderer renders both purposes. The subjects are constants and the bodies hold only enums, numbers,
+// MailRenderer renders the three purposes. The subjects are constants and the bodies hold only enums, numbers,
 // the Request id and the configured origin, so no user-controlled text reaches a header or a body (FR-37).
 type MailRenderer struct {
 	// Origin is the canonical https origin (no trailing slash); empty sends no link.
@@ -143,6 +144,16 @@ func (r MailRenderer) Render(ctx context.Context, tx store.Tx, d delivery.Delive
 			return delivery.Content{}, err
 		}
 		return r.failed(a, withheld), nil
+	case PurposeDigest:
+		// The digest names no Request; it goes only to someone who can still see an open alert.
+		n, err := Attention(ctx, tx, requests.Viewer{Tenant: tid.String(), Principal: d.Recipient.Account, Admin: admin})
+		if err != nil {
+			return delivery.Content{}, err
+		}
+		if n == 0 {
+			return delivery.Content{}, delivery.Refused{Code: codeNoAlert}
+		}
+		return r.digest(), nil
 	}
 	return delivery.Content{}, errRender
 }
@@ -181,6 +192,14 @@ func (r MailRenderer) failed(a Alert, withheld bool) delivery.Content {
 		fmt.Fprintf(&b, "Open (sign in required): %s/requests/%s\n", r.Origin, a.RequestID)
 	}
 	return delivery.Content{Subject: subjectFailed, Text: b.String()}
+}
+
+func (r MailRenderer) digest() delivery.Content {
+	text := "More approved changes did not complete. They are not mailed one by one this hour.\n"
+	if r.Origin != "" {
+		text += "Open (sign in required): " + r.Origin + "/requests\n"
+	}
+	return delivery.Content{Subject: subjectFailed, Text: text}
 }
 
 func (r MailRenderer) reduced(vars map[string]string) delivery.Content {

@@ -119,8 +119,9 @@ func (n Notice) send(ctx context.Context, tx store.Tx, eventID, tenantID, actor 
 			vars[name] = "1"
 		}
 	}
-	return n.Mail.enqueue(ctx, tx, delivery.NewDelivery{DedupKey: "wfalertcfg:" + eventID, Purpose: PurposeReduced, Variables: vars,
+	_, err = n.Mail.enqueue(ctx, tx, delivery.NewDelivery{DedupKey: "wfalertcfg:" + eventID, Purpose: PurposeReduced, Variables: vars,
 		Source: delivery.SourceRef{Kind: "workflow_alert_settings", ID: tenantID}}, to, by)
+	return err
 }
 
 // LastChange says who last changed the settings and when; at is nil while they were never changed.
