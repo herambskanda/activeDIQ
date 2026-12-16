@@ -128,8 +128,8 @@ func (c *Consumer) batch(ctx context.Context, t tenant.ID) (more bool, at int64,
 		if len(ops) == 0 {
 			return nil
 		}
-		cands, err = openRequests(ctx, tx, `SELECT id::text, operation_id::text FROM public.workflow_requests
-  WHERE tenant_id = $1::uuid AND state = ANY($2::text[]) AND operation_id = ANY($3::uuid[]) ORDER BY id`, t.String(), openStates(), ops)
+		cands, err = collect(tx.Query(ctx, `SELECT id::text, operation_id::text FROM public.workflow_requests
+  WHERE tenant_id = $1::uuid AND state = ANY($2::text[]) AND operation_id = ANY($3::uuid[]) ORDER BY id`, t.String(), openStates(), ops))
 		return err
 	})
 	if errors.Is(err, audit.ErrNoHead) {
@@ -175,9 +175,9 @@ func (c *Consumer) sweep(ctx context.Context, t tenant.ID, cur cursor) (bool, er
 			}
 			head = int64(h)
 		}
-		cands, err = openRequests(ctx, tx, `SELECT id::text, operation_id::text FROM public.workflow_requests
+		cands, err = collect(tx.Query(ctx, `SELECT id::text, operation_id::text FROM public.workflow_requests
   WHERE tenant_id = $1::uuid AND state = ANY($2::text[]) AND id > coalesce(NULLIF($3, '')::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
-  ORDER BY id LIMIT $4`, t.String(), openStates(), cur.after, sweepChunk)
+  ORDER BY id LIMIT $4`, t.String(), openStates(), cur.after, sweepChunk))
 		return err
 	})
 	if errors.Is(err, audit.ErrNoHead) {
@@ -340,22 +340,25 @@ func (c *Consumer) failed(ctx context.Context, t tenant.ID, at int64) error {
 
 // readCursor reads the tenant's cursor. With lock it makes the row first: a missing row cannot be locked.
 func readCursor(ctx context.Context, tx store.Tx, t tenant.ID, lock bool) (cursor, error) {
-	q := `SELECT last_seq, sweep_head, coalesce(sweep_after::text, '') FROM public.workflow_request_close_cursors WHERE tenant_id = $1::uuid`
+	var row store.Row
 	if lock {
 		if _, err := tx.Exec(ctx, `INSERT INTO public.workflow_request_close_cursors (tenant_id) VALUES ($1::uuid) ON CONFLICT DO NOTHING`, t.String()); err != nil {
 			return cursor{}, fmt.Errorf("workflow close: make cursor: %w", err)
 		}
-		q += ` FOR UPDATE`
+		row = tx.QueryRow(ctx, `SELECT last_seq, sweep_head, coalesce(sweep_after::text, '') FROM public.workflow_request_close_cursors
+  WHERE tenant_id = $1::uuid FOR UPDATE`, t.String())
+	} else {
+		row = tx.QueryRow(ctx, `SELECT last_seq, sweep_head, coalesce(sweep_after::text, '') FROM public.workflow_request_close_cursors
+  WHERE tenant_id = $1::uuid`, t.String())
 	}
 	var c cursor
-	if err := tx.QueryRow(ctx, q, t.String()).Scan(&c.last, &c.sweepHead, &c.after); err != nil && !store.IsNoRows(err) {
+	if err := row.Scan(&c.last, &c.sweepHead, &c.after); err != nil && !store.IsNoRows(err) {
 		return cursor{}, fmt.Errorf("workflow close: read cursor: %w", err)
 	}
 	return c, nil
 }
 
-func openRequests(ctx context.Context, tx store.Tx, q string, args ...any) ([]candidate, error) {
-	rows, err := tx.Query(ctx, q, args...)
+func collect(rows store.Rows, err error) ([]candidate, error) {
 	if err != nil {
 		return nil, fmt.Errorf("workflow close: open requests: %w", err)
 	}
