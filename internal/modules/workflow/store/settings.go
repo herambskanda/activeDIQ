@@ -224,3 +224,9 @@ func Enabled(ctx context.Context, tx dbstore.Tx, tenantID string) (bool, error) 
 	}
 	return on, nil
 }
+
+// ShareEnabled is Enabled with the settings row locked FOR SHARE, for a write that a switch-off must
+// wait for (decision 10).
+func ShareEnabled(ctx context.Context, tx dbstore.Tx, tenantID string) (bool, error) {
+	return shareSwitch(ctx, tx, tenantID)
+}

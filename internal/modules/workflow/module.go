@@ -1,5 +1,5 @@
 // Package workflow is the server module of approval workflows: the Request read API over the workflow
-// stores. Its writes answer 501 until the approval engine exists.
+// stores, the switch and definition publishing. The Request writes answer 501 until the approval engine exists.
 package workflow
 
 import (
@@ -47,6 +47,13 @@ func (m *Module) Register(r *module.Registrar) error {
 		if err := r.Permission(p); err != nil {
 			return err
 		}
+	}
+	publish, err := publishAction(m.deps.OwnerStatus)
+	if err != nil {
+		return err
+	}
+	if err := r.Action(publish); err != nil {
+		return err
 	}
 	h := m.handlers()
 	var mail alerts.Mail
