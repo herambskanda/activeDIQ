@@ -66,6 +66,9 @@ export function createWorkflowApi(client: ApiClient): WorkflowApi {
             query: {
               box: q.box,
               limit: q.limit,
+              sort: q.sort,
+              ...(q.kind === "" ? {} : { kind: q.kind }),
+              ...(q.q === "" ? {} : { q: q.q }),
               ...(q.state === "" ? {} : { state: q.state }),
               ...(q.priority === "" ? {} : { priority: q.priority }),
               ...(q.cursor === "" ? {} : { cursor: q.cursor }),

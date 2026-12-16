@@ -64,7 +64,16 @@ describe("createWorkflowApi", () => {
   it("lists a box with only the filters that are set", async () => {
     const { api, seen } = clientAnswering(200, { items: [], nextCursor: null });
     await api.listRequests(
-      { box: "mine", state: "rejected", priority: "", limit: 25, cursor: "" },
+      {
+        box: "mine",
+        state: "rejected",
+        priority: "",
+        kind: "",
+        q: "",
+        sort: "-submitted",
+        limit: 25,
+        cursor: "",
+      },
       new AbortController().signal,
     );
     const url = new URL(seen[0]?.url ?? "");
@@ -72,6 +81,7 @@ describe("createWorkflowApi", () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({
       box: "mine",
       state: "rejected",
+      sort: "-submitted",
       limit: "25",
     });
   });

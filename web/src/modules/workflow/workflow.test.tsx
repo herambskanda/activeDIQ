@@ -9,7 +9,7 @@ import { workflowModule } from ".";
 import { WorkflowApiProvider } from "./api-context";
 import { NeedsYouCard } from "./needs-you";
 import { RequestPage } from "./request-page";
-import { RequestsPage } from "./requests-page";
+import { RequestsPage, SEARCH_DEBOUNCE_MS } from "./requests-page";
 import {
   type RequestCounts,
   type RequestDetail,
@@ -176,6 +176,8 @@ describe("query in the address bar", () => {
       box: "all",
       state: "in_approval",
       priority: "high",
+      kind: "",
+      sort: "-submitted",
       limit: 50,
       cursor: "abc",
     });
@@ -340,6 +342,57 @@ describe("Requests list", () => {
     await click(button("Clear filters"));
     expect(window.location.search).toBe("");
     expect(text()).toContain("Create 1 users");
+  });
+});
+
+describe("Requests list: number, sort, search, kind", () => {
+  const kinds = [{ actionId: "ad.user.create", actionName: "Create user" }];
+  const listing = () =>
+    fakeApi({ listRequests: vi.fn(async () => page([summary(112)], { total: 41, kinds })) });
+  const header = (name: string) =>
+    [...host.querySelectorAll("th")].find((h) => h.textContent?.startsWith(name));
+
+  it("shows the number as the link and the server's total", async () => {
+    await show(<RequestsPage />, listing(), "/requests");
+    expect(host.querySelector('a[href="/requests/id-112"]')?.textContent).toBe("R-0112");
+    expect(text()).toContain("1 on this page, 41 requests in all");
+  });
+
+  it("sorts by a header, flips on the second activation, and asks the server", async () => {
+    const api = listing();
+    await show(<RequestsPage />, api, "/requests");
+    await click(header("Request number"));
+    expect(window.location.search).toBe("?sort=number");
+    await click(header("Request number"));
+    expect(api.listRequests.mock.lastCall?.[0]).toMatchObject({ sort: "-number" });
+    await click(header("Raised") ?? header("Submitted"));
+    expect(window.location.search).toBe("");
+  });
+
+  it("searches after a pause and filters by a kind the server listed", async () => {
+    const api = listing();
+    await show(<RequestsPage />, api, "/requests");
+    const box = host.querySelector('input[type="search"]') as HTMLInputElement;
+    await type(box, " R-0112 ");
+    await act(async () => new Promise((r) => setTimeout(r, SEARCH_DEBOUNCE_MS + 50)));
+    await flush();
+    expect(api.listRequests.mock.lastCall?.[0]).toMatchObject({ q: "R-0112" });
+    expect(host.querySelector('input[type="search"]')).toBe(box);
+    const select = [...host.querySelectorAll("select")].find((s) =>
+      s.textContent?.includes("Any kind"),
+    ) as HTMLSelectElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set?.call(
+        select,
+        "ad.user.create",
+      );
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+    expect(api.listRequests.mock.lastCall?.[0]).toMatchObject({
+      kind: "ad.user.create",
+      q: "R-0112",
+    });
   });
 });
 

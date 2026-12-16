@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import "./workflow.css";
 import { formatDateTime } from "../../app/i18n";
@@ -12,20 +12,25 @@ import {
   StatePanel,
   DataGrid,
   Tabs,
+  TextInput,
   type DataGridColumn,
+  type DataGridSort,
 } from "../../ds/components";
 import { useWorkflowApi } from "./api-context";
 import { FailurePanel } from "./failure-panel";
 import { t } from "./messages";
 import { requestPath, REQUESTS_PATH } from "./paths";
-import { formatQuery, PAGE_SIZES, parseQuery, PRIORITIES, STATES } from "./query";
-import { StateChip, stateText } from "./status";
+import { formatQuery, PAGE_SIZES, parseQuery, PRIORITIES, SEARCH_MAX, STATES } from "./query";
+import { requestNumber, StateChip, stateText } from "./status";
 import type {
   Box,
   PriorityFilter,
+  RequestKind,
   RequestListQuery,
   RequestPage as RequestPageData,
   RequestSummary,
+  Sort,
+  SortKey,
   StateFilter,
   WorkflowSettings,
 } from "./types";
@@ -33,6 +38,8 @@ import { type Loaded, useAsync } from "./use-async";
 
 /** How long the server keeps the last switch change worth a banner (plan section 14). */
 const CHANGE_BANNER_DAYS = 14;
+/** The pause in typing after which the search is sent. */
+export const SEARCH_DEBOUNCE_MS = 300;
 
 export function RequestsPage() {
   const api = useWorkflowApi();
@@ -44,8 +51,16 @@ export function RequestsPage() {
   const counts = useAsync(useCallback((s: AbortSignal) => api.getCounts(s), [api]));
   const list = useAsync(useCallback((s: AbortSignal) => api.listRequests(query, s), [api, query]));
 
-  const go = (next: Partial<RequestListQuery>) =>
-    navigate(`${REQUESTS_PATH}${formatQuery({ ...query, cursor: "", ...next })}`);
+  // The kinds of the box outlive a reload, so the kind filter keeps its options while rows load.
+  const [kinds, setKinds] = useState<readonly RequestKind[]>([]);
+  const fresh = list.state.status === "ready" ? list.state.value.kinds : undefined;
+  if (fresh !== undefined && fresh !== kinds) setKinds(fresh);
+
+  const go = useCallback(
+    (next: Partial<RequestListQuery>) =>
+      navigate(`${REQUESTS_PATH}${formatQuery({ ...query, cursor: "", ...next })}`),
+    [query],
+  );
 
   const retry = () => {
     settings.reload();
@@ -110,11 +125,20 @@ export function RequestsPage() {
       <Tabs
         label={t("boxesLabel")}
         value={query.box}
-        onChange={(id) => go({ box: id as Box, state: "", priority: "" })}
+        onChange={(id) => go({ box: id as Box, state: "", priority: "", kind: "", q: "" })}
         tabs={tabs.map((x) => ({
           id: x.id,
           label: label(x.id, x.text),
-          panel: <ListBody list={list.state} query={query} go={go} onRetry={retry} box={x.id} />,
+          panel: (
+            <ListBody
+              list={list.state}
+              kinds={kinds}
+              query={query}
+              go={go}
+              onRetry={retry}
+              box={x.id}
+            />
+          ),
         }))}
       />
     </div>
@@ -141,99 +165,138 @@ type Go = (next: Partial<RequestListQuery>) => void;
 
 function ListBody({
   list,
+  kinds,
   query,
   go,
   onRetry,
   box,
 }: {
   readonly list: Loaded<RequestPageData>;
+  readonly kinds: readonly RequestKind[];
   readonly query: RequestListQuery;
   readonly go: Go;
   readonly onRetry: () => void;
   readonly box: Box;
 }) {
-  if (list.status === "loading") return <Skeleton rows={6} label={t("loading")} />;
-  if (list.status === "failed")
-    return <FailurePanel error={list.error} title={t("errorListTitle")} onRetry={onRetry} />;
-  const data = list.value;
-  const filtered = query.state !== "" || query.priority !== "";
-  const toolbar = <Toolbar query={query} go={go} />;
+  const filtered =
+    query.state !== "" || query.priority !== "" || query.kind !== "" || query.q !== "";
+  // A box with nothing in it has nothing to search or filter.
+  const bare =
+    list.status === "ready" && list.value.items.length === 0 && !filtered && query.cursor === "";
 
-  if (data.items.length === 0 && !filtered && query.cursor === "") {
-    const [title, body] =
-      box === "to-approve"
-        ? [t("emptyApproveTitle"), t("emptyApproveBody")]
-        : box === "mine"
-          ? [t("emptyMineTitle"), t("emptyMineBody")]
-          : [t("emptyAllTitle"), t("emptyAllBody")];
-    return (
-      <StatePanel title={title}>
-        <p>{body}</p>
-      </StatePanel>
-    );
-  }
-  if (data.items.length === 0) {
-    return (
-      <>
-        {toolbar}
+  // One tree for every state, so the search field keeps focus while the rows reload.
+  return (
+    <>
+      {bare ? null : <Toolbar kinds={kinds} query={query} go={go} />}
+      {list.status === "loading" ? (
+        <Skeleton rows={6} label={t("loading")} />
+      ) : list.status === "failed" ? (
+        <FailurePanel error={list.error} title={t("errorListTitle")} onRetry={onRetry} />
+      ) : bare ? (
+        <EmptyBox box={box} />
+      ) : list.value.items.length === 0 ? (
         <StatePanel
           title={t("noMatchTitle")}
           actions={
             filtered ? (
-              <Button onClick={() => go({ state: "", priority: "" })}>{t("clearFilters")}</Button>
+              <Button onClick={() => go({ state: "", priority: "", kind: "", q: "" })}>
+                {t("clearFilters")}
+              </Button>
             ) : undefined
           }
         >
           <p>{t("noMatchBody")}</p>
         </StatePanel>
-      </>
-    );
-  }
+      ) : (
+        <Rows data={list.value} query={query} go={go} />
+      )}
+    </>
+  );
+}
 
+function EmptyBox({ box }: { readonly box: Box }) {
+  const [title, body] =
+    box === "to-approve"
+      ? [t("emptyApproveTitle"), t("emptyApproveBody")]
+      : box === "mine"
+        ? [t("emptyMineTitle"), t("emptyMineBody")]
+        : [t("emptyAllTitle"), t("emptyAllBody")];
+  return (
+    <StatePanel title={title}>
+      <p>{body}</p>
+    </StatePanel>
+  );
+}
+
+const sortOf = (sort: Sort): DataGridSort =>
+  sort.startsWith("-") ? { key: sort.slice(1), dir: "desc" } : { key: sort, dir: "asc" };
+
+/** A second activation flips the order; a new column starts ascending, the date newest first. */
+function nextSort(current: Sort, key: SortKey): Sort {
+  if (current === key) return `-${key}`;
+  if (current === `-${key}`) return key;
+  return key === "submitted" ? `-${key}` : key;
+}
+
+function Rows({
+  data,
+  query,
+  go,
+}: {
+  readonly data: RequestPageData;
+  readonly query: RequestListQuery;
+  readonly go: Go;
+}) {
+  // A column's key is the server's sort key where the server can sort by it.
   const columns: DataGridColumn<RequestSummary>[] = [
     {
-      key: "action",
+      key: "number",
+      header: t("colNumber"),
+      mono: true,
+      sortable: true,
+      width: 20,
+      cell: (r) => <Link to={requestPath(r.requestId)}>{requestNumber(r.number)}</Link>,
+      title: (r) => requestNumber(r.number),
+    },
+    {
+      key: "kind",
       header: t("colWhat"),
-      width: 44,
+      sortable: true,
+      width: 36,
       cell: (r) => (
         <>
-          <Link to={requestPath(r.requestId)}>{r.actionName}</Link>
-          <span className="wf-sub-line">{t("stageLine", { name: r.stage.name })}</span>
+          {r.actionName}
+          <span className="wf-sub-line">{t("itemsLine", { n: r.itemCount })}</span>
         </>
       ),
       title: (r) => r.actionName,
     },
     {
-      key: "items",
-      header: t("colItems"),
-      mono: true,
-      align: "end",
-      width: 8,
-      cell: (r) => r.itemCount,
-    },
-    {
       key: "state",
       header: t("colState"),
-      width: 22,
+      sortable: true,
+      width: 24,
       cell: (r) => <StateChip state={r.state} />,
     },
     { key: "by", header: t("colBy"), width: 20, cell: (r) => r.requester.displayName },
     {
       key: "submitted",
       header: t("colRaised"),
+      sortable: true,
       width: 28,
       cell: (r) => formatDateTime(r.submittedAt),
     },
   ];
   return (
     <>
-      {toolbar}
       <div className="wf-list">
         <DataGrid
-          caption={`${t("tableCaption")}, ${t("pageInfo", { n: data.items.length })}`}
+          caption={`${t("tableCaption")}, ${t("pageInfo", { n: data.items.length, total: data.total })}`}
           columns={columns}
           rows={data.items}
           rowKey={(r) => r.requestId}
+          sort={sortOf(query.sort)}
+          onSort={(key) => go({ sort: nextSort(query.sort, key as SortKey) })}
           onRowActivate={(r) => navigate(requestPath(r.requestId))}
         />
       </div>
@@ -249,15 +312,60 @@ const PRIORITY_TEXT = {
   urgent: () => t("priorityUrgent"),
 } as const;
 
-function Toolbar({ query, go }: { readonly query: RequestListQuery; readonly go: Go }) {
+function SearchBox({ value, go }: { readonly value: string; readonly go: Go }) {
+  const [draft, setDraft] = useState(value);
+  // The address bar wins when it changes by itself (Back, Clear filters, another box).
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) {
+    setSeen(value);
+    if (draft.trim() !== value) setDraft(value);
+  }
+  useEffect(() => {
+    if (draft.trim() === value) return;
+    const id = window.setTimeout(() => go({ q: draft.trim() }), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(id);
+  }, [draft, value, go]);
+  return (
+    <TextInput
+      type="search"
+      label={t("searchLabel")}
+      placeholder={t("searchHint")}
+      maxLength={SEARCH_MAX}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+    />
+  );
+}
+
+function Toolbar({
+  kinds,
+  query,
+  go,
+}: {
+  readonly kinds: readonly RequestKind[];
+  readonly query: RequestListQuery;
+  readonly go: Go;
+}) {
+  const options = kinds.map((k) => ({ value: k.actionId, label: k.actionName }));
+  // A kind from the address bar that the box does not hold still shows as the chosen value.
+  if (query.kind !== "" && !options.some((o) => o.value === query.kind))
+    options.push({ value: query.kind, label: query.kind });
   return (
     <div className="wf-toolbar">
+      <SearchBox value={query.q} go={go} />
       <Select
         label={t("filterState")}
         placeholder={t("anyState")}
         value={query.state}
         options={STATES.map((s) => ({ value: s, label: stateText(s) }))}
         onChange={(v) => go({ state: v as StateFilter })}
+      />
+      <Select
+        label={t("filterKind")}
+        placeholder={t("anyKind")}
+        value={query.kind}
+        options={options}
+        onChange={(v) => go({ kind: v })}
       />
       <Select
         label={t("filterPriority")}
@@ -280,8 +388,8 @@ function Pager({
   readonly go: Go;
 }) {
   return (
-    <nav className="wf-pager" aria-label={t("pageInfo", { n: data.items.length })}>
-      <span>{t("pageInfo", { n: data.items.length })}</span>
+    <nav className="wf-pager" aria-label={t("pagerLabel")}>
+      <span>{t("pageInfo", { n: data.items.length, total: data.total })}</span>
       <div className="wf-pager__btns">
         <Select
           label={t("rowsPerPage")}

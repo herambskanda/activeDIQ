@@ -2,6 +2,9 @@ import { Chip, type ChipTone } from "../../ds/components";
 import { t } from "./messages";
 import type { RequestDetail, RequestItem, RequestSummary } from "./types";
 
+/** The request number as people read and search it: R-0112. */
+export const requestNumber = (n: number): string => `R-${String(n).padStart(4, "0")}`;
+
 type State = RequestSummary["state"];
 type Outcome = RequestDetail["outcome"];
 

@@ -83,7 +83,16 @@ export function useNeedsYou() {
         const [counts, page] = await Promise.all([
           api.getCounts(s),
           api.listRequests(
-            { box: "to-approve", state: "", priority: "", limit: NEEDS_YOU_ROWS, cursor: "" },
+            {
+              box: "to-approve",
+              state: "",
+              priority: "",
+              kind: "",
+              q: "",
+              sort: "-submitted",
+              limit: NEEDS_YOU_ROWS,
+              cursor: "",
+            },
             s,
           ),
         ]);

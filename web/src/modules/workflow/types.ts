@@ -20,11 +20,20 @@ export type Box = S["RequestBox"];
 /** A state the server filters by, or the empty string for any. */
 export type StateFilter = S["RequestStateQuery"] | "";
 export type PriorityFilter = S["RequestPriorityQuery"] | "";
+export type RequestKind = S["RequestKind"];
+/** The orders the server offers (RequestSort); a leading minus is descending. */
+export type SortKey = "number" | "kind" | "state" | "submitted";
+export type Sort = SortKey | `-${SortKey}`;
 
 export interface RequestListQuery {
   readonly box: Box;
   readonly state: StateFilter;
   readonly priority: PriorityFilter;
+  /** The planned Action's id, or the empty string for any kind. */
+  readonly kind: string;
+  /** Text searched in the request number and the kind; empty for none. */
+  readonly q: string;
+  readonly sort: Sort;
   readonly limit: number;
   readonly cursor: string;
 }
