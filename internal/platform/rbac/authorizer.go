@@ -31,10 +31,12 @@ const (
 )
 
 // storeClasses are the target classes authorised as rows of activeDIQ's own store.
-// The migration module's project and job rows are named here as strings: the kernel does not import modules.
-var storeClasses = []string{TargetClassRole, TargetClassAssignment, TargetClassTenant, TargetClassReportSchedule, "settings", "migration_project", "migration_job", "report_settings", "notify_settings"}
+// Module classes are named here as strings: the kernel does not import modules. compose/server checks that
+// every Store Action's class is listed.
+var storeClasses = []string{TargetClassRole, TargetClassAssignment, TargetClassTenant, TargetClassReportSchedule, "settings", "migration_project", "migration_job", "report_settings", "notify_settings", "legal_hold", "agent_policy"}
 
-func isStoreClass(c string) bool { return slices.Contains(storeClasses, c) }
+// IsStoreClass reports whether class c is authorised as a row of activeDIQ's own store.
+func IsStoreClass(c string) bool { return slices.Contains(storeClasses, c) }
 
 // ErrDenied is wrapped by every refusal. The reason is a stable authz.Reason or an rbac reason; it
 // carries no grant detail.
@@ -93,7 +95,7 @@ func New(src Source, opts ...Option) (*Authorizer, error) {
 // FactsQuery asks for the Tier-0 fact and the live parent chain of a directory target. A tier0_scope
 // target is a scope, not a directory object: nothing is read about it.
 func (a *Authorizer) FactsQuery(_ authority.Chain, _ authz.Permission, t authority.TargetRef) authority.FactsQuery {
-	if t.Class == TargetClassTier0Scope || isStoreClass(t.Class) { // a scope or a store row: nothing to read
+	if t.Class == TargetClassTier0Scope || IsStoreClass(t.Class) { // a scope or a store row: nothing to read
 		return authority.FactsQuery{Target: t}
 	}
 	return authority.FactsQuery{Target: t, Tier0: true, Ancestry: true}
@@ -194,7 +196,7 @@ func (a *Authorizer) view(tn tenant.ID, as []Assignment, t authority.TargetRef, 
 	switch {
 	case t.Class == TargetClassTier0Scope:
 		return tier0ScopeView(as, t)
-	case isStoreClass(t.Class):
+	case IsStoreClass(t.Class):
 		if t.Connection != "" {
 			return authz.Target{}, nil, denied(ReasonBadTarget)
 		}

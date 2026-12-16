@@ -71,7 +71,7 @@ func hold(set bool) (operation.Action, error) {
 		Descriptor: operation.Descriptor{
 			ID: id, Version: 1, Permission: perm, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/LegalHold",
-			Target: operation.TargetStore, Reversibility: rev, AuditKind: kind, StepUp: true,
+			Target: operation.TargetStore, TargetClass: TargetClassHold, Reversibility: rev, AuditKind: kind, StepUp: true,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in HoldInput) ([]operation.TypedStep[holdPayload], error) {
 			var tid string
