@@ -3,6 +3,7 @@ package workflow
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -26,6 +27,8 @@ type fakeKernel struct {
 	rejected               int
 	after                  operation.OperationState // what a release leaves; "" is queued
 	status                 operation.Status
+	resume                 error // what resuming an earlier release answers
+	resumed                int
 }
 
 func (k *fakeKernel) CheckDecider(context.Context, tenant.ID, string, operation.Approval, operation.DeciderKind) error {
@@ -53,6 +56,14 @@ func (k *fakeKernel) RejectRequest(context.Context, tenant.ID, string, string, o
 
 func (k *fakeKernel) StatusOf(context.Context, tenant.ID, string) (operation.Status, error) {
 	return k.status, nil
+}
+
+func (k *fakeKernel) ResumeRequest(context.Context, tenant.ID, string, string, string) (operation.Submission, error) {
+	if k.resume != nil {
+		return operation.Submission{}, k.resume
+	}
+	k.resumed++
+	return operation.Submission{State: operation.OpQueued}, nil
 }
 
 type activeExcept []string
@@ -311,6 +322,24 @@ func TestRejectRecordsAfterAnEarlierFailure(t *testing.T) {
 			t.Errorf("retry: %d %s", code, b)
 		}
 		if got := r.stateOf(id); got != "rejected 1" {
+			t.Errorf("state %q", got)
+		}
+	})
+}
+
+// The kernel released and then failed: the same call again finishes it instead of answering 409.
+func TestApproveRetriesAHalfDoneRelease(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		k := &fakeKernel{approve: errors.New("queue unavailable")}
+		r, srv, id := decideRig(t, s, k, nil, definitions.QuorumAny, bob)
+		if code, body := decide(srv, bob, id, "approve", approveBody); code != 500 {
+			t.Errorf("failed release: %d %s", code, body)
+		}
+		k.approve = operation.ErrNotAwaiting
+		if code, body := decide(srv, bob, id, "approve", approveBody); code != 200 || k.resumed != 1 {
+			t.Errorf("retry: %d %s, resumed %d", code, body, k.resumed)
+		}
+		if got := r.stateOf(id); got != "approved 1" {
 			t.Errorf("state %q", got)
 		}
 	})

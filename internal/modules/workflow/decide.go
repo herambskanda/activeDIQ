@@ -36,6 +36,7 @@ type Kernel interface {
 	CheckDecider(ctx context.Context, t tenant.ID, opID string, ap operation.Approval, kind operation.DeciderKind) error
 	CheckDecision(ctx context.Context, t tenant.ID, opID string, ap operation.Approval, kind operation.DeciderKind) error
 	ApproveRequest(ctx context.Context, t tenant.ID, opID, planHash, requestRef string, decisions []operation.BasisDecision) (operation.Submission, error)
+	ResumeRequest(ctx context.Context, t tenant.ID, opID, planHash, requestRef string) (operation.Submission, error)
 	RejectRequest(ctx context.Context, t tenant.ID, opID, requestRef string, ap operation.Approval) error
 	StatusOf(ctx context.Context, t tenant.ID, opID string) (operation.Status, error)
 }
@@ -202,6 +203,10 @@ func (h *Handlers) ApproveRequest(ctx context.Context, in api.ApproveRequestInpu
 	}
 	if release != nil {
 		sub, err := h.Kernel.ApproveRequest(ctx, d.tid, req.OperationID, hash, req.ID, release)
+		if errors.Is(err, operation.ErrNotAwaiting) {
+			// An earlier call released it and failed before that was recorded here.
+			sub, err = h.Kernel.ResumeRequest(ctx, d.tid, req.OperationID, hash, req.ID)
+		}
 		if err != nil {
 			return nil, h.fail("release operation", decisionProblem(err))
 		}

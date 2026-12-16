@@ -136,6 +136,30 @@ func (r *Runner) ApproveRequest(ctx context.Context, t tenant.ID, opID, planHash
 	return r.approve(ctx, t, opID, planHash, requestRef, releasing(decisions), decisions)
 }
 
+// ResumeRequest finishes a release by ApproveRequest that recorded the approval and then failed: an
+// operation left approved is queued, and one already past that answers its state. It approves nothing,
+// so it needs the Request that released this plan.
+func (r *Runner) ResumeRequest(ctx context.Context, t tenant.ID, opID, planHash, requestRef string) (Submission, error) {
+	var op opRecord
+	if err := r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) (err error) {
+		op, err = loadOp(ctx, tx, t, opID, false)
+		return err
+	}); err != nil {
+		return Submission{}, err
+	}
+	switch {
+	case requestRef == "" || op.RequestRef != requestRef:
+		return Submission{}, ErrApprovalByRequest
+	case op.ApprovedBy == "" || planHash == "" || op.ApprovedHash != planHash || op.State == OpAwaitingApproval:
+		return Submission{}, ErrNotAwaiting
+	}
+	sub := Submission{Operation: step.OperationID(opID), State: op.State, PlanHash: op.PlanHash}
+	if op.State != OpApproved {
+		return sub, nil
+	}
+	return r.queue(ctx, t, opID, sub)
+}
+
 func (r *Runner) approve(ctx context.Context, t tenant.ID, opID, planHash, viaRequest string, ap Approval, decisions []BasisDecision) (Submission, error) {
 	var op opRecord
 	var sum stepSummary
