@@ -67,3 +67,18 @@ func Rehold(ctx context.Context, tx dbstore.Tx, tenant string, h Held) error {
 	}
 	return nil
 }
+
+// Spend moves the Request of an operation to a plan revision: decisions recorded at an earlier one stop
+// counting. They stay on the timeline.
+func Spend(ctx context.Context, tx dbstore.Tx, tenant, operation, id string, revision int) error {
+	const upd = `UPDATE public.workflow_requests SET plan_revision = $4, updated_at = now()
+  WHERE tenant_id = $1::uuid AND id = $2::uuid AND operation_id = $3::uuid AND plan_revision <= $4`
+	tag, err := tx.Exec(ctx, upd, tenant, id, operation, revision)
+	if err != nil {
+		return fmt.Errorf("workflow store: spend decisions: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrConflict
+	}
+	return nil
+}

@@ -50,7 +50,7 @@ func samePlan(seen, stored string) error {
 // Request FOR UPDATE (concurrent decisions on one Request serialise here), and checks that the viewer
 // is a party (else ErrNotFound), that the Request awaits a decision (ErrNotOpen), that the viewer is a
 // current assignee (ErrNotAssignee), is not the requester (ErrSelfDecision) and has not decided this
-// stage and plan hash (ErrAlreadyDecided), and read the stored plan (ErrPlanChanged), then appends the
+// stage, plan hash and plan revision (ErrAlreadyDecided), and read the stored plan (ErrPlanChanged), then appends the
 // decision bound to that hash. Every later decision, run or reassign transaction takes the same order:
 // the switch row first (shareSwitch), then Request rows, including before SetAssignees and MoveTo.
 // Whether the viewer may decide at all (workflow.admin never confers it) and quorum are the caller's.
@@ -94,8 +94,9 @@ func Decide(ctx context.Context, tx dbstore.Tx, v requests.Viewer, n NewDecision
 		return Recorded{}, ErrNotAssignee
 	}
 	const ins = `INSERT INTO public.workflow_approval_decisions
-  (tenant_id, id, request_id, stage, decider, decision, plan_hash)
-  VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, NULLIF($7, ''))
+  (tenant_id, id, request_id, stage, decider, decision, plan_hash, plan_revision)
+  VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, NULLIF($7, ''),
+    (SELECT plan_revision FROM public.workflow_requests WHERE tenant_id = $1::uuid AND id = $3::uuid))
   ON CONFLICT DO NOTHING`
 	tag, err := tx.Exec(ctx, ins, v.Tenant, n.ID, req.ID, req.Stage, v.Principal, string(n.Decision), n.PlanHash)
 	if err != nil {
@@ -167,14 +168,14 @@ func Decisions(ctx context.Context, tx dbstore.Tx, v requests.Viewer, requestID 
 	return ds, nil
 }
 
-// ApproveDeciders returns everyone who recorded an approve decision, at any stage, on the plan of the
-// Request that wraps the operation. It takes no viewer: it serves the execution-time check that each
+// ApproveDeciders returns everyone who recorded an approve decision, at any stage, on the plan and current
+// plan revision of the Request that wraps the operation. It takes no viewer: it serves the execution-time check that each
 // approval still counts, and returns account ids only.
 func ApproveDeciders(ctx context.Context, tx dbstore.Tx, tenant, request, operation, planHash string) ([]string, error) {
 	const q = `SELECT DISTINCT d.decider FROM public.workflow_approval_decisions d
   JOIN public.workflow_requests r ON r.tenant_id = d.tenant_id AND r.id = d.request_id
   WHERE d.tenant_id = $1::uuid AND d.request_id = $2::uuid AND r.operation_id = $3::uuid
-    AND d.plan_hash = $4 AND d.decision = 'approve'`
+    AND d.plan_hash = $4 AND d.plan_revision = r.plan_revision AND d.decision = 'approve'`
 	rows, err := tx.Query(ctx, q, tenant, request, operation, planHash)
 	if err != nil {
 		return nil, fmt.Errorf("workflow store: read approvers: %w", err)

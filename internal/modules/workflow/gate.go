@@ -31,7 +31,7 @@ var (
 // firstStage is the stage number of a Request's first stage; stages count from 1.
 const firstStage = 1
 
-// Gate is the workflow module's operation.Gate and operation.HoldObserver.
+// Gate is the workflow module's operation.Gate, HoldObserver and SpentObserver.
 type Gate struct {
 	// published reads the tenant's switch and, when it is on, its published definitions.
 	published func(ctx context.Context, t tenant.ID) (bool, []definitions.Published, error)
@@ -41,8 +41,9 @@ type Gate struct {
 }
 
 var (
-	_ operation.Gate         = (*Gate)(nil)
-	_ operation.HoldObserver = (*Gate)(nil)
+	_ operation.Gate          = (*Gate)(nil)
+	_ operation.HoldObserver  = (*Gate)(nil)
+	_ operation.SpentObserver = (*Gate)(nil)
 )
 
 // NewGate builds the gate over the module's database.
@@ -205,4 +206,9 @@ func (g *Gate) OnHeld(ctx context.Context, tx dbstore.Tx, op operation.HeldOpera
 		return err
 	}
 	return store.MoveTo(ctx, tx, tid, store.Move{ID: ref, Version: 1, To: state, Stage: firstStage})
+}
+
+// OnSpent implements operation.SpentObserver.
+func (*Gate) OnSpent(ctx context.Context, tx dbstore.Tx, t tenant.ID, opID, ref string, revision int) error {
+	return store.Spend(ctx, tx, t.String(), opID, ref, revision)
 }

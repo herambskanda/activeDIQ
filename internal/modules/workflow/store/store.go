@@ -108,8 +108,10 @@ const decisionsByRequestQ = `SELECT ` + decisionCols + ` FROM public.workflow_ap
   WHERE d.request_id = $4::uuid AND ` + partyR + `
   ORDER BY d.decided_at, d.id LIMIT $5`
 
-// stageDecisionsQ reads the decisions of one stage and plan hash of a Request the caller has locked.
+// stageDecisionsQ reads the decisions of one stage and plan hash, at the current plan revision, of a Request
+// the caller has locked.
 const stageDecisionsQ = `SELECT ` + decisionCols + ` FROM public.workflow_approval_decisions d
+  JOIN public.workflow_requests r ON r.tenant_id = d.tenant_id AND r.id = d.request_id AND r.plan_revision = d.plan_revision
   LEFT JOIN public.workflow_decision_comments c ON c.tenant_id = d.tenant_id AND c.decision_id = d.id
   WHERE d.tenant_id = $1::uuid AND d.request_id = $2::uuid AND d.stage = $3 AND coalesce(d.plan_hash, '') = $4
   ORDER BY d.decided_at, d.id LIMIT 10000`
