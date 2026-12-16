@@ -26,6 +26,7 @@ import (
 var (
 	errGateUnsupported = errors.New("workflow gate: the governing definition uses a criterion or assignee that is not supported yet")
 	errGateNoRoute     = errors.New("workflow gate: no routed definition for this request")
+	errGateStoreHold   = errors.New("workflow gate: a definition governs this store operation, and a request cannot release one")
 )
 
 // firstStage is the stage number of a Request's first stage; stages count from 1.
@@ -35,8 +36,9 @@ const firstStage = 1
 const routedTTL = 5 * time.Minute
 
 type routedDef struct {
-	def definitions.Published
-	at  time.Time
+	def   definitions.Published
+	store bool // the Action targets the Store
+	at    time.Time
 }
 
 // Gate is the workflow module's operation.Gate, HoldObserver and SpentObserver.
@@ -59,8 +61,8 @@ func (g *Gate) clock() time.Time {
 	return time.Now()
 }
 
-// remember keeps def for the hold of key, and drops the entries no hold came for.
-func (g *Gate) remember(key string, def definitions.Published) {
+// remember keeps v for the hold of key, and drops the entries no hold came for.
+func (g *Gate) remember(key string, v routedDef) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := g.clock()
@@ -75,15 +77,16 @@ func (g *Gate) remember(key string, def definitions.Published) {
 	if g.routed == nil {
 		g.routed = map[string]routedDef{}
 	}
-	g.routed[key] = routedDef{def: def, at: now}
+	v.at = now
+	g.routed[key] = v
 }
 
-func (g *Gate) take(key string) (definitions.Published, bool) {
+func (g *Gate) take(key string) (routedDef, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	v, ok := g.routed[key]
 	delete(g.routed, key)
-	return v.def, ok
+	return v, ok
 }
 
 var (
@@ -128,7 +131,7 @@ func (g *Gate) Route(ctx context.Context, p operation.PlanSummary) (operation.Ro
 		return allow, nil
 	}
 	ref := requestRef(p.Tenant, p.Operation)
-	g.remember(p.Tenant.String()+ref, def)
+	g.remember(p.Tenant.String()+ref, routedDef{def: def, store: p.Action.Target == operation.TargetStore})
 	return operation.Route{Kind: operation.RouteHold, Ref: ref}, nil
 }
 
@@ -209,7 +212,13 @@ func firstStageOf(def definitions.Published, requester string) (requests.State, 
 // takes the same Request back to its first stage with the new plan hash, under its pinned definition.
 func (g *Gate) OnHeld(ctx context.Context, tx dbstore.Tx, op operation.HeldOperation, ref string) error {
 	tid := op.Tenant.String()
-	def, routed := g.take(op.Tenant.String() + ref)
+	v, routed := g.take(op.Tenant.String() + ref)
+	// A Request releases through ApproveRequest, which queues chunk jobs; a Store operation applies in
+	// one transaction. So it is not held under one: failing here rolls the hold back.
+	if v.store {
+		return errGateStoreHold
+	}
+	def := v.def
 	have, found, err := store.ForOperation(ctx, tx, tid, op.Operation)
 	if err != nil {
 		return err

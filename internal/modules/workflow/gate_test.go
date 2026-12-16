@@ -99,3 +99,21 @@ func TestGateForgetsRoutesNeverHeld(t *testing.T) {
 		t.Fatalf("%d routed entries, want only the last", len(g.routed))
 	}
 }
+
+// A Request cannot release a Store operation, so none is opened for one.
+func TestGateDoesNotHoldStoreOperations(t *testing.T) {
+	g := &Gate{published: func(context.Context, tenant.ID) (bool, []definitions.Published, error) {
+		return true, []definitions.Published{gateDef("a", 1, nil)}, nil
+	}}
+	var tid tenant.ID
+	route, err := g.Route(context.Background(), operation.PlanSummary{Tenant: tid, Operation: "op", Items: 1,
+		Action: operation.Descriptor{ID: "test.action", Target: operation.TargetStore}})
+	if err != nil || route.Kind != operation.RouteHold {
+		t.Fatalf("Route = %+v, %v; want a hold", route, err)
+	}
+	// The refusal comes before the transaction is used.
+	err = g.OnHeld(context.Background(), nil, operation.HeldOperation{Tenant: tid, Operation: "op"}, route.Ref)
+	if !errors.Is(err, errGateStoreHold) {
+		t.Fatalf("OnHeld = %v; want %v", err, errGateStoreHold)
+	}
+}
