@@ -14,6 +14,7 @@ import (
 //   - authn_local_credentials: no DELETE (removing a credential is a state change of the account).
 //   - authn_signin_pepper: no UPDATE and no DELETE (the HMAC key of the throttle is written once).
 //   - authn_signin_throttle: UPDATE and DELETE stay granted (the failure counter and the purge job).
+//   - authn_an8_name_failures (migration 0133): no DELETE (the 24-hour name count is not erasable).
 //
 // Each statement runs as activediq_app inside a tenant transaction whose tenant owns a row, so a refusal
 // is the privilege check (42501) and not an RLS filter that matched nothing.
@@ -35,9 +36,11 @@ func TestSigninCredentialRuntimeGrants(t *testing.T) {
 				VALUES ($1::uuid, '\x01', 1)`},
 			{"throttle", `INSERT INTO public.authn_signin_throttle (tenant_id, key_hash, failures, window_start, not_before)
 				VALUES ($1::uuid, decode(repeat('ab', 32), 'hex'), 1, now(), now())`},
+			{"name failures", `INSERT INTO public.authn_an8_name_failures (tenant_id, account_id, window_start, failures)
+				VALUES ($1::uuid, $2::uuid, now(), 1)`},
 		} {
 			args := []any{ten}
-			if seed.name == "credential" {
+			if seed.name == "credential" || seed.name == "name failures" {
 				args = append(args, acct)
 			}
 			if err := fixtureAs(db, e.ten, seed.sql, args...); err != nil {
@@ -58,9 +61,10 @@ func TestSigninCredentialRuntimeGrants(t *testing.T) {
 		}
 
 		for name, c := range map[string]struct{ table, sql, priv string }{
-			"credentials delete": {"authn_local_credentials", `DELETE FROM public.authn_local_credentials`, "DELETE"},
-			"pepper update":      {"authn_signin_pepper", `UPDATE public.authn_signin_pepper SET key_version = 2`, "UPDATE"},
-			"pepper delete":      {"authn_signin_pepper", `DELETE FROM public.authn_signin_pepper`, "DELETE"},
+			"credentials delete":   {"authn_local_credentials", `DELETE FROM public.authn_local_credentials`, "DELETE"},
+			"name failures delete": {"authn_an8_name_failures", `DELETE FROM public.authn_an8_name_failures`, "DELETE"},
+			"pepper update":        {"authn_signin_pepper", `UPDATE public.authn_signin_pepper SET key_version = 2`, "UPDATE"},
+			"pepper delete":        {"authn_signin_pepper", `DELETE FROM public.authn_signin_pepper`, "DELETE"},
 		} {
 			t.Run("refused/"+name, func(t *testing.T) {
 				err := fixtureAs(db, e.ten, c.sql)

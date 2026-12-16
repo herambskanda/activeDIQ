@@ -8,7 +8,7 @@ import { initLocale } from "./i18n";
 export const SIGN_IN_PATH = "/sign-in";
 
 /** The API surface the session code needs; the real client satisfies it. */
-export type SessionClient = Pick<ReturnType<typeof createApiClient>, "GET" | "POST">;
+export type SessionClient = Pick<ReturnType<typeof createApiClient>, "GET" | "POST" | "PUT">;
 
 /** Asks the server whether the cookie is a live session and, if so, keeps its CSRF value. */
 export async function loadSession(client: SessionClient): Promise<boolean> {

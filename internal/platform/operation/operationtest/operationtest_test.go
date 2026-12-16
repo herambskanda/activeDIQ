@@ -38,8 +38,9 @@ const guid = "6f1c0c3e-0000-4000-8000-000000000001"
 // fixtureAction is a Store/Directory-style Action over the fake directory. The flags make it
 // deliberately wrong in one way each.
 type fixtureAction struct {
-	id  operation.ActionID
-	dir *FakeDirectory
+	silentReader bool // Plan reads nothing the fake can see
+	id           operation.ActionID
+	dir          *FakeDirectory
 	// planWritesDir / planWritesSQL make Plan write; nonIdempotent appends a fresh value on every
 	// Apply; verifyBlind makes Verify pass whatever the directory holds.
 	planWritesSQL bool
@@ -64,6 +65,11 @@ func (a *fixtureAction) Describe() operation.Descriptor {
 	return operation.Descriptor{ID: a.id, Version: 1, Permission: "test.permission", ScopeClass: authz.ScopeTenant,
 		Input: "#/components/schemas/Test", Target: operation.TargetAD,
 		Reversibility: a.class(), AuditKind: "test.changed"}
+}
+
+// Addressed names no object: the fixture is a stand-in with no inventory behind it.
+func (a *fixtureAction) Addressed(context.Context, operation.Input, operation.InventoryReader, int, int) ([]operation.Addressed, error) {
+	return []operation.Addressed{{}}, nil
 }
 
 func (a *fixtureAction) class() operation.Reversibility {
@@ -95,9 +101,13 @@ func (a *fixtureAction) Plan(ctx context.Context, pc operation.PlanContext, in o
 		}
 		val = fi.Value
 	}
+	var before []string
+	if !a.silentReader {
+		before = a.dir.Read(guid, "description")
+	}
 	sp := operation.StepPlan{
 		Target: authority.TargetRef{GUID: guid, Class: "user"}, Kind: "modify", Reversibility: a.class(),
-		Diff: []operation.Change{{Attribute: "description", Before: a.dir.Read(guid, "description"), After: []string{val}}},
+		Diff: []operation.Change{{Attribute: "description", Before: before, After: []string{val}}},
 	}
 	if a.lossy {
 		sp.ReversibilityReason = "the inverse restores description only"
@@ -231,6 +241,25 @@ func TestPlanWritingToTheFakeDirectoryFails(t *testing.T) {
 	}
 }
 
+// PlanReadsOnlyAddressed: the fixture declares no object, so only its step target may be read.
+func TestPlanReadingAnUndeclaredObjectFails(t *testing.T) {
+	a, fx := newFixture("test.thing.modify")
+	a.planHook = func() { a.dir.Asked("6f1c0c3e-0000-4000-8000-00000000000f") }
+	vs := Chk(t, a, fx)
+	if !slices.ContainsFunc(vs, func(v Violation) bool { return v.Clause == ClausePlanAddressed }) {
+		t.Fatalf("a Plan that read an undeclared object passed: %v", vs)
+	}
+}
+
+func TestDirectoryPlanRecordingNoReadFails(t *testing.T) {
+	a, fx := newFixture("test.thing.modify")
+	a.silentReader = true
+	vs := Chk(t, a, fx)
+	if !slices.ContainsFunc(vs, func(v Violation) bool { return v.Clause == ClausePlanAddressed }) {
+		t.Fatalf("a directory Plan with no recorded read passed: %v", vs)
+	}
+}
+
 func TestApplyTwiceWithOneKeyChangesStateOnce(t *testing.T) {
 	a, fx := newFixture("test.thing.modify")
 	if vs := Chk(t, a, fx); len(vs) != 0 {
@@ -316,7 +345,7 @@ func TestVerifyThatReadsTheDirectoryPasses(t *testing.T) {
 	if len(vs) != 0 {
 		t.Fatal(vs)
 	}
-	if want := []string{ClausePlanReadOnly, ClauseApplyIdempotent, ClauseVerifyAfterDrop, ClauseInverseAvailable, ClauseInverseRestores, ClauseAuditSuccess, ClauseAuditFailure, ClauseAuditDenial}; !slices.Equal(rec.Exercised, want) {
+	if want := []string{ClausePlanReadOnly, ClausePlanAddressed, ClauseApplyIdempotent, ClauseVerifyAfterDrop, ClauseInverseAvailable, ClauseInverseRestores, ClauseAuditSuccess, ClauseAuditFailure, ClauseAuditDenial}; !slices.Equal(rec.Exercised, want) {
 		t.Fatalf("exercised = %v, want %v", rec.Exercised, want)
 	}
 }
@@ -377,7 +406,7 @@ func TestCoverageRecordIsWrittenAndReadBack(t *testing.T) {
 	}
 	r := recs[0]
 	if r.Action != "test.thing.modify" || !r.Passed || r.Steps != 1 || r.Target != "ad" || r.Version != 1 ||
-		r.Test != t.Name() || r.At.IsZero() || len(r.Exercised) != 8 {
+		r.Test != t.Name() || r.At.IsZero() || len(r.Exercised) != 9 {
 		t.Fatalf("record = %+v", r)
 	}
 	if recs[1].Steps != 0 || len(recs[1].Exercised) != 1 {

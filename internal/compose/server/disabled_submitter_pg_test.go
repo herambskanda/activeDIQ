@@ -33,6 +33,18 @@ type dsCreds struct{}
 
 func (dsCreds) CredentialOf(context.Context, tenant.ID, string) (string, error) { return bkCred, nil }
 
+// dsScope is the synced inventory preauth reads at submit: every object lies under its connection, as rootFacts says live.
+type dsScope struct{}
+
+func (dsScope) InventoryFacts(_ context.Context, _ store.Tx, _ tenant.ID, qs []authority.FactsQuery) ([]operation.InventoryFacts, error) {
+	out := make([]operation.InventoryFacts, len(qs))
+	for i, q := range qs {
+		out[i] = operation.InventoryFacts{Found: true, NC: "dc=example",
+			Facts: authority.Facts{Exists: true, AncestorsComplete: true, Ancestors: []string{q.Target.Connection}}}
+	}
+	return out, nil
+}
+
 type dsIn struct{ GUID string }
 type dsPayload struct{}
 type dsOut struct{}
@@ -43,6 +55,9 @@ func dsAction(t *testing.T, conn string, writes *int) operation.Action {
 	a, err := operation.Define(operation.Typed[dsIn, dsPayload, dsOut]{
 		Descriptor: operation.Descriptor{ID: "ad.user.set", Version: 1, Permission: "objects.user.set_title", ScopeClass: authz.ScopeTenant,
 			Input: "#/components/schemas/Dir", Target: operation.TargetAD, Reversibility: operation.Reversible, AuditKind: "directory.user.changed"},
+		Addressed: func(in dsIn) []operation.AddressedRef {
+			return []operation.AddressedRef{{Ref: authority.TargetRef{Connection: conn, GUID: in.GUID, Class: "user"}}}
+		},
 		Plan: func(_ context.Context, _ operation.PlanContext, in dsIn) ([]operation.TypedStep[dsPayload], error) {
 			return []operation.TypedStep[dsPayload]{{Plan: operation.StepPlan{
 				Target: authority.TargetRef{Connection: conn, GUID: in.GUID, Class: "user", NC: "dc=example"}, Kind: "ldap.modify",
@@ -118,7 +133,7 @@ func TestQueuedOperationOfAnInactiveSubmitterIsDenied(t *testing.T) {
 				}
 				jreg := jobs.NewRegistry()
 				r, err := operation.NewRunner(operation.Config{SecretAttr: secretattr.IsStatic, DB: e.db, Audit: ch, Authz: az, Registry: reg,
-					Facts: rootFacts{}, Jobs: jreg, Keys: fixedKeys{}, Pinner: dsPins{}, Credentials: dsCreds{}})
+					Facts: rootFacts{}, Scope: dsScope{}, Jobs: jreg, Keys: fixedKeys{}, Pinner: dsPins{}, Credentials: dsCreds{}})
 				if err != nil {
 					t.Fatal(err)
 				}

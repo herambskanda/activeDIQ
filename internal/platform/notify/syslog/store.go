@@ -44,16 +44,22 @@ type Spec struct {
 // event; a plaintext write also carries its OptInEvent (TM-TB15-T7). If an audit
 // append fails, the destination is not stored. Safe for concurrent use.
 type Store struct {
-	db    *store.DB
-	audit audit.Sink
+	db       *store.DB
+	audit    audit.Sink
+	schedule ScheduleFunc
 }
 
-// NewStore returns the destination store over db, appending opt-in events to sink.
-func NewStore(db *store.DB, sink audit.Sink) (*Store, error) {
-	if db == nil || sink == nil {
-		return nil, errors.New("syslog: store needs a database and an audit sink")
+// ScheduleFunc starts the forwarding cadence of one sink, in the caller's tenant transaction
+// (audit.Jobs.ScheduleForward). It is idempotent.
+type ScheduleFunc func(ctx context.Context, tx store.Tx, t tenant.ID, sink string) error
+
+// NewStore returns the destination store over db, appending opt-in events to sink. schedule starts the
+// forwarding of every destination the store writes.
+func NewStore(db *store.DB, sink audit.Sink, schedule ScheduleFunc) (*Store, error) {
+	if db == nil || sink == nil || schedule == nil {
+		return nil, errors.New("syslog: store needs a database, an audit sink and a scheduler")
 	}
-	return &Store{db: db, audit: sink}, nil
+	return &Store{db: db, audit: sink, schedule: schedule}, nil
 }
 
 const cols = `id::text, host, port, transport, plaintext_opt_in`
@@ -166,6 +172,9 @@ func (s *Store) write(ctx context.Context, t tenant.ID, id string, sp Spec, by a
 				return fmt.Errorf("syslog: audit plaintext opt-in: %w", err)
 			}
 		}
+		if err := s.schedule(ctx, tx, t, SinkID(out.ID)); err != nil {
+			return fmt.Errorf("syslog: schedule forwarding: %w", err)
+		}
 		return nil
 	})
 	if store.IsNoRows(err) {
@@ -258,6 +267,34 @@ func (s *Store) List(ctx context.Context, t tenant.ID) ([]View, error) {
 		return nil, fmt.Errorf("syslog: list destinations: %w", err)
 	}
 	return out, nil
+}
+
+// ScheduleExisting starts the forwarding of every destination the tenant already has, in the caller's
+// tenant transaction. Start-up runs it for every tenant; it is a provision.Initialiser.
+func (s *Store) ScheduleExisting(ctx context.Context, tx store.Tx, t tenant.ID) error {
+	rows, err := tx.Query(ctx, `SELECT id::text FROM public.notify_syslog_destinations WHERE tenant_id = $1 ORDER BY id`, t.String())
+	if err != nil {
+		return fmt.Errorf("syslog: list destinations to schedule: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return fmt.Errorf("syslog: read destination id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("syslog: list destinations to schedule: %w", err)
+	}
+	rows.Close()
+	for _, id := range ids {
+		if err := s.schedule(ctx, tx, t, SinkID(id)); err != nil {
+			return fmt.Errorf("syslog: schedule forwarding: %w", err)
+		}
+	}
+	return nil
 }
 
 // Get returns the View of one destination.

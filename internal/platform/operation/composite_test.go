@@ -213,10 +213,10 @@ func TestADMemberReadsOnlyPinnedNC(t *testing.T) {
 		return oneStep(ctx, pc, nil)
 	})
 	c := boundComposite(t, m, calls(memberID))
-	if _, err := c.Plan(context.Background(), PlanContext{Facts: pinnedReader{port: ctxFacts{}, tenant: tenant.New()}}, Input(`{}`)); err != nil {
+	if _, err := c.Plan(context.Background(), PlanContext{Facts: (&Runner{cfg: Config{Facts: ctxFacts{}}}).pinnedOf(compositeDesc(memberID), tenant.New(), nil, nil, false)}, Input(`{}`)); err != nil {
 		t.Fatal(err)
 	}
-	if !errors.Is(readErr, ErrInvalid) || !strings.Contains(readErr.Error(), "no DC pin") {
+	if !errors.Is(readErr, ErrNoPin) {
 		t.Fatalf("unpinned read by an AD member = %v, want refused", readErr)
 	}
 }

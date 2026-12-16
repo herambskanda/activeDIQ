@@ -9,14 +9,18 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
+	"github.com/skenzeriq/activediq/internal/platform/store"
 )
+
+// planJobTimeout bounds one chunked-plan job; Config.PlanDeadline stays above it.
+const planJobTimeout = 10 * time.Minute
 
 // registerJobs registers the job kinds of the persisted path (ADR-0005 rule 6). All are ManagedTx kinds:
 // a body never holds a transaction across a directory call. The job is only a driver; the state lives
 // in the operation_steps rows, so a lost job is re-driven by the sweeper and a duplicate is harmless.
 func (r *Runner) registerJobs(reg *jobs.Registry) error {
 	kinds := []jobs.Kind{
-		{Name: JobPlan, Timeout: 10 * time.Minute, Mode: jobs.ModeManagedTx,
+		{Name: JobPlan, Timeout: planJobTimeout, Mode: jobs.ModeManagedTx,
 			ValidateArgs: func(a jsontext.Value) error { return decodeArgs(a, &planArgs{}) },
 			RunManaged: func(ctx context.Context, run jobs.TenantTx, c jobs.Claimed) error {
 				var a planArgs
@@ -25,6 +29,13 @@ func (r *Runner) registerJobs(reg *jobs.Registry) error {
 				}
 				return r.PlanChunk(ctx, c.Tenant, run.Run, a)
 			}},
+		planExpireKind(func(ctx context.Context, run jobs.TenantTx, c jobs.Claimed) error {
+			var a planExpireArgs
+			if err := decodeArgs(c.Args, &a); err != nil {
+				return &jobs.Failure{Code: "bad_args", Permanent: true, Err: err}
+			}
+			return r.expirePlan(ctx, c.Tenant, run.Run, a)
+		}),
 		{Name: JobApply, Timeout: 30 * time.Minute, Mode: jobs.ModeManagedTx,
 			ValidateArgs: func(a jsontext.Value) error { return decodeArgs(a, &chunkArgs{}) },
 			RunManaged: func(ctx context.Context, run jobs.TenantTx, c jobs.Claimed) error {
@@ -48,10 +59,16 @@ func (r *Runner) registerJobs(reg *jobs.Registry) error {
 				_, err := r.Reconcile(ctx, c.Tenant, run.Run, 50)
 				return err
 			}},
-		{Name: JobSweep, Timeout: 10 * time.Minute, Mode: jobs.ModeManagedTx,
-			RunManaged: func(ctx context.Context, run jobs.TenantTx, c jobs.Claimed) error {
-				return r.Sweep(ctx, c.Tenant, run.Run)
-			}},
+		sweepKind(func(ctx context.Context, run jobs.TenantTx, c jobs.Claimed) error {
+			// The successor is queued first, in its own transaction, so a failing sweep never ends the
+			// cadence (the managed transaction of Sweep would roll a successor queued inside it back).
+			if err := run.Run(ctx, func(ctx context.Context, tx store.Tx) error {
+				return enqueueSweep(ctx, r.cfg.Jobs, tx, c.Tenant, r.cfg.Now().Add(r.cfg.SweepEvery), r.cfg.SweepEvery, false)
+			}); err != nil {
+				return &jobs.Failure{Code: "sweep_reschedule_failed", Err: err}
+			}
+			return r.Sweep(ctx, c.Tenant, run.Run)
+		}),
 	}
 	for _, k := range kinds {
 		if err := reg.Register(k); err != nil {

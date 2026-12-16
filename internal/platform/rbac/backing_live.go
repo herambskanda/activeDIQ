@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
@@ -83,20 +84,42 @@ type FactsReader interface {
 	Facts(ctx context.Context, pins authority.Pins, q authority.FactsQuery) (authority.Facts, error)
 }
 
-type liveRoots struct{ facts FactsReader }
+// RootNCs says which naming context an OU root lives in, from the synced inventory (the K-S3 ScopeReader
+// row of the root object, ADR-0005 amendment M2b-F4K P4c 25a). ok is false when the inventory does not know
+// the object. It reads no directory.
+type RootNCs interface {
+	NCOf(ctx context.Context, t tenant.ID, connection, guid string) (nc authority.NamingContextID, ok bool, err error)
+}
+
+// RootOption configures NewRootResolver.
+type RootOption func(*liveRoots)
+
+// WithRootNCs lets an OU root be read on the pinned DC of its naming context. Without it, only a
+// NamingContext root (whose GUID is its context) is known to be in a pinned context and every other root is
+// read under R-ROOT.
+func WithRootNCs(n RootNCs) RootOption { return func(r *liveRoots) { r.ncs = n } }
+
+type liveRoots struct {
+	facts FactsReader
+	ncs   RootNCs
+}
 
 // NewRootResolver returns the RootResolver that reads a root's ancestor chain live through the
 // directory client, never from storage or the request. A root whose chain was not read in full
 // resolves as not Complete, which authz refuses. The read is a plain read of a container, not a
 // write, so it carries no DC pins: the connector read adapter picks the DC.
-func NewRootResolver(f FactsReader) (RootResolver, error) {
+func NewRootResolver(f FactsReader, opts ...RootOption) (RootResolver, error) {
 	if f == nil {
 		return nil, errors.New("rbac: root resolver needs a facts reader")
 	}
-	return &liveRoots{facts: f}, nil
+	r := &liveRoots{facts: f}
+	for _, o := range opts {
+		o(r)
+	}
+	return r, nil
 }
 
-func (r *liveRoots) Resolve(ctx context.Context, _ tenant.ID, root Root) (authz.ScopeRoot, error) {
+func (r *liveRoots) Resolve(ctx context.Context, t tenant.ID, root Root) (authz.ScopeRoot, error) {
 	id, err := authz.ParseObjectID(root.GUID)
 	if err != nil {
 		return authz.ScopeRoot{}, err
@@ -112,10 +135,31 @@ func (r *liveRoots) Resolve(ctx context.Context, _ tenant.ID, root Root) (authz.
 	if root.Connection == "" {
 		return authz.ScopeRoot{}, errors.New("rbac: root has no connection")
 	}
-	f, err := r.facts.Facts(ctx, nil, authority.FactsQuery{
-		Target:   authority.TargetRef{Connection: root.Connection, GUID: root.GUID},
-		Ancestry: true,
-	})
+	q := authority.FactsQuery{Target: authority.TargetRef{Connection: root.Connection, GUID: root.GUID}, Ancestry: true}
+	// A root in a naming context the operation is pinned in is read on that DC: this read decides a write
+	// (backing guard, ADR-0005 amendment M2b-F4K P4c 25a). A root in any other context is read unpinned,
+	// rule R-ROOT, an accepted residual: an incomplete chain fails closed (ReasonBackingIncomplete), but a
+	// lagging DC returns a complete old chain, so for up to one replication window after a root is moved out
+	// of the caller's scope the old position can still grant. This covers roots outside the pinned naming
+	// contexts, the Store grant paths and preauth. A NamingContext root is its own context; an OU root's
+	// context is the one the inventory row of the root names (RootNCs).
+	var pins authority.Pins
+	held := authority.PinsFrom(ctx)
+	nc, in := pinnedRootNC(root, held)
+	if !in && root.Kind != NamingContext && r.ncs != nil && len(held) > 0 {
+		rnc, ok, err := r.ncs.NCOf(ctx, t, root.Connection, root.GUID)
+		if err != nil {
+			return authz.ScopeRoot{}, fmt.Errorf("rbac: reading root naming context: %w", err)
+		}
+		if ok && held[rnc] != "" {
+			nc, in = rnc, true
+		}
+	}
+	if in {
+		q.Target.NC = nc
+		pins = held
+	}
+	f, err := r.facts.Facts(ctx, pins, q)
 	if err != nil {
 		return authz.ScopeRoot{}, fmt.Errorf("rbac: reading root ancestry: %w", err)
 	}
@@ -131,4 +175,17 @@ func (r *liveRoots) Resolve(ctx context.Context, _ tenant.ID, root Root) (authz.
 		out.Ancestors = append(out.Ancestors, aid)
 	}
 	return out, nil
+}
+
+// pinnedRootNC returns the key in pins of the naming context root is the head of, when pins holds it.
+func pinnedRootNC(root Root, pins authority.Pins) (authority.NamingContextID, bool) {
+	if root.Kind != NamingContext {
+		return "", false
+	}
+	for nc, host := range pins {
+		if host != "" && strings.EqualFold(string(nc), root.GUID) {
+			return nc, true
+		}
+	}
+	return "", false
 }

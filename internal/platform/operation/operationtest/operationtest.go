@@ -12,6 +12,10 @@
 //	plan-read-only      Plan's store transaction is not READ ONLY, or Plan wrote or tried to write
 //	                    to the store or the fake directory;
 //	apply-idempotent    Apply run a second time with the same step key changes state again;
+//	plan-reads-only-addressed
+//	                    Plan of a directory Action reads (FakeDirectory.Read or Asked) an object that is
+//	                    neither addressed, nor a planned step's target, nor an ancestor of either
+//	                    (Fixture.Facts);
 //	verify-after-drop   Verify still passes after the fake directory drops the write Apply made;
 //	inverse-available   a step the Plan calls Reversible or Lossy has an Inverse that returns
 //	                    ErrIrreversible (O5, third clause) or that does not encode;
@@ -84,6 +88,7 @@ const (
 	ClauseDescriptor      = "descriptor"
 	ClauseRun             = "run"
 	ClausePlanReadOnly    = "plan-read-only"
+	ClausePlanAddressed   = "plan-reads-only-addressed"
 	ClauseApplyIdempotent = "apply-idempotent"
 	ClauseVerifyAfterDrop = "verify-after-drop"
 
@@ -254,7 +259,7 @@ func exercised(h, hf, hd *harness) []string {
 		x.mu.Unlock()
 	}
 	var out []string
-	for _, c := range []string{ClausePlanReadOnly, ClauseApplyIdempotent, ClauseVerifyAfterDrop, ClauseInverseAvailable,
+	for _, c := range []string{ClausePlanReadOnly, ClausePlanAddressed, ClauseApplyIdempotent, ClauseVerifyAfterDrop, ClauseInverseAvailable,
 		ClauseInverseRestores, ClauseLossyUndeclared, ClauseAuditSuccess, ClauseAuditFailure, ClauseAuditDenial} {
 		if have[c] {
 			out = append(out, c)
@@ -423,7 +428,13 @@ func (p *probe) Plan(ctx context.Context, pc operation.PlanContext, in operation
 		h.beforeState, h.haveBefore = h.state(), true
 	}
 	h.mu.Unlock()
+	if h.mode == modeSuccess && h.fx.Directory != nil {
+		h.fx.Directory.noteReads()
+	}
 	steps, err := h.inner.Plan(ctx, pc, in)
+	if h.mode == modeSuccess && h.fx.Directory != nil {
+		h.checkAddressed(ctx, pc, in, steps, h.fx.Directory.takeReads())
+	}
 	if h.mode == modeSuccess && h.fx.Directory != nil {
 		if n := h.fx.Directory.Writes() - before; n > 0 {
 			h.fail(ClausePlanReadOnly, "Plan made %d write attempt(s) on the fake directory", n)
@@ -436,6 +447,58 @@ func (p *probe) Plan(ctx context.Context, pc operation.PlanContext, in operation
 		h.deny.setAllowed(len(steps)) // the Plan-time authorisation of each step passes; the re-check does not
 	}
 	return steps, err
+}
+
+// checkAddressed fails the run for every object Plan read that the Action did not declare: preauth
+// decided scope on the declared objects only (ADR-0005 amendment M2b-F4K P1). A Store Action reads no
+// directory object. A single Action is one unit (first 0, n 1).
+func (h *harness) checkAddressed(ctx context.Context, pc operation.PlanContext, in operation.Input, steps []operation.StepPlan, reads []string) {
+	a, ok := h.inner.(operation.Addresser)
+	if !ok || h.d.Target == operation.TargetStore {
+		return
+	}
+	h.exercise(ClausePlanAddressed)
+	// A directory Plan reads the directory. None recorded means the fake reader does not report its
+	// reads, and the clause would judge nothing.
+	if len(reads) == 0 && len(steps) > 0 {
+		h.fail(ClausePlanAddressed, "Plan recorded no directory read (the fake reader must call FakeDirectory.Asked)")
+		return
+	}
+	units, err := a.Addressed(ctx, in, nil, 0, 1)
+	if err != nil {
+		h.fail(ClausePlanAddressed, "Addressed refused the input: %v", err)
+		return
+	}
+	var refs []authority.TargetRef
+	for _, u := range units {
+		for _, r := range u.Refs {
+			refs = append(refs, r.Ref)
+		}
+	}
+	for _, s := range steps {
+		refs = append(refs, s.Target)
+	}
+	known := map[string]bool{}
+	for _, ref := range refs {
+		known[ref.GUID], known[ref.Parent] = true, true
+		if h.fx.Facts == nil {
+			continue
+		}
+		f, err := h.fx.Facts.Facts(ctx, pc.Pins, authority.FactsQuery{Target: ref, Ancestry: true})
+		if err != nil {
+			h.fail(ClausePlanAddressed, "ancestry of %q: %v", ref.GUID, err)
+			return
+		}
+		for _, g := range f.Ancestors {
+			known[g] = true
+		}
+	}
+	slices.Sort(reads)
+	for _, g := range slices.Compact(reads) {
+		if !known[g] {
+			h.fail(ClausePlanAddressed, "Plan read object %q, which is not addressed, a step target or an ancestor", g)
+		}
+	}
 }
 
 func orMap(m map[string]bool) map[string]bool {

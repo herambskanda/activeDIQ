@@ -82,10 +82,10 @@ func (*authzFake) FactsQuery(_ authority.Chain, _ authz.Permission, t authority.
 func (a *authzFake) Authorize(_ context.Context, c authority.Chain, _ authz.Permission, tr authority.TargetRef, _ authority.Facts) error {
 	n := a.calls.Add(1)
 	if a.denyAt2[[2]string{string(c.Requester.ID), tr.GUID}] {
-		return errors.New("not in scope")
+		return fmt.Errorf("%w: not in scope", authority.ErrDenied)
 	}
 	if a.deny[c.Requester.ID] || (a.denyAt.Load() > 0 && n >= a.denyAt.Load()) {
-		return errors.New("not in scope")
+		return fmt.Errorf("%w: not in scope", authority.ErrDenied)
 	}
 	return nil
 }
@@ -575,7 +575,7 @@ func TestRequestAndTargetValidation(t *testing.T) {
 		t.Fatal("a rejected request opened a transaction")
 	}
 	dir := Descriptor{ID: "objects.user.create", Version: 1, Permission: "p", ScopeClass: authz.ScopeTenant, Input: "i", Target: TargetAD, Reversibility: Reversible, AuditKind: "k"}
-	a, _ := Define(Typed[in, payload, out]{Descriptor: dir,
+	a, _ := Define(Typed[in, payload, out]{Descriptor: dir, Addressed: func(in) []AddressedRef { return nil },
 		Plan:  func(context.Context, PlanContext, in) ([]TypedStep[payload], error) { return nil, nil },
 		Apply: func(context.Context, step.Step, TypedStep[payload]) (out, error) { return out{}, nil },
 		Verify: func(context.Context, step.Step, TypedStep[payload], out) (Verdict, error) {
@@ -639,7 +639,8 @@ func (p pinsFacts) Facts(_ context.Context, pins authority.Pins, _ authority.Fac
 	return authority.Facts{Exists: true}, nil
 }
 
-func TestPlanAndGateReadFactsOnTheRequestPins(t *testing.T) {
+// A Store run reads facts with no pins (storePinned, R-STORE); Plan still gets its own copy of the pin map.
+func TestStoreRunGateAndPlanReadFactsWithoutPins(t *testing.T) {
 	pins := authority.Pins{"nc-1": "dc1.example"}
 	var got []authority.Pins
 	var planPins authority.Pins
@@ -660,8 +661,8 @@ func TestPlanAndGateReadFactsOnTheRequestPins(t *testing.T) {
 		t.Fatal("facts were never read")
 	}
 	for i, p := range got {
-		if p["nc-1"] != "dc1.example" {
-			t.Errorf("facts read %d on pins %v, want the request's pins", i, p)
+		if len(p) != 0 {
+			t.Errorf("facts read %d on pins %v, a Store run holds none", i, p)
 		}
 	}
 }
@@ -693,7 +694,9 @@ func TestDirectoryGateRefusesAnNCWithoutAPin(t *testing.T) {
 	}
 }
 
-func TestPlanContextFactsAreBoundToTheRequestPins(t *testing.T) {
+// A Store run has no DC pin (storePinned, rule R-STORE): Plan's reads reach the port with no pins, whatever
+// pins the request carried, and the request's map is not aliased.
+func TestStorePlanFactsCarryNoPins(t *testing.T) {
 	pins := authority.Pins{"nc-1": "dc1.example"}
 	var got []authority.Pins
 	var planErr error
@@ -712,24 +715,21 @@ func TestPlanContextFactsAreBoundToTheRequestPins(t *testing.T) {
 	if len(got) < 2 { // gate read plus Plan's read
 		t.Fatalf("expected Plan's read to reach the port, got %d reads", len(got))
 	}
-	got[len(got)-1]["nc-1"] = "mutated"
-	if pins["nc-1"] != "dc1.example" {
-		t.Fatal("Plan's read aliased the request pins")
+	if last := got[len(got)-1]; len(last) != 0 {
+		t.Fatalf("a Store plan read carried pins %v", last)
 	}
-	for i, p := range got[:len(got)-1] {
-		if p["nc-1"] != "dc1.example" {
-			t.Errorf("read %d on pins %v", i, p)
-		}
+	if pins["nc-1"] != "dc1.example" {
+		t.Fatal("the request pins were modified")
 	}
 }
 
 func TestPinnedReaderRefusesUnpinnedADTargetBeforeThePort(t *testing.T) {
 	var got []authority.Pins
-	pr := pinnedReader{port: pinsFacts{&got}, ad: true, pins: authority.Pins{"nc-1": "dc1.example"}}
+	pr := Pinned{port: pinsFacts{&got}, kind: kindAD, pins: authority.Pins{"nc-1": "dc1.example"}}
 	for name, nc := range map[string]authority.NamingContextID{"empty NC": "", "unpinned NC": "nc-2"} {
 		_, err := pr.Facts(context.Background(), authority.FactsQuery{Target: authority.TargetRef{GUID: "g", NC: nc}})
-		if !errors.Is(err, ErrInvalid) {
-			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
+		if !errors.Is(err, ErrNoPin) {
+			t.Errorf("%s: err = %v, want ErrNoPin", name, err)
 		}
 	}
 	if len(got) != 0 {
@@ -753,6 +753,9 @@ func (d dirStub) Describe() Descriptor {
 func (d dirStub) Plan(context.Context, PlanContext, Input) ([]StepPlan, error) {
 	*d.planned++
 	return nil, nil
+}
+func (dirStub) Addressed(context.Context, Input, InventoryReader, int, int) ([]Addressed, error) {
+	return []Addressed{{Refs: []AddressedRef{{Ref: authority.TargetRef{Connection: "c1", GUID: "22222222-2222-4222-8222-222222222222"}}}}}, nil
 }
 func (dirStub) Apply(context.Context, step.Step, StepPlan) (Outcome, error) { return Outcome{}, nil }
 func (dirStub) Verify(context.Context, step.Step, StepPlan, Outcome) (Verdict, error) {
@@ -787,22 +790,22 @@ func TestDirectoryActionWithNoFactsPortIsRefusedBeforePlan(t *testing.T) {
 
 func TestPinnedReaderNilPortFailsClosedForDirectoryTargetsOnly(t *testing.T) {
 	q := authority.FactsQuery{Target: authority.TargetRef{GUID: "g", NC: "nc-1"}}
-	for _, pr := range []pinnedReader{
-		{ad: true, pins: authority.Pins{"nc-1": "dc1"}},
-		{pins: authority.Pins{"nc-1": "dc1"}}, // Entra
+	for _, pr := range []Pinned{
+		{kind: kindAD, pins: authority.Pins{"nc-1": "dc1"}},
+		{kind: kindOther, pins: authority.Pins{"nc-1": "dc1"}}, // Entra
 	} {
 		if f, err := pr.Facts(context.Background(), q); !errors.Is(err, ErrInvalid) || f.Tier0 || f.Exists {
 			t.Errorf("directory reader: facts=%+v err=%v, want ErrInvalid", f, err)
 		}
 	}
-	if _, err := (pinnedReader{store: true}).Facts(context.Background(), q); err != nil {
+	if _, err := (Pinned{kind: kindStore}).Facts(context.Background(), q); err != nil {
 		t.Errorf("store reader with nil port: %v, want unchanged (no error)", err)
 	}
 }
 
-// Compile-time guard (T-0338): PlanContext.Facts takes PinnedFacts, which pinnedReader satisfies and
+// Compile-time guard (T-0338): PlanContext.Facts takes PinnedFacts, which Pinned satisfies and
 // the raw LiveFacts port must not, so no code path can plan against unpinned reads.
-var _ PinnedFacts = pinnedReader{}
+var _ PinnedFacts = Pinned{}
 
 func TestLiveFactsIsNotPinnedFacts(t *testing.T) {
 	var lf any = LiveFacts(pinsFacts{})
@@ -830,16 +833,19 @@ func TestAuthoriseTargetAppliesTenantAndDSAPins(t *testing.T) {
 	chain := authority.Chain{Requester: authority.Principal{ID: "alice", Kind: authority.Human}}
 	tr := authority.TargetRef{GUID: "g1", NC: "nc-1"}
 	pins := authority.Pins{"nc-1": "dc1.example"}
-	if got := r.authoriseTarget(context.Background(), tenant.New(), chain, "p", tr, pins, authority.DSAPins{"nc-1": "guid"}); got != "" {
+	tn := tenant.New()
+	pin := Pinned{port: ctxFacts{}, kind: kindAD, pins: pins, dsas: authority.DSAPins{"nc-1": "guid"}, tenant: tn}
+	if got := r.authoriseTarget(context.Background(), tn, chain, "p", tr, pin); got != "" {
 		t.Fatalf("pinned read blocked: %q", got)
 	}
-	if got := r.authoriseTarget(context.Background(), tenant.New(), chain, "p", tr, pins, nil); got != "facts_unavailable" {
+	noDSA := Pinned{port: ctxFacts{}, kind: kindAD, pins: pins, tenant: tn}
+	if got := r.authoriseTarget(context.Background(), tn, chain, "p", tr, noDSA); got != "facts_unavailable" {
 		t.Fatalf("unpinned read: %q, want facts_unavailable (the fake must really require the pins)", got)
 	}
 }
 
 func TestPlanReaderCarriesTenantAndDSAPins(t *testing.T) {
-	pr := pinnedReader{port: ctxFacts{}, ad: true, pins: authority.Pins{"nc-1": "dc1"}, dsas: authority.DSAPins{"nc-1": "guid"}, tenant: tenant.New()}
+	pr := Pinned{port: ctxFacts{}, kind: kindAD, pins: authority.Pins{"nc-1": "dc1"}, dsas: authority.DSAPins{"nc-1": "guid"}, tenant: tenant.New()}
 	if _, err := pr.Facts(context.Background(), authority.FactsQuery{Target: authority.TargetRef{NC: "nc-1"}}); err != nil {
 		t.Fatal(err)
 	}

@@ -210,6 +210,9 @@ type Verdict struct {
 	Reason string // machine reason code when !OK
 	// Tier0 lists the objects an Action's own Verify found tier0, when Reason is tier0_after_write.
 	Tier0 []step.Tier0Finding
+	// Object is the objectGUID the read-back confirmed as the planned object; empty unless OK (ADR-0005
+	// amendment M2b-F4K P7). For a create it is what Verify located itself, never what Apply reported.
+	Object string
 }
 
 // Confirmation is one thing a caller confirms after reading a preview. Kind is a closed vocabulary shared

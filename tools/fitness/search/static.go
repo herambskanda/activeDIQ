@@ -314,8 +314,8 @@ func (c *checker) use(p *packages.Package, id *ast.Ident, fn *types.Func, dir st
 			c.add("SE1", "scope-renderer", p, id.Pos(), "ReadScope."+fn.Name()+" is called outside "+reportsqlDir+": one renderer turns a scope into SQL (ADR-0011 SE1)")
 		case memberMethods[fn.Name()] && !under(dir, authzDir):
 			c.add("SE1", "scope-members", p, id.Pos(), "ReadScope."+fn.Name()+" is called outside "+authzDir+": an in-memory scope decision is a second renderer (ADR-0011 SE1)")
-		case fn.Name() == "Connections" && !under(dir, authzDir) && dir != reportsqlDir && dir != reportsRunDir && !under(dir, searchDir):
-			c.add("SE1", "scope-connections", p, id.Pos(), "ReadScope.Connections is called outside "+authzDir+", "+reportsqlDir+", "+reportsRunDir+" and "+searchDir+": only freshness labelling may read the connection list (ADR-0011 SE1)")
+		case fn.Name() == "Connections" && !under(dir, authzDir) && dir != reportsqlDir && dir != reportsRunDir && dir != inventoryDir && !under(dir, searchDir):
+			c.add("SE1", "scope-connections", p, id.Pos(), "ReadScope.Connections is called outside "+authzDir+", "+reportsqlDir+", "+reportsRunDir+", "+searchDir+" and "+inventoryDir+": only freshness labelling may read the connection list (ADR-0011 SE1)")
 		}
 	}
 	if fn.Name() == "CompileSearch" && c.dirOf(fn.Pkg().Path()) == reportsqlDir && dir != reportsqlDir && dir != inventoryDir {

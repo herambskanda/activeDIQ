@@ -38,7 +38,7 @@ func (r *Runner) checkApprover(ctx context.Context, op opRecord, ap Approval, ne
 	}
 	if r.cfg.Provenance == nil {
 		// Fail closed: without the provenance source the sock-puppet rule cannot be evaluated.
-		r.alert(ctx, Alert{Severity: "high", Reason: "provenance_unavailable", Operation: op.ID, Principal: ap.Principal.ID})
+		r.alert(ctx, op.Tenant, r.approvalAlert(SeverityHigh, "provenance_unavailable", op.ID, ap))
 		return fmt.Errorf("%w: sock-puppet check unavailable", ErrSockPuppet)
 	}
 	since := r.cfg.Now().Add(-sockPuppetWindow)
@@ -50,11 +50,11 @@ func (r *Runner) checkApprover(ctx context.Context, op opRecord, ap Approval, ne
 		for _, dir := range [2][2]authority.PrincipalID{{ap.Principal.ID, m}, {m, ap.Principal.ID}} {
 			tied, err := r.cfg.Provenance.Tied(ctx, dir[0], dir[1], since)
 			if err != nil {
-				r.alert(ctx, Alert{Severity: "high", Reason: "provenance_error", Operation: op.ID, Principal: ap.Principal.ID})
+				r.alert(ctx, op.Tenant, r.approvalAlert(SeverityHigh, "provenance_error", op.ID, ap))
 				return fmt.Errorf("%w: sock-puppet check failed: %w", ErrSockPuppet, err)
 			}
 			if tied {
-				r.alert(ctx, Alert{Severity: "critical", Reason: "sock_puppet_approval", Operation: op.ID, Principal: ap.Principal.ID})
+				r.alert(ctx, op.Tenant, r.approvalAlert(SeverityCritical, "sock_puppet_approval", op.ID, ap))
 				return ErrSockPuppet
 			}
 		}
@@ -93,8 +93,13 @@ WHERE tenant_id = $1::uuid AND operation_id = $2::uuid ORDER BY item_no`, t.Stri
 // requireApproverScope demands operation.approve over every item of the operation.
 func (r *Runner) requireApproverScope(ctx context.Context, op opRecord, targets []authority.TargetRef, p authority.Principal) error {
 	approver := authority.Chain{Requester: p}
+	act, ok := r.cfg.Registry.Lookup(op.Action)
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrUnknown, op.Action)
+	}
+	pin := r.pinFromOp(op, act.Describe()) // the approver is authorised on the operation's own DC pins
 	for _, tr := range targets {
-		if reason := r.authoriseTarget(ctx, op.Tenant, approver, PermApprove, tr, op.Pins, op.DSAs); reason != "" {
+		if reason := r.authoriseTarget(ctx, op.Tenant, approver, PermApprove, tr, pin); reason != "" {
 			return fmt.Errorf("%w: %s", ErrNotApprover, reason)
 		}
 	}

@@ -60,6 +60,8 @@ type opRecord struct {
 	ApprovedBy   string
 	ApprovedHash string
 	ChunkSize    int
+	// PinExact: the DC pin was demanded exactly (If-Match, undo); a re-plan never moves it.
+	PinExact bool
 }
 
 type chainJSON struct {
@@ -69,7 +71,7 @@ type chainJSON struct {
 const opColumns = `id::text, action_id, action_version, origin, requester_id, requester_kind, via, state,
   COALESCE(plan_hash, ''), plan_revision, plan_valid_until, pins, dsa_guids, input, COALESCE(hold_reason, ''),
   COALESCE(request_ref, ''), COALESCE(max_objects, 0), step_up_fresh, COALESCE(approved_by, ''),
-  COALESCE(approved_plan_hash, ''), chunk_size`
+  COALESCE(approved_plan_hash, ''), chunk_size, pin_exact`
 
 const selectOp = `SELECT ` + opColumns + ` FROM public.operations WHERE tenant_id = $1::uuid AND id = $2::uuid`
 const selectOpLocked = selectOp + ` FOR UPDATE`
@@ -80,7 +82,7 @@ func scanOp(row interface{ Scan(...any) error }) (opRecord, error) {
 	var kind, state, action, hold string
 	err := row.Scan(&o.ID, &action, &o.Version, &o.Origin, &o.Chain.Requester.ID, &kind, &via, &state,
 		&o.PlanHash, &o.Revision, &o.ValidUntil, &pins, &dsas, &o.Input, &hold, &o.RequestRef, &o.MaxObjects,
-		&o.StepUpFresh, &o.ApprovedBy, &o.ApprovedHash, &o.ChunkSize)
+		&o.StepUpFresh, &o.ApprovedBy, &o.ApprovedHash, &o.ChunkSize, &o.PinExact)
 	if err != nil {
 		if store.IsNoRows(err) {
 			return opRecord{}, ErrNotFound
@@ -286,4 +288,36 @@ WHERE tenant_id = $1::uuid AND operation_id = $2::uuid AND state = 'verified'`, 
 		return fmt.Errorf("operation: undone steps: %w", err)
 	}
 	return nil
+}
+
+// storedOutcome is what operation_steps.outcome holds for an applied step: exactly the two fields a later
+// reader needs (ADR-0005 amendment M2b-F4K P7). It is an explicit struct, never Outcome itself: Outcome
+// also carries Tier0 findings and the Created bindings of M2c-F0, and a decoded value of either must
+// never reach a deferred or reconciled Verify. Payload is the Action's own typed Out (the undo of a
+// create reads the created GUID from it); an Out type carries no secret and no DN.
+type storedOutcome struct {
+	AlreadyApplied bool
+	Payload        []byte `json:",omitempty"`
+}
+
+// decodeStoredOutcome reads a stored outcome back for the deferred read-back. A row with none (a step
+// recorded before outcomes were stored, or recovered) is the zero Outcome.
+func decodeStoredOutcome(b []byte) (Outcome, error) {
+	if len(b) == 0 {
+		return Outcome{}, nil
+	}
+	var s storedOutcome
+	if err := json.Unmarshal(b, &s); err != nil {
+		return Outcome{}, fmt.Errorf("operation: corrupt stored outcome: %w", err)
+	}
+	return Outcome{AlreadyApplied: s.AlreadyApplied, Payload: s.Payload}, nil
+}
+
+// encodeStoredOutcome is the one writer of operation_steps.outcome for a directory step.
+func encodeStoredOutcome(o Outcome) []byte {
+	b, err := json.Marshal(storedOutcome{AlreadyApplied: o.AlreadyApplied, Payload: o.Payload}, json.Deterministic(true))
+	if err != nil { // a struct of a bool and a byte slice cannot fail to encode
+		panic("operation: encoding a stored outcome: " + err.Error())
+	}
+	return b
 }

@@ -153,3 +153,12 @@ func RenewedPastTTL(q Query, pattern store.LikePattern, ttl time.Duration) (stri
 	}
 	return v[0], nil
 }
+
+// DiscardKind discards every job of the kind, as if each had used its last attempt.
+func DiscardKind(t testing.TB, exec Exec, kind string) {
+	t.Helper()
+	if err := exec(context.Background(),
+		`UPDATE public.jobs SET state = 'discarded', finalized_at = now() WHERE kind = $1`, kind); err != nil {
+		t.Fatalf("jobstest: discard %s jobs: %v", kind, err)
+	}
+}

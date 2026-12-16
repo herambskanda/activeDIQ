@@ -22,6 +22,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
+	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
@@ -85,6 +86,19 @@ func (w *world) Facts(_ context.Context, _ authority.Pins, _ authority.FactsQuer
 	return w.facts()
 }
 
+// InventoryFacts is the inventory preauth reads at submit: the same world, as it is at that moment.
+func (w *world) InventoryFacts(_ context.Context, _ store.Tx, _ tenant.ID, qs []authority.FactsQuery) ([]InventoryFacts, error) {
+	f, err := w.facts()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]InventoryFacts, len(qs))
+	for i := range qs {
+		out[i] = InventoryFacts{Found: true, NC: "dc=example", Facts: f}
+	}
+	return out, nil
+}
+
 type scopeRig struct {
 	*prig
 	w *world
@@ -103,6 +117,7 @@ func newScopeRig(t *testing.T, s *storetest.Server, roots ...rbac.Root) *scopeRi
 	}
 	p.r.cfg.Authz = a
 	p.r.cfg.Facts = w
+	p.r.cfg.Scope = w
 	p.dir.live = func(context.Context, authority.FactsQuery) (authority.Facts, error) { return w.facts() }
 	return &scopeRig{prig: p, w: w}
 }

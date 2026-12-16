@@ -78,9 +78,6 @@ func startFleet(ctx context.Context, cfg config.Config, d fleetListenerDeps) (*f
 	if err != nil {
 		return nil, fmt.Errorf("server: fleet installation keys: %w", err)
 	}
-	if err := initPlatformChain(ctx, d.DB, audit.NewPlatformCheckpointer(d.Chainer, ik)); err != nil {
-		return nil, err
-	}
 	names := make([]string, 0, len(cfg.FleetEndpoints))
 	d.Enroller.Endpoints = nil
 	for _, e := range cfg.FleetEndpoints {
@@ -164,18 +161,6 @@ func startFleet(ctx context.Context, cfg config.Config, d fleetListenerDeps) (*f
 	// The pin is public (ADR-0008 item 3): operators give it to a component with its token.
 	log.Info("server: fleet listening (TLS)", "addr", l.addr, "server_pin", l.pin)
 	return l, nil
-}
-
-// initPlatformChain commits the platform chain's head, then its checkpoint key. Two transactions: the
-// installation key source records on the chain in its own transaction and must see the head.
-func initPlatformChain(ctx context.Context, db *store.DB, cp *audit.PlatformCheckpointer) error {
-	if err := db.WithPlatform(ctx, "fleet: create the platform audit chain head", cp.InitHead); err != nil {
-		return fmt.Errorf("server: platform audit chain: %w", err)
-	}
-	if err := db.WithPlatform(ctx, "fleet: initialise the platform audit chain", cp.InitPlatform); err != nil {
-		return fmt.Errorf("server: platform audit chain: %w", err)
-	}
-	return nil
 }
 
 // renewAt is two thirds of the way through the certificate's life (ADR-0008 item 6).
