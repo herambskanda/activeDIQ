@@ -60,7 +60,7 @@ func raiseReadAcknowledge(t *testing.T, server *storetest.Server) {
 	requester, other, request, op := id(), id(), id(), id()
 	must(a, func(ctx context.Context, tx dbstore.Tx) error {
 		for _, acc := range []string{requester, other} {
-			if _, err := tx.Exec(ctx, `INSERT INTO public.authn_accounts (tenant_id, id, kind, display_name) VALUES ($1::uuid, $2::uuid, 'local', 'x')`, a.String(), acc); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO public.authn_accounts (tenant_id, id, kind, display_name, created_by) VALUES ($1::uuid, $2::uuid, 'local', 'x', 'system')`, a.String(), acc); err != nil {
 				return err
 			}
 		}
