@@ -28,7 +28,6 @@ const (
 // The codes of a mail that must no longer be sent.
 const (
 	codeNoAlert     = "alert_not_visible"
-	codeNotAnAdmin  = "recipient_not_admin"
 	subjectFailed   = "activeDIQ: an approved change did not complete"
 	subjectReduced  = "activeDIQ: failed-change alerting was reduced"
 	templateVersion = 1
@@ -99,7 +98,7 @@ var _ delivery.Renderer = MailRenderer{}
 
 var errRender = errors.New("workflow alerts: cannot render the delivery")
 
-// Render implements delivery.Renderer. It judges the recipient again at every attempt.
+// Render implements delivery.Renderer. It judges the recipient of alert mail again at every attempt.
 func (r MailRenderer) Render(ctx context.Context, tx store.Tx, d delivery.Delivery) (delivery.Content, error) {
 	if r.Holders == nil || r.AdminPermission == "" || d.Recipient.Account == "" {
 		return delivery.Content{}, errRender
@@ -113,23 +112,18 @@ func (r MailRenderer) Render(ctx context.Context, tx store.Tx, d delivery.Delive
 	if err != nil {
 		return delivery.Content{}, errRender
 	}
+	// The reduction notice is not judged again: its recipients were fixed by the transaction that reduced
+	// alerting, so whoever did that cannot withhold it by revoking their roles before dispatch. It names
+	// only which settings were turned off.
+	if d.Purpose == PurposeReduced {
+		return r.reduced(d.Variables), nil
+	}
 	admins, err := r.Holders.PermissionHolders(ctx, tx, tid, r.AdminPermission)
 	if err != nil {
 		return delivery.Content{}, err
 	}
 	admin := slices.Contains(admins, d.Recipient.Account)
 	switch d.Purpose {
-	case PurposeReduced:
-		if !admin {
-			owners, err := r.Holders.Holders(ctx, tx, tid)
-			if err != nil {
-				return delivery.Content{}, err
-			}
-			if !slices.Contains(owners, d.Recipient.Account) {
-				return delivery.Content{}, delivery.Refused{Code: codeNotAnAdmin}
-			}
-		}
-		return r.reduced(d.Variables), nil
 	case PurposeFailed:
 		wide, err := r.tenantWide(ctx, tx, tid, d.Recipient.Account)
 		if err != nil {
