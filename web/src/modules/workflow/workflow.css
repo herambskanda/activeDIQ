@@ -172,3 +172,8 @@
   overflow-x: auto;
   max-width: 100%;
 }
+
+/* The grid sizes its table from the column widths; on these screens it also fills the page. */
+.wf-list .diq-grid__table {
+  min-width: 100%;
+}

@@ -228,13 +228,15 @@ function ListBody({
   return (
     <>
       {toolbar}
-      <DataGrid
-        caption={`${t("tableCaption")}, ${t("pageInfo", { n: data.items.length })}`}
-        columns={columns}
-        rows={data.items}
-        rowKey={(r) => r.requestId}
-        onRowActivate={(r) => navigate(requestPath(r.requestId))}
-      />
+      <div className="wf-list">
+        <DataGrid
+          caption={`${t("tableCaption")}, ${t("pageInfo", { n: data.items.length })}`}
+          columns={columns}
+          rows={data.items}
+          rowKey={(r) => r.requestId}
+          onRowActivate={(r) => navigate(requestPath(r.requestId))}
+        />
+      </div>
       <Pager data={data} query={query} go={go} />
     </>
   );

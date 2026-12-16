@@ -26,6 +26,8 @@ import { formatQuery, parseQuery } from "./query";
 // Fixtures live in tests only (CLAUDE.md rule 6). They follow the generated contract.
 const summary = (n: number, over: Partial<RequestSummary> = {}): RequestSummary => ({
   requestId: `id-${n}`,
+  number: n,
+  actionId: "ad.user.create",
   state: "in_approval",
   priority: "normal",
   linkedOperationId: `op-${n}`,
@@ -46,6 +48,8 @@ const summary = (n: number, over: Partial<RequestSummary> = {}): RequestSummary 
 const page = (items: RequestSummary[], over: Partial<RequestPageData> = {}): RequestPageData => ({
   items,
   nextCursor: null,
+  total: items.length,
+  kinds: [],
   ...over,
 });
 const counts = (over: Partial<RequestCounts> = {}): RequestCounts => ({
@@ -93,6 +97,8 @@ function fakeApi(over: Partial<WorkflowApi> = {}): Fake {
           targetName: "Amara Nwosu",
           targetObjectGuid: null,
           connectionId: null,
+          userPrincipalName: null,
+          container: null,
         },
         {
           index: 1,
@@ -103,6 +109,8 @@ function fakeApi(over: Partial<WorkflowApi> = {}): Fake {
           targetName: "Bjorn Akesson",
           targetObjectGuid: null,
           connectionId: null,
+          userPrincipalName: null,
+          container: null,
         },
       ],
       nextCursor: "c2",
