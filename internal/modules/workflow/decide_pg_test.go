@@ -1,0 +1,232 @@
+package workflow
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/skenzeriq/activediq/internal/modules/workflow/api"
+	"github.com/skenzeriq/activediq/internal/modules/workflow/definitions"
+	"github.com/skenzeriq/activediq/internal/platform/apihost"
+	"github.com/skenzeriq/activediq/internal/platform/apihost/apitest"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/operation"
+	dbstore "github.com/skenzeriq/activediq/internal/platform/store"
+	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
+)
+
+// fakeKernel stands in for the runner: the real one refuses every approval until a Provenance exists.
+type fakeKernel struct {
+	check, approve, reject error
+	released               [][]operation.BasisDecision
+	rejected               int
+}
+
+func (k *fakeKernel) CheckDecider(context.Context, tenant.ID, string, operation.Approval, operation.DeciderKind) error {
+	return k.check
+}
+
+func (k *fakeKernel) CheckDecision(context.Context, tenant.ID, string, operation.Approval, operation.DeciderKind) error {
+	return k.check
+}
+
+func (k *fakeKernel) ApproveRequest(_ context.Context, _ tenant.ID, _, _, _ string, ds []operation.BasisDecision) (operation.Submission, error) {
+	if k.approve == nil {
+		k.released = append(k.released, ds)
+	}
+	return operation.Submission{}, k.approve
+}
+
+func (k *fakeKernel) RejectRequest(context.Context, tenant.ID, string, string, operation.Approval) error {
+	if k.reject == nil {
+		k.rejected++
+	}
+	return k.reject
+}
+
+type activeExcept []string
+
+func (a activeExcept) Active(_ context.Context, _ dbstore.Tx, _ tenant.ID, account string) (bool, error) {
+	return !slices.Contains(a, account), nil
+}
+
+// decideRig is the read rig with a server that decides, over one planned item and a one-stage definition.
+func decideRig(t *testing.T, s *storetest.Server, k *fakeKernel, inactive activeExcept, quorum definitions.Quorum, assignees ...string) (*rig, *apihost.Server, string) {
+	t.Helper()
+	r := newRig(t, s)
+	doc, err := apihost.LoadDocument()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol, err := apihost.LoadPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handlers{DB: r.db, Authz: fakeAuthz{}, Kernel: k, Status: inactive,
+		Pinned: func(context.Context, dbstore.Tx, string, string, int) (definitions.Published, error) {
+			var def definitions.Published
+			st := definitions.Stage{Kind: definitions.StageApproval, Quorum: quorum}
+			for _, a := range assignees {
+				st.Assignees = append(st.Assignees, definitions.Assignee{Kind: definitions.AssigneeAccount, ID: a})
+			}
+			def.Stages = []definitions.Stage{st}
+			return def, nil
+		}}
+	p := ports{tenant: r.a.String()}
+	srv, err := apihost.Build(doc, []apihost.TagHandlers{api.Bind(h)}, pol, apitest.Catalogue(doc),
+		apihost.Ports{Authn: p, Authz: p, Limits: p, StepUp: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := r.request(r.a, "test.decide", "normal", alice, assignees...)
+	r.item(id, 0, "planned", authority.TargetRef{Class: "user", GUID: dave})
+	return r, srv, id
+}
+
+func (r *rig) stateOf(id string) (s string) {
+	r.t.Helper()
+	r.must(r.a, func(ctx context.Context, tx dbstore.Tx) error {
+		return tx.QueryRow(ctx, `SELECT state || ' ' || (SELECT count(*) FROM public.workflow_approval_decisions d WHERE d.request_id = r.id)
+  FROM public.workflow_requests r WHERE r.id = $1::uuid`, id).Scan(&s)
+	})
+	return s
+}
+
+var planHash = fmt.Sprintf("%064x", 1)
+
+func decide(srv *apihost.Server, user, id, verb, body string) (int, string) {
+	w := send(srv, user, "POST", "/requests/"+id+"/"+verb, body, "Idempotency-Key", "key-0000001")
+	return w.Code, w.Body.String()
+}
+
+var approveBody = `{"planHash":"` + planHash + `"}`
+
+func TestApproveRefusedByTheKernelRecordsNothing(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		k := &fakeKernel{check: operation.ErrSockPuppet}
+		r, srv, id := decideRig(t, s, k, nil, definitions.QuorumAny, bob)
+		if code, body := decide(srv, bob, id, "approve", approveBody); code != 403 || !strings.Contains(body, "not_approver") {
+			t.Errorf("approve: %d %s", code, body)
+		}
+		if got := r.stateOf(id); got != "in_approval 0" || len(k.released) != 0 {
+			t.Errorf("state %q, released %d", got, len(k.released))
+		}
+		k.check = nil
+		if code, body := decide(srv, eve, id, "approve", approveBody); code != 404 {
+			t.Errorf("non-party: %d %s", code, body)
+		}
+		if code, body := decide(srv, alice, id, "approve", approveBody); code != 403 || !strings.Contains(body, "self_approval") {
+			t.Errorf("requester: %d %s", code, body)
+		}
+		stale := `{"planHash":"` + fmt.Sprintf("%064x", 2) + `"}`
+		if code, body := decide(srv, bob, id, "approve", stale); code != 409 || !strings.Contains(body, "plan_changed") {
+			t.Errorf("stale plan: %d %s", code, body)
+		}
+		if got := r.stateOf(id); got != "in_approval 0" {
+			t.Errorf("state %q", got)
+		}
+	})
+}
+
+func TestApproveRetriesARefusedRelease(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		k := &fakeKernel{approve: operation.ErrNotApprover}
+		r, srv, id := decideRig(t, s, k, nil, definitions.QuorumAny, bob)
+		if code, body := decide(srv, bob, id, "approve", approveBody); code != 403 {
+			t.Errorf("refused release: %d %s", code, body)
+		}
+		if got := r.stateOf(id); got != "in_approval 1" {
+			t.Errorf("after refusal: %q", got)
+		}
+		k.approve = nil
+		for range 2 { // the retry, then a replay
+			if code, body := decide(srv, bob, id, "approve", approveBody); code != 200 {
+				t.Errorf("approve: %d %s", code, body)
+			}
+		}
+		if got := r.stateOf(id); got != "approved 1" {
+			t.Errorf("after release: %q", got)
+		}
+		if len(k.released) != 1 || len(k.released[0]) != 1 || !slices.Equal(k.released[0][0].Coverage, []string{dave}) {
+			t.Errorf("released: %+v", k.released)
+		}
+	})
+}
+
+func TestApproveCountsOnlyActiveApprovers(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		k := &fakeKernel{}
+		r, srv, id := decideRig(t, s, k, activeExcept{carol}, definitions.QuorumAll, carol, bob)
+		for _, u := range []string{carol, bob} {
+			if code, body := decide(srv, u, id, "approve", approveBody); code != 200 {
+				t.Errorf("%s: %d %s", u, code, body)
+			}
+		}
+		if got := r.stateOf(id); got != "in_approval 2" || len(k.released) != 0 {
+			t.Errorf("state %q, released %d: an inactive approver counted", got, len(k.released))
+		}
+	})
+}
+
+func TestApproveWaitsForAllAndReleasesOnTheLast(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		k := &fakeKernel{}
+		r, srv, id := decideRig(t, s, k, nil, definitions.QuorumAll, bob, carol)
+		if code, body := decide(srv, bob, id, "approve", approveBody); code != 200 || len(k.released) != 0 {
+			t.Errorf("first: %d %s", code, body)
+		}
+		if code, body := decide(srv, carol, id, "approve", approveBody); code != 200 {
+			t.Errorf("second: %d %s", code, body)
+		}
+		if got := r.stateOf(id); got != "approved 2" || len(k.released) != 1 || len(k.released[0]) != 2 ||
+			string(k.released[0][1].Approval.Principal.ID) != carol {
+			t.Errorf("state %q, released %+v", got, k.released)
+		}
+	})
+}
+
+func TestRejectAsksTheKernelBeforeRecording(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		k := &fakeKernel{reject: operation.ErrNotApprover}
+		r, srv, id := decideRig(t, s, k, nil, definitions.QuorumAny, bob)
+		body := `{"planHash":"` + planHash + `","reason":"no thanks"}`
+		if code, b := decide(srv, bob, id, "reject", `{"planHash":"`+planHash+`","reason":"   "}`); code != 400 {
+			t.Errorf("blank reason: %d %s", code, b)
+		}
+		if code, b := decide(srv, bob, id, "reject", body); code != 403 || !strings.Contains(b, "not_approver") {
+			t.Errorf("refused reject: %d %s", code, b)
+		}
+		if got := r.stateOf(id); got != "in_approval 0" {
+			t.Errorf("after refusal: %q", got)
+		}
+		k.reject = nil
+		for range 2 { // the reject, then a replay
+			if code, b := decide(srv, bob, id, "reject", body); code != 200 {
+				t.Errorf("reject: %d %s", code, b)
+			}
+		}
+		if got := r.stateOf(id); got != "rejected 1" || k.rejected != 1 {
+			t.Errorf("state %q, kernel rejects %d", got, k.rejected)
+		}
+	})
+}
+
+func TestCanDecideFollowsTheAssigneeAndTheKernel(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		k := &fakeKernel{}
+		_, srv, id := decideRig(t, s, k, nil, definitions.QuorumAny, bob)
+		can := func(user string) bool {
+			return strings.Contains(send(srv, user, "GET", "/requests/"+id, "").Body.String(), `"canDecide":true`)
+		}
+		if !can(bob) || can(alice) {
+			t.Errorf("assignee %v, requester %v", can(bob), can(alice))
+		}
+		k.check = operation.ErrSockPuppet
+		if can(bob) {
+			t.Error("canDecide with a kernel refusal")
+		}
+	})
+}
