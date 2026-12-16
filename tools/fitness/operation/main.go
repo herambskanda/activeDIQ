@@ -98,11 +98,22 @@ func main() {
 		fmt.Fprintln(os.Stderr, "fitness-operation: type-aware O1/O2 did not run:", err)
 	}
 	rep.Violations = append(rep.Violations, typed...)
+	opin, opinRep, err := CheckOpin(*root)
+	if err != nil {
+		// Fail closed, as for the type-aware O1/O2 half.
+		if len(rep.Violations) == 0 {
+			fmt.Fprintln(os.Stderr, "fitness-operation:", err)
+			os.Exit(2)
+		}
+		fmt.Fprintln(os.Stderr, "fitness-operation: O-F4K.create-verify and O-F4K.verdict did not run:", err)
+	}
+	rep.Violations = append(rep.Violations, opin...)
+	fmt.Printf("fitness-operation O-F4K: %d create(s), %d ref write(s), %d recorded object assignment(s) checked\n", opinRep.Creates, opinRep.Refs, opinRep.Objects)
 	for _, p := range pendingChecks {
 		fmt.Printf("  pending   %-6s %s (owner %s; not yet checked, not a pass)\n", p.id, p.what, p.ticket)
 	}
 	if len(rep.Violations) == 0 {
-		fmt.Println("fitness-operation: ok (O1, O2, O3, I2, O4 SQL half, O8, O9; pending checks listed above)")
+		fmt.Println("fitness-operation: ok (O1, O2, O3, I2, O4 SQL half, O8, O9, O-F4K; pending checks listed above)")
 		return
 	}
 	for _, v := range rep.Violations {

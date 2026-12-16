@@ -99,7 +99,7 @@ func TestLabScopedReportEqualsDirectLDAPCountOfTheOU(t *testing.T) {
 		}
 		ch := audit.NewChainer(db)
 		jreg := jobs.NewRegistry()
-		tid, err := bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, db, ch, kek, jreg)
+		tid, err := bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, db, ch, kek, jreg, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

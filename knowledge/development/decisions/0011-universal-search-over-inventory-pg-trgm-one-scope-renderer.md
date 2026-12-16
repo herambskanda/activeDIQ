@@ -130,6 +130,33 @@ weakens.
 Reworked 2026-11-14 after security-architect's AC2 review (closed set asserted, single emitter, port ancestry, `Connections()` decided). Revised again for the second review (mechanical deny-list, named oracle tests, named fixtures). Ratification waits on security-architect re-confirmation; `accepted` waits on the SE1 fixtures covering additions 1 to 5 and the two oracle tests (T-2094, T-2089).
 Ratified by factory-director 2026-11-14 (notice D-0034) after security-architect's AC2 confirmation (aacab51d4). E3 becomes `accepted` when T-2094's SE1 checks and fixtures run in `make ci`.
 
+E4 (2026-12-13, M2b-F10 S2, from `product/specs/directory-object-page.md` D1 and its security review,
+section 11). E3's closed entry set gains one entry, already on `main`: `reportsql.CompileObjectHistory`,
+the object-history statement, a fixed template over the same `planScope` and `scopePredicate`, so there is
+still one renderer. The set in E3 addition 1 (and the four entries of addition 2) now reads exactly
+`{Compile, CompileCount, CompileSearch, CompileTree, CompileObjectHistory}`; a sixth entry, or one of the
+five missing, fails EX1. It is compiled only by `internal/directory/inventory`
+(`tools/fitness/objecthistory`). Nothing else in E3 changes.
+E4 also tightens how EX1 judges E3 (M2b-F10 S2 review; `tools/fitness/explorer`):
+- Code in a package variable or struct field is judged like a function. Inside `reportsql` an entry or a
+  renderer is only called, never taken as a value.
+- Explorer code is what the Explorer files hold and everything they reach: helpers of other files and
+  packages and code behind an interface, up to `authz`, `rbac` (the producer), `reportsql` and `compose`.
+  It holds no tree SQL, fragments included, imports and reaches no directory package (EX9), and never puts
+  a `ReadScope` behind an interface or a type argument.
+- A tree name (`ancestry…`, `parent_guid`, `directory_objects`) in Explorer code is allowed only as a bare
+  identifier outside modules (inventory registers the columns by name); any other string holding one fails.
+- `scanPathItem`'s one input is a `reportsql.TreeNodeRow` (this replaces E3 4(c)'s `pgx.Rows`). Only
+  `ExecTree` in `reportsql` makes or changes a `TreeNodeRow`, and only `scanPathItem` makes or changes an
+  `ExplorerPathItem`: no literal, conversion, `new`, field write, address or decode anywhere else.
+- `reportsql.NewTreeSource`, `ExecTree`, `TreeSource.Connections` and `TreeSource.SortName` draw no scope:
+  they are used only by `reportsql` and `internal/directory/inventory`, no other exported `reportsql`
+  function hands them on, `TreeSource` exports no other method, and the port's `SortName` is called only
+  from the Explorer files.
+- The E3 4 deny-list covers every repository type the port reaches except `authz` (the scope is its input),
+  and a list of strings other than `[]ConnectionID` is a leak shape. A source file a build tag hides from
+  the loader fails. EX3 judges path-level parameters and every `$ref` it can reach, and fails on one it cannot.
+
 **Revision 2 (2026-10-31, after the T-1093 review).** These are the changes in this revision:
 - **M1:** rule 7 now case-folds before the fold table.
 - **M2, M3 and M4:** rules 12 and 13 replace the silent candidate cap with a work ceiling W. The

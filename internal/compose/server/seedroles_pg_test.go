@@ -62,7 +62,7 @@ func TestBootstrapSeedsBuiltInRoles(t *testing.T) {
 		}
 		ch := audit.NewChainer(db)
 		boot := func() tenant.ID {
-			id, err := bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, db, ch, kek, jobs.NewRegistry())
+			id, err := bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, db, ch, kek, jobs.NewRegistry(), nil)
 			if err != nil {
 				t.Fatalf("bootstrapTenant: %v", err)
 			}

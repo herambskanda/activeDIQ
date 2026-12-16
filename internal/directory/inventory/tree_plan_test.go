@@ -11,22 +11,9 @@ import (
 )
 
 // EX6 part (T-2088): the work of a tree statement is bounded by W_e, not by how many siblings the scope
-// hides. A scoped caller is admitted to container C, which holds three visible children that sort last and H
+// hides, on the schema the migrations build (the indexes are migration 0134's). A scoped caller is admitted to container C, which holds three visible children that sort last and H
 // hidden ones (mid-repair, so every scope term refuses them) that sort first, for H in {0, W_e-10, W_e+10,
 // 20,000}. W_e is injected small; the bound is the same in W_e.
-//
-// The index is the one of spec §5, created here because its migration belongs to T-2089; the test pins the
-// statement to it, so that migration must create exactly this index or this test fails the build.
-const treeIndex = `CREATE INDEX directory_objects_by_tree ON public.directory_objects
-	(tenant_id, connection_id, parent_guid, (kind NOT IN ('ou', 'container')), (lower(rdn) COLLATE "C"), object_guid)
-	WHERE state = 'live' AND parent_guid IS NOT NULL`
-
-// treeRootsIndex serves roots: the live containers of AD connections in the statement's order, so the scan
-// reads containers only (never the users) and LIMIT 501 stops it early once 501 roots are found.
-const treeRootsIndex = `CREATE INDEX directory_objects_tree_roots ON public.directory_objects
-	(tenant_id, connection_id, (lower(rdn) COLLATE "C"), object_guid)
-	WHERE state = 'live' AND nc_guid IS NOT NULL AND kind IN ('ou', 'container')`
-
 func (e *env) plan(t *testing.T, q reportsql.TreeQuery) *planNode {
 	t.Helper()
 	cq, err := reportsql.CompileTree(e.treeSource(t), q)
@@ -80,11 +67,6 @@ func Test_CompileTree_work_is_bounded(t *testing.T) {
 	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		const we, limit = 100, 5
 		e := setup(t, s)
-		for _, ix := range []string{treeIndex, treeRootsIndex} {
-			if err := e.d.ExecOwner(context.Background(), ix); err != nil {
-				t.Fatal(err)
-			}
-		}
 		e.insertTree(t,
 			tnode{id: nD, kind: "container", rdn: "dc=d", nc: true, complete: true, connection: e.adA},
 			tnode{id: nP, parent: nD, anc: []int{nD}, kind: "container", rdn: "cn=c", nc: true, complete: true, connection: e.adA},
@@ -101,7 +83,7 @@ func Test_CompileTree_work_is_bounded(t *testing.T) {
 		// filler: a directory_objects of realistic size under another container, and containers to root.
 		if err := e.seedBulk(e.a, `INSERT INTO public.directory_objects (tenant_id, connection_id, object_guid, nc_guid, kind, object_class, parent_guid, ancestry, ancestry_complete, rdn, display_name, observed_at, state)
 			SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, ('20000000-0000-4000-8000-' || lpad(g::text, 12, '0'))::uuid, $2::uuid,
-			  CASE WHEN g % 10 = 0 THEN 'ou' ELSE 'user' END, 'x', $3::uuid, ARRAY[$3::uuid], true, 'cn=f' || g, '', now(), 'live'
+			  CASE WHEN g % 10 = 0 THEN 'ou' ELSE 'user' END, CASE WHEN g % 10 = 0 THEN 'organizationalUnit' ELSE 'user' END, $3::uuid, ARRAY[$3::uuid], true, 'cn=f' || g, '', now(), 'live'
 			FROM generate_series(1, 20000) g`, c, tg(1), tg(nD)); err != nil {
 			t.Fatal(err)
 		}
@@ -136,7 +118,16 @@ func Test_CompileTree_work_is_bounded(t *testing.T) {
 						t.Errorf("ceiling: %v more=%v resume=%v", treeRDNs(r.Rows), r.More, r.Resume)
 					}
 				}
-				treeWork(t, e.plan(t, reportsql.TreeQuery{Op: reportsql.TreeRoots, Scope: scope}), "roots")
+				rootsPlan := e.plan(t, reportsql.TreeQuery{Op: reportsql.TreeRoots, Probe: 1 << 30, Scope: scope})
+				treeWork(t, rootsPlan, "roots")
+				// roots and its hasChildren probe are served by the tree indexes, not by a filter over every row.
+				used := map[string]bool{}
+				rootsPlan.walk("", func(n *planNode, _ string) { used[n.Index] = true })
+				for _, ix := range []string{"directory_objects_tree_roots", "directory_objects_by_tree"} {
+					if !used[ix] {
+						t.Errorf("roots does not use %s: %v", ix, used)
+					}
+				}
 				treeWork(t, e.plan(t, reportsql.TreeQuery{Op: reportsql.TreeNode, Connection: c, Object: tg(900001), Scope: scope}), "node")
 			})
 		}

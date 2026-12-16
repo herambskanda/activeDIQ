@@ -172,6 +172,10 @@ func (d i2Dir) ObjectWithChildCount(ctx context.Context, pins authority.Pins, t 
 	return st, err
 }
 
+func (i2Dir) ChildByRDN(context.Context, authority.Pins, authority.TargetRef, string, string) ([]client.ObjectState, error) {
+	return nil, nil
+}
+
 func (i2Dir) RecycleBin(context.Context, authority.Pins, authority.NamingContextID) (bool, error) {
 	return true, nil
 }

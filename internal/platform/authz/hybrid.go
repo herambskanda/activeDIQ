@@ -79,6 +79,9 @@ var neverCrossPrefixes = []string{"rbac.", "authz.", "delegation.", "scope.", "c
 	// compliance. places and lifts legal holds; lifting one lets retention destroy evidence: assigned only to
 	// the console account.
 	"compliance.",
+	// security. reads and hides the alerts about misuse of the platform itself (M2b): a correlated
+	// directory account must never see or silence them.
+	"security.",
 	// fleet. issues the tokens and certificates that admit a connector or agent to the tenant (ADR-0008):
 	// platform configuration, assigned only to the console account.
 	"fleet."}

@@ -6,7 +6,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -146,68 +145,116 @@ func (r *Runner) SubmitDirectory(ctx context.Context, req Request) (Submission, 
 	if (len(req.Secrets) > 0) != d.SecretInput {
 		return Submission{}, fmt.Errorf("%w: secrets supplied do not match the action's SecretInput", ErrInvalid)
 	}
+	// Fail closed: a keyed submit stores a keyed fingerprint of its input (idempotency_fp), and an Action
+	// with a secret input seals it; neither may run without the tenant data key source.
+	if (req.IdempotencyKey != "" || d.SecretInput) && r.cfg.Keys == nil {
+		return Submission{}, fmt.Errorf("%w: no key source wired for a keyed or secret-input submit", ErrInvalid)
+	}
 	u := &run{r: r, req: req, act: act, d: d, eventID: r.cfg.NewID()}
 	if !req.FreshStepUp && canStepUp(req.Actor) && d.NeedsStepUp(req.Input) {
 		// An interactive human who has not stepped up is refused; a token or automation is held (rule 8).
 		return Submission{}, u.recordFailure(ctx, u.denied("step_up_required", ErrStepUpRequired))
 	}
 	opID := string(req.Operation)
+	// Idempotency first (P4): a retry of a submit that already succeeded is answered from the stored
+	// operation, with no Addressed, preauth, pin or directory read, so a retry after a successful delete
+	// or move survives the sync and a DC outage. The INSERT below keeps ON CONFLICT for the race.
+	hit, err := r.idempotentHit(ctx, req)
+	if err != nil {
+		return Submission{}, err
+	}
+	if hit != nil {
+		return Submission{Operation: step.OperationID(hit.ID), State: hit.State, PlanHash: hit.PlanHash, Hold: hit.Hold, Duplicate: true}, nil
+	}
+	// Name the objects, decide scope from the inventory, pin one DC per naming context, then verify the
+	// recorded ones live on that pin (P4). The row is born with the pin, so a crash after the INSERT keeps
+	// it (P2 "Recorded"); Plan reads on it and evaluateItems never moves it.
+	pre := opForPreauth(req.Tenant, req.Actor, d.ID)
+	refs, err := r.addressedRefs(ctx, act, req.Input)
+	if err != nil {
+		return Submission{}, err
+	}
+	rs, err := r.preauthScope(ctx, pre, d, refs)
+	if err != nil {
+		return Submission{}, u.auditPreauthRefusal(ctx, err)
+	}
+	seed, err := r.firstPin(ctx, req.Tenant, d, req.Actor, pinNeedsOf(d, rs))
+	if err != nil {
+		return Submission{}, err
+	}
+	if err := r.preauthLive(ctx, pre, d, seed, rs); err != nil {
+		return Submission{}, u.auditPreauthRefusal(ctx, err)
+	}
+	row := directoryOpRow{Tenant: req.Tenant, ID: opID, Action: d.ID, Version: d.Version, Origin: req.Origin, Actor: req.Actor,
+		MaxObjects: req.MaxObjects, StepUpFresh: req.FreshStepUp, IdempotencyKey: req.IdempotencyKey, UndoOf: req.UndoOf,
+		UndoNeededApproval: req.UndoNeededApproval, Seed: seed}
+	if !d.SecretInput {
+		row.Input = req.Input
+	}
 
 	// Draft -> planning, in one transaction. A repeated idempotency key returns the first operation.
 	var dup *opRecord
-	err := r.cfg.DB.WithTenant(ctx, req.Tenant, func(ctx context.Context, tx store.Tx) error {
-		via, _ := json.Marshal(nonNilPrincipals(req.Actor.Via), json.Deterministic(true))
-		var input any
-		if !d.SecretInput {
-			input = []byte(req.Input)
+	err = r.cfg.DB.WithTenant(ctx, req.Tenant, func(ctx context.Context, tx store.Tx) error {
+		created, err := r.insertDirectoryOp(ctx, tx, row)
+		if err != nil || created {
+			return err
 		}
-		valid := time.Hour
-		var key any
-		if req.IdempotencyKey != "" {
-			key = req.IdempotencyKey
+		var existing string
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM public.operations WHERE tenant_id = $1::uuid AND requester_id = $2 AND idempotency_key = $3`,
+			req.Tenant.String(), string(req.Actor.Requester.ID), req.IdempotencyKey).Scan(&existing); err != nil {
+			return fmt.Errorf("operation: reading earlier submission: %w", err)
 		}
-		var maxObj any
-		if req.MaxObjects > 0 {
-			maxObj = req.MaxObjects
-		}
-		var id string
-		err := tx.QueryRow(ctx, `INSERT INTO public.operations (tenant_id, id, action_id, action_version, origin, requester_id,
-  requester_kind, via, state, plan_valid_until, input, max_objects, step_up_fresh, idempotency_key, hold_reason)
-VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8::jsonb, 'draft', now() + $9 * interval '1 millisecond', $10, $11, $12, $13,
-  CASE WHEN $14 THEN 'undo_needed_approval' END)
-ON CONFLICT (tenant_id, requester_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
-RETURNING id::text`, req.Tenant.String(), opID, string(d.ID), d.Version, req.Origin, string(req.Actor.Requester.ID),
-			string(req.Actor.Requester.Kind), string(via), valid.Milliseconds(), input, maxObj, req.FreshStepUp, key,
-			req.UndoNeededApproval).Scan(&id)
-		if store.IsNoRows(err) {
-			var existing string
-			if err := tx.QueryRow(ctx, `SELECT id::text FROM public.operations WHERE tenant_id = $1::uuid AND requester_id = $2 AND idempotency_key = $3`,
-				req.Tenant.String(), string(req.Actor.Requester.ID), req.IdempotencyKey).Scan(&existing); err != nil {
-				return fmt.Errorf("operation: reading earlier submission: %w", err)
-			}
-			rec, err := loadOp(ctx, tx, req.Tenant, existing, false)
-			if err != nil {
-				return err
-			}
-			dup = &rec
-			return nil
-		}
+		rec, err := loadOp(ctx, tx, req.Tenant, existing, false)
 		if err != nil {
-			return fmt.Errorf("operation: creating operation: %w", err)
+			return err
 		}
-		return setOperationState(ctx, tx, req.Tenant, opID, OpDraft, OpPlanning)
+		dup = &rec
+		return nil
 	})
 	if err != nil {
 		return Submission{}, err
 	}
+	if req.IdempotencyKey != "" {
+		r.purgeIdemFpOnSubmit(ctx, req.Tenant)
+	}
 	if dup != nil {
 		return Submission{Operation: step.OperationID(dup.ID), State: dup.State, PlanHash: dup.PlanHash, Hold: dup.Hold, Duplicate: true}, nil
 	}
-	sub, err := r.planAndRoute(ctx, req.Tenant, opID, req.Input, req.Secrets, req.SecretTTL)
+	pctx, cancel := context.WithTimeout(ctx, r.cfg.PlanTimeout)
+	defer cancel()
+	sub, err := r.planAndRoute(ctx, pctx, req.Tenant, opID, req.Input, req.Secrets, req.SecretTTL)
 	if err != nil {
 		return sub, err
 	}
 	return sub, nil
+}
+
+// idempotentHit is the operation an earlier submit with the same Idempotency-Key and requester created, or
+// nil. A hit older than 24 hours is answered exactly as the ON CONFLICT branch answers it (the key row is
+// permanent): the original operation. It reads the database only.
+func (r *Runner) idempotentHit(ctx context.Context, req Request) (*opRecord, error) {
+	if req.IdempotencyKey == "" {
+		return nil, nil
+	}
+	var hit *opRecord
+	err := r.cfg.DB.WithTenant(ctx, req.Tenant, func(ctx context.Context, tx store.Tx) error {
+		var id string
+		err := tx.QueryRow(ctx, `SELECT id::text FROM public.operations WHERE tenant_id = $1::uuid AND requester_id = $2 AND idempotency_key = $3`,
+			req.Tenant.String(), string(req.Actor.Requester.ID), req.IdempotencyKey).Scan(&id)
+		if store.IsNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("operation: reading earlier submission: %w", err)
+		}
+		rec, err := loadOp(ctx, tx, req.Tenant, id, false)
+		if err != nil {
+			return err
+		}
+		hit = &rec
+		return nil
+	})
+	return hit, err
 }
 
 func nonNilPrincipals(p []authority.Principal) []authority.Principal {
@@ -217,8 +264,10 @@ func nonNilPrincipals(p []authority.Principal) []authority.Principal {
 	return p
 }
 
-// planAndRoute plans operation opID (state planning), persists the plan and routes it.
-func (r *Runner) planAndRoute(ctx context.Context, t tenant.ID, opID string, input Input, secrets map[int]secret.Secret, ttl time.Duration) (Submission, error) {
+// planAndRoute plans operation opID (state planning), persists the plan and routes it. Plan and the
+// per-target checks run on pctx, the caller's planning budget (Config.PlanTimeout); recording the plan or
+// its failure does not, so a plan cut by its budget still ends plan_failed.
+func (r *Runner) planAndRoute(ctx, pctx context.Context, t tenant.ID, opID string, input Input, secrets map[int]secret.Secret, ttl time.Duration) (Submission, error) {
 	var op opRecord
 	err := r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) (err error) {
 		op, err = loadOp(ctx, tx, t, opID, false)
@@ -243,13 +292,14 @@ func (r *Runner) planAndRoute(ctx context.Context, t tenant.ID, opID string, inp
 	}
 	u := &run{r: r, req: Request{Tenant: t, Actor: op.Chain, Action: op.Action, Operation: step.OperationID(opID)}, act: act, d: d, eventID: r.cfg.NewID()}
 
+	pin := r.pinFromOp(op, d) // the operation's persisted pins: chosen before Plan, never by it
 	var steps []StepPlan
-	perr := r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+	perr := r.cfg.DB.WithTenant(pctx, t, func(ctx context.Context, tx store.Tx) error {
 		if _, err := tx.Exec(ctx, "SET TRANSACTION READ ONLY"); err != nil {
 			return fmt.Errorf("plan transaction: %w", err)
 		}
 		var err error
-		steps, err = act.Plan(ctx, PlanContext{Tx: tx, Facts: pinnedReader{port: r.cfg.Facts, ad: d.Target == TargetAD, store: d.Target == TargetStore, pins: maps.Clone(op.Pins), dsas: maps.Clone(op.DSAs), tenant: t}, Pins: op.Pins, Tenant: t, Actor: op.Chain, Templates: r.templateGate(op.Chain, t)}, input)
+		steps, err = act.Plan(pin.PlanCtx(ctx), PlanContext{Tx: tx, Facts: pin, Pins: pin.Pins(), Tenant: t, Actor: op.Chain, Templates: r.templateGate(op.Chain, t)}, input)
 		return err
 	})
 	if perr == nil {
@@ -258,13 +308,19 @@ func (r *Runner) planAndRoute(ctx context.Context, t tenant.ID, opID string, inp
 	if perr != nil {
 		return r.failPlan(ctx, t, op, perr)
 	}
-	items, pins, dsas, err := r.evaluateItems(ctx, t, op, act, d, steps)
+	items, _, _, err := r.evaluateItems(pctx, t, op, act, d, steps, pin)
+	if err == nil {
+		// A budget that ran out mid-way leaves items blocked facts_unavailable: never persist that half plan.
+		err = pctx.Err()
+	}
 	if err != nil {
 		return r.failPlan(ctx, t, op, err)
 	}
 	hash := u.planHash
 	var sub Submission
-	err = r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+	wctx, done := recordCtx(ctx)
+	defer done()
+	err = r.cfg.DB.WithTenant(wctx, t, func(ctx context.Context, tx store.Tx) error {
 		cur, err := loadOp(ctx, tx, t, opID, true)
 		if err != nil {
 			return err
@@ -272,7 +328,7 @@ func (r *Runner) planAndRoute(ctx context.Context, t tenant.ID, opID string, inp
 		if cur.State != OpPlanning || cur.Revision != op.Revision {
 			return ErrConflict // cancelled or re-planned meanwhile: the plan does not land (rule 6)
 		}
-		sub, err = r.persistPlan(ctx, tx, t, cur, d, items, pins, dsas, hash, secrets, ttl)
+		sub, err = r.persistPlan(ctx, tx, t, cur, d, items, pin, hash, secrets, ttl)
 		return err
 	})
 	if err != nil {
@@ -286,106 +342,84 @@ func (r *Runner) planAndRoute(ctx context.Context, t tenant.ID, opID string, inp
 	return routed, err
 }
 
-// evaluateItems turns planned steps into plan items: it pins one DC per naming context and authorises
-// every target (rules 5 and 7). It starts from op.Pins and returns the pins it used, so a chunked plan
-// can merge them. It writes nothing.
-func (r *Runner) evaluateItems(ctx context.Context, t tenant.ID, op opRecord, act Action, d Descriptor, steps []StepPlan) ([]planItem, authority.Pins, authority.DSAPins, error) {
-	// Pin one DC per naming context (rule 5), keeping an earlier pin while it is healthy.
-	pins := authority.Pins{}
-	for k, v := range op.Pins {
-		pins[k] = v
-	}
-	dsas := authority.DSAPins{}
-	for k, v := range op.DSAs {
-		dsas[k] = v
-	}
-	var sites []string // ADM-133 hint, read once per call, on the first step that needs a pin
-	sitesRead := false
+// evaluateItems turns planned steps into plan items: it authorises every target on the operation's pin
+// (rules 5 and 7). It takes a fixed Pinned and never calls the Pinner, so a quiet re-pin is not
+// expressible (ADR-0005 amendment M2b-F4K P3); a naming context the handle does not hold is blocked
+// no_pin. It returns the pins and DSA pins it was given, which persistPlan persists. It writes nothing.
+func (r *Runner) evaluateItems(ctx context.Context, t tenant.ID, op opRecord, act Action, d Descriptor, steps []StepPlan, pin Pinned) ([]planItem, authority.Pins, authority.DSAPins, error) {
 	items := make([]planItem, len(steps))
 	for i, sp := range steps {
 		items[i] = planItem{sp: sp, skipped: len(sp.Diff) == 0 && !sp.KindOnly}
 		if items[i].skipped {
 			continue
 		}
-		if d.Target == TargetAD {
-			if sp.Target.NC == "" {
-				items[i].blocked = "no_pin" // an AD target without a naming context is never read or written unpinned
-				continue
-			}
-			if r.cfg.Pinner == nil {
-				return nil, nil, nil, fmt.Errorf("%w: no DC pinner wired", ErrInvalid)
-			}
-			// The operation's own tenant always wins over whatever the caller's ctx carries.
-			pctx := authority.WithTenant(ctx, t.String())
-			if !sitesRead && r.cfg.Sites != nil {
-				var herr error
-				if sites, herr = r.cfg.Sites.PreferredSites(pctx, op.Chain); herr != nil {
-					return nil, nil, nil, fmt.Errorf("reading site preferences: %w", herr)
-				}
-				sitesRead = true
-			}
-			var pin DCPin
-			var err error
-			if sp2, ok := r.cfg.Pinner.(SitePinner); ok && len(sites) > 0 {
-				pin, err = sp2.PinPreferring(pctx, sp.Target.Connection, sp.Target.NC, pins[sp.Target.NC], sites)
-			} else {
-				pin, err = r.cfg.Pinner.Pin(pctx, sp.Target.Connection, sp.Target.NC, pins[sp.Target.NC])
-			}
-			if err != nil {
-				return nil, nil, nil, fmt.Errorf("pinning a DC: %w", err)
-			}
-			if pin.Host == "" || !validDSAGUID(pin.DSAGUID) {
-				return nil, nil, nil, fmt.Errorf("pinning a DC: %w: pin lacks a host or a valid DSA GUID", ErrInvalid)
-			}
-			pins[sp.Target.NC], dsas[sp.Target.NC] = pin.Host, pin.DSAGUID
+		if d.Target == TargetAD && (sp.Target.NC == "" || pin.Host(sp.Target.NC) == "") {
+			items[i].blocked = "no_pin" // an AD target without a pinned naming context is never read or written unpinned
+			continue
 		}
-		if reason := r.authoriseTarget(ctx, t, op.Chain, d.Permission, sp.Target, pins, dsas); reason != "" {
+		if reason := r.authoriseTarget(ctx, t, op.Chain, d.Permission, sp.Target, pin); reason != "" {
 			items[i].blocked = reason
 		}
 		if aa, ok := act.(AlsoAuthorizer); ok && items[i].blocked == "" {
 			for _, x := range aa.AlsoAuthorize(sp) {
-				if x.NC == "" || pins[x.NC] == "" {
+				if x.NC == "" || pin.Host(x.NC) == "" {
 					items[i].blocked = "no_pin" // an extra target in a partition with no pin is never read unpinned
 					break
 				}
-				if reason := r.authoriseTarget(ctx, t, op.Chain, d.Permission, x, pins, dsas); reason != "" {
+				if reason := r.authoriseTarget(ctx, t, op.Chain, d.Permission, x, pin); reason != "" {
 					items[i].blocked = reason
 					break
 				}
 			}
 		}
 	}
-	return items, pins, dsas, nil
+	return items, pin.Pins(), pin.DSAs(), nil
 }
 
-// failPlan records planning -> plan_failed with the failure event.
+// failPlan records planning -> plan_failed with the failure event, and returns cause.
 func (r *Runner) failPlan(ctx context.Context, t tenant.ID, op opRecord, cause error) (Submission, error) {
-	err := r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
-		cur, err := loadOp(ctx, tx, t, op.ID, true)
-		if err != nil {
-			return err
-		}
-		if cur.State != OpPlanning || cur.Revision != op.Revision {
-			return ErrConflict // cancelled or re-planned meanwhile: a late failure does not land (rule 6)
-		}
-		if err := setOperationState(ctx, tx, t, op.ID, OpPlanning, OpPlanFailed); err != nil {
-			return err
-		}
-		if err := deleteOperationSecrets(ctx, tx, t, op.ID); err != nil {
-			return err
-		}
-		outcome, reason, tgt := audit.Failure, "plan_failed", authority.TargetRef{}
-		var pr *PlanRefusal
-		if errors.As(cause, &pr) && pr.valid() { // a typed refusal is a denied attempt carrying the Action's code
-			outcome, reason, tgt = audit.Denied, pr.Code, pr.Target
-		}
-		return r.emit(ctx, tx, audit.Event{ID: "op-" + op.ID + "-plan-failed", Kind: KindOperationCompleted, Actor: op.Chain,
-			Key: step.Key{Operation: step.OperationID(op.ID)}, Target: tgt, Outcome: outcome, Reason: reason, Details: detail("result", reason)})
+	wctx, done := recordCtx(ctx)
+	defer done()
+	err := r.cfg.DB.WithTenant(wctx, t, func(ctx context.Context, tx store.Tx) error {
+		return r.failPlanIn(ctx, tx, t, op, cause)
 	})
 	if err != nil {
 		return Submission{}, err
 	}
 	return Submission{Operation: step.OperationID(op.ID), State: OpPlanFailed}, fmt.Errorf("plan_failed: %w", cause)
+}
+
+// failPlanIn is failPlan in the caller's transaction. It is ErrConflict when the operation is no longer
+// planning at op's revision.
+func (r *Runner) failPlanIn(ctx context.Context, tx store.Tx, t tenant.ID, op opRecord, cause error) error {
+	cur, err := loadOp(ctx, tx, t, op.ID, true)
+	if err != nil {
+		return err
+	}
+	if cur.State != OpPlanning || cur.Revision != op.Revision {
+		return ErrConflict // cancelled or re-planned meanwhile: a late failure does not land (rule 6)
+	}
+	if err := clearPlanningDeadline(ctx, tx, t, op.ID); err != nil {
+		return err
+	}
+	if err := setOperationState(ctx, tx, t, op.ID, OpPlanning, OpPlanFailed); err != nil {
+		return err
+	}
+	if err := deleteOperationSecrets(ctx, tx, t, op.ID); err != nil {
+		return err
+	}
+	outcome, reason, tgt := audit.Failure, "plan_failed", authority.TargetRef{}
+	var pr *PlanRefusal
+	var pf *preauthRefusal
+	if errors.As(cause, &pf) { // a re-plan whose requester lost scope: a denied attempt, as at submit
+		outcome, reason, tgt = audit.Denied, reasonPreauthRefused, pf.Ref
+	} else if errors.As(cause, &pr) && pr.valid() { // a typed refusal is a denied attempt carrying the Action's code
+		outcome, reason, tgt = audit.Denied, pr.Code, pr.Target
+	} else if errors.Is(cause, ErrPlanDeadline) {
+		reason = reasonPlanDeadline
+	}
+	return r.emit(ctx, tx, audit.Event{ID: "op-" + op.ID + "-plan-failed", Kind: KindOperationCompleted, Actor: op.Chain,
+		Key: step.Key{Operation: step.OperationID(op.ID)}, Target: tgt, Outcome: outcome, Reason: reason, Details: detail("result", reason)})
 }
 
 // planRefusal classifies a plan where no item was planned and at least one was blocked. When every
@@ -435,22 +469,23 @@ const (
 	blockDenied = "denied"
 )
 
-// authoriseTarget authorises the initiator chain over live facts and returns a block reason, or "".
-func (r *Runner) authoriseTarget(ctx context.Context, tn tenant.ID, chain authority.Chain, perm authz.Permission, t authority.TargetRef, pins authority.Pins, dsas authority.DSAPins) string {
+// authoriseTarget authorises the initiator chain over live facts read on the pin, and returns a block
+// reason, or "".
+func (r *Runner) authoriseTarget(ctx context.Context, tn tenant.ID, chain authority.Chain, perm authz.Permission, t authority.TargetRef, pin Pinned) string {
 	q := r.cfg.Authz.FactsQuery(chain, perm, t)
 	if r.cfg.Facts == nil {
 		return "facts_unavailable"
 	}
-	// The read adapter resolves the connection under the tenant and pins the DC by DSA GUID.
-	rctx := authority.WithDSAPins(authority.WithTenant(ctx, tn.String()), maps.Clone(dsas))
-	f, err := r.cfg.Facts.Facts(rctx, pins, q)
+	q.Target = t
+	f, err := pin.Facts(ctx, q)
 	if err != nil {
 		return "facts_unavailable"
 	}
 	if f.Tier0 {
 		return blockTier0
 	}
-	if err := r.recheck(ctx, tn, chain, perm, t, f); err != nil {
+	// The authorizer has no pins parameter: it reads the pin from the ctx (backing-object guard).
+	if err := r.recheck(pin.StepCtx(ctx), tn, chain, perm, t, f); err != nil {
 		return blockDenied
 	}
 	return ""
@@ -459,7 +494,7 @@ func (r *Runner) authoriseTarget(ctx context.Context, tn tenant.ID, chain author
 // persistPlan replaces the operation's items and steps with the plan and moves planning -> planned,
 // no_change or plan_failed. A re-plan with an unchanged hash keeps the approval; a changed hash
 // clears it (DM-65.I1).
-func (r *Runner) persistPlan(ctx context.Context, tx store.Tx, t tenant.ID, cur opRecord, d Descriptor, items []planItem, pins authority.Pins, dsas authority.DSAPins, hash string, secrets map[int]secret.Secret, ttl time.Duration) (Submission, error) {
+func (r *Runner) persistPlan(ctx context.Context, tx store.Tx, t tenant.ID, cur opRecord, d Descriptor, items []planItem, pin Pinned, hash string, secrets map[int]secret.Secret, ttl time.Duration) (Submission, error) {
 	opID := cur.ID
 	sub := Submission{Operation: step.OperationID(opID), PlanHash: hash, Items: len(items)}
 	// The approval binds the hash and the set of items blocked at plan: a re-plan that unblocks (or
@@ -494,20 +529,19 @@ WHERE tenant_id = $1::uuid AND operation_id = $2::uuid AND state = 'blocked' ORD
 	if _, err := tx.Exec(ctx, `DELETE FROM public.operation_items WHERE tenant_id = $1::uuid AND operation_id = $2::uuid`, t.String(), opID); err != nil {
 		return sub, err
 	}
-	counts, err := r.insertItems(ctx, tx, t, opID, 0, items, pins, secrets, ttl)
+	counts, err := r.insertItems(ctx, tx, t, opID, 0, items, pin.Pins(), secrets, ttl)
 	if err != nil {
 		return sub, err
 	}
 	sub.Planned, sub.Skipped, sub.Blocked = counts.planned, counts.skipped, counts.blocked
 	next, result := nextPlanState(sub.Planned, sub.Blocked)
-	pinsJSON, _ := json.Marshal(pins, json.Deterministic(true))
-	dsasJSON, _ := json.Marshal(dsas, json.Deterministic(true))
+	pinsJSON, dsasJSON := pinColumns(pin)
 	keep := cur.ApprovedHash == hash && slices.Equal(priorBlocked, nowBlocked)
 	if _, err := tx.Exec(ctx, `UPDATE public.operations SET plan_hash = $3, pins = $4::jsonb, dsa_guids = $7::jsonb,
   plan_valid_until = now() + CASE WHEN $5 THEN interval '1 hour' ELSE interval '24 hours' END,
   approved_by = CASE WHEN $6 THEN approved_by END, approved_plan_hash = CASE WHEN $6 THEN approved_plan_hash END,
-  approved_at = CASE WHEN $6 THEN approved_at END
-WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, hash, string(pinsJSON), d.Target != TargetStore, keep, string(dsasJSON)); err != nil {
+  approved_at = CASE WHEN $6 THEN approved_at END, pin_exact = $8, planning_deadline = NULL
+WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, hash, pinsJSON, d.Target != TargetStore, keep, dsasJSON, pin.Exact()); err != nil {
 		return sub, fmt.Errorf("operation: recording plan: %w", err)
 	}
 	if err := setOperationState(ctx, tx, t, opID, OpPlanning, next); err != nil {
@@ -698,8 +732,7 @@ func (r *Runner) route(ctx context.Context, t tenant.ID, opID string) (Submissio
 	route, gerr := r.cfg.Gate.Route(ctx, PlanSummary{Action: d, Steps: sum.Sample, Items: sum.Items, StepsTruncated: sum.Truncated, PlanHash: op.PlanHash,
 		Irreversible: sum.Worst == Irreversible, HoldReason: hold, Origin: op.Origin, Requester: op.Chain.Requester})
 	if gerr != nil || (route.Kind != RouteAllow && route.Kind != RouteHold && route.Kind != RouteDeny) {
-		r.alert(ctx, Alert{Severity: "high", Reason: "gate_error", Operation: opID})
-		return sub, errors.Join(ErrGate, gerr)
+		return sub, errors.Join(ErrGate, gerr, r.recordGateError(ctx, t, op))
 	}
 	approved := op.ApprovedBy != "" && op.ApprovedHash == op.PlanHash
 	err = r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
@@ -753,12 +786,6 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, string(reason),
 		return r.queue(ctx, t, opID, sub)
 	}
 	return sub, nil
-}
-
-func (r *Runner) alert(ctx context.Context, a Alert) {
-	if r.cfg.Alerts != nil {
-		r.cfg.Alerts.Alert(ctx, a)
-	}
 }
 
 // queue moves approved -> queued and enqueues the first phase's chunk jobs in the same transaction, so
@@ -851,24 +878,93 @@ WHERE tenant_id = $1::uuid AND operation_id = $2::uuid AND phase = $3 AND state 
 // un-re-plannable: only planned, awaiting_approval and approved operations re-plan.
 func (r *Runner) Replan(ctx context.Context, t tenant.ID, opID string) (Submission, error) {
 	var op opRecord
-	err := r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
-		var err error
-		if op, err = loadOp(ctx, tx, t, opID, true); err != nil {
+	var conns map[authority.NamingContextID]string
+	err := r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) (err error) {
+		if op, err = loadOp(ctx, tx, t, opID, false); err != nil {
 			return err
 		}
-		if op.Input == nil {
-			return fmt.Errorf("%w: this operation carries a secret and cannot be re-planned; submit it again", ErrInvalid)
-		}
-		if err := setOperationState(ctx, tx, t, opID, op.State, OpPlanning); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `UPDATE public.operations SET plan_revision = plan_revision + 1 WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID)
+		conns, err = stepConnections(ctx, tx, t, opID)
 		return err
 	})
 	if err != nil {
 		return Submission{}, err
 	}
-	return r.planAndRoute(ctx, t, opID, Input(op.Input), nil, 0)
+	if op.Input == nil {
+		return Submission{}, fmt.Errorf("%w: this operation carries a secret and cannot be re-planned; submit it again", ErrInvalid)
+	}
+	act, ok := r.cfg.Registry.Lookup(op.Action)
+	if !ok {
+		return Submission{}, fmt.Errorf("%w: %q", ErrUnknown, op.Action)
+	}
+	// The pin is checked before Plan, outside any transaction: firstPin(PinPersisted) keeps an exact pin
+	// or fails (503, never another DC), and moves a non-exact pin only when its DC is gone (ADR-0005 rule 5).
+	pin, err := r.replanPin(ctx, t, op, act.Describe(), conns)
+	if err != nil {
+		return Submission{}, err
+	}
+	pinsJSON, dsasJSON := pinColumns(pin)
+	err = r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+		cur, err := loadOp(ctx, tx, t, opID, true)
+		if err != nil {
+			return err
+		}
+		if cur.State != op.State || cur.Revision != op.Revision {
+			return ErrConflict // changed while the DC was checked: the caller asks again
+		}
+		if err := setOperationState(ctx, tx, t, opID, cur.State, OpPlanning); err != nil {
+			return err
+		}
+		// plan_items goes NULL: a crash before startChunkedPlan leaves a row the deadline sweep owns, not one
+		// the chunk re-drive fills on top of the old plan's items.
+		_, err = tx.Exec(ctx, `UPDATE public.operations SET plan_revision = plan_revision + 1, pins = $3::jsonb, dsa_guids = $4::jsonb, pin_exact = $5,
+  plan_items = NULL, planning_deadline = now() + $6 * interval '1 millisecond'
+WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, pinsJSON, dsasJSON, pin.Exact(), r.cfg.PlanDeadline.Milliseconds())
+		return err
+	})
+	if err != nil {
+		return Submission{}, err
+	}
+	// Preauth runs again before Plan reads anything (P4): the requester's scope may have shrunk since the
+	// submit. The requester is op.Chain, never the approver or the caller of the re-plan. A refusal, or a
+	// directory error on the pin, ends the plan as plan_failed.
+	pctx, cancel := context.WithTimeout(ctx, r.cfg.PlanTimeout)
+	defer cancel()
+	err = func() error {
+		d := act.Describe()
+		refs, err := r.addressedRefs(pctx, act, Input(op.Input))
+		if err != nil {
+			return err
+		}
+		rs, err := r.preauthScope(pctx, op, d, refs)
+		if err != nil {
+			return err
+		}
+		return r.preauthLive(pctx, op, d, pin, rs)
+	}()
+	if err != nil {
+		op.Revision++ // this re-plan's own revision: a later one is never failed by it
+		return r.failPlan(ctx, t, op, err)
+	}
+	return r.planAndRoute(ctx, pctx, t, opID, Input(op.Input), nil, 0)
+}
+
+// stepConnections maps each naming context an operation's planned steps wrote to its connection.
+func stepConnections(ctx context.Context, tx store.Tx, t tenant.ID, opID string) (map[authority.NamingContextID]string, error) {
+	rows, err := tx.Query(ctx, `SELECT DISTINCT naming_context, connection_id FROM public.operation_steps
+WHERE tenant_id = $1::uuid AND operation_id = $2::uuid AND naming_context <> ''`, t.String(), opID)
+	if err != nil {
+		return nil, fmt.Errorf("operation: reading step connections: %w", err)
+	}
+	defer rows.Close()
+	out := map[authority.NamingContextID]string{}
+	for rows.Next() {
+		var nc, conn string
+		if err := rows.Scan(&nc, &conn); err != nil {
+			return nil, err
+		}
+		out[authority.NamingContextID(nc)] = conn
+	}
+	return out, rows.Err()
 }
 
 // Status reads an operation's current state and item counts, for the API's progress view.

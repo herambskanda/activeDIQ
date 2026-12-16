@@ -1,0 +1,175 @@
+# Security alerts of the tenant (M2b S3; ADR-0005 rules 7 and 8, AN-8 given-up owner alerts). One list and one
+# acknowledge, for tenant owners in a console session. An acknowledgement is the Action security.alert.acknowledge:
+# audited, never a delete, and it hides the alert only from the owner who gave it. A critical alert is refused to the
+# principals it is about while another owner exists; the sole owner may acknowledge it with a fresh step-up
+# (conditional and checked in the Action, so there is no stepUp row in policy.yaml).
+paths:
+  /security/alerts:
+    get:
+      tags: [platform.securityalerts]
+      operationId: listSecurityAlerts
+      summary: List the security alerts the caller has not acknowledged
+      description: >-
+        Returns the tenant's alerts that the caller has not acknowledged, critical first and then newest first, at most
+        100. hasMore says that more are waiting behind them; they appear as the listed ones are acknowledged. Each alert
+        states whether the caller may acknowledge it. Permission security.alerts.read, tenant owners only, console
+        session only.
+      x-permission: security.alerts.read
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      responses:
+        "200":
+          description: The unacknowledged alerts
+          content:
+            application/json:
+              schema:
+                $ref: platform/securityalerts.yaml#/components/schemas/SecurityAlertList
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+  /security/alerts/{alertId}/acknowledgement:
+    put:
+      tags: [platform.securityalerts]
+      operationId: acknowledgeSecurityAlert
+      summary: Acknowledge a security alert for yourself
+      description: >-
+        Hides the alert from the caller only; other owners keep seeing it and nothing is deleted. Repeating it changes
+        nothing. 403 when the caller is one of the principals a critical alert is about and another owner exists. 401
+        step-up-required when the caller is such a principal and the only owner, until they confirm a second factor.
+      x-permission: security.alerts.ack
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 16
+      parameters:
+        - name: alertId
+          in: path
+          required: true
+          description: The alert.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: The alert is acknowledged for the caller
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+components:
+  schemas:
+    SecurityAlertList:
+      type: object
+      additionalProperties: false
+      required: [items, hasMore]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: platform/securityalerts.yaml#/components/schemas/SecurityAlert
+        hasMore:
+          type: boolean
+          description: More unacknowledged alerts exist than are listed.
+    SecurityAlert:
+      type: object
+      additionalProperties: false
+      required: [id, kind, severity, reason, createdAt, initiatorIds, findings, acknowledge]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: platform/securityalerts.yaml#/components/schemas/SecurityAlertKind
+        severity:
+          $ref: platform/securityalerts.yaml#/components/schemas/SecurityAlertSeverity
+        reason:
+          type: string
+          maxLength: 64
+          description: A reason code, for example platform_action or break_glass_used.
+        createdAt:
+          type: string
+          format: date-time
+        operation:
+          type: string
+          maxLength: 64
+        item:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+        step:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+        attempt:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+        initiatorIds:
+          type: array
+          maxItems: 16
+          items:
+            type: string
+            maxLength: 200
+        subjectPrincipalId:
+          type: string
+          maxLength: 200
+        dc:
+          type: string
+          maxLength: 255
+        source:
+          type: string
+          maxLength: 64
+        findings:
+          type: array
+          maxItems: 1000
+          items:
+            $ref: platform/securityalerts.yaml#/components/schemas/SecurityAlertFinding
+        acknowledge:
+          $ref: platform/securityalerts.yaml#/components/schemas/SecurityAlertPermit
+    SecurityAlertFinding:
+      type: object
+      additionalProperties: false
+      required: [object, bases]
+      properties:
+        object:
+          type: string
+          maxLength: 64
+        bases:
+          type: array
+          maxItems: 16
+          items:
+            type: string
+            maxLength: 64
+    SecurityAlertKind:
+      type: string
+      enum: [operation, sign_in]
+      x-activediq-enum: open
+      description: operation is an alert of the operation pipeline; sign_in is a break-glass owner alert that could not be mailed.
+    SecurityAlertSeverity:
+      type: string
+      enum: [high, critical]
+      x-activediq-enum: open
+    SecurityAlertPermit:
+      type: string
+      enum: [allowed, step_up, refused]
+      x-activediq-enum: open
+      description: Whether the caller may acknowledge this alert, and whether it takes a fresh second factor.

@@ -1,0 +1,72 @@
+[
+  {
+    "call": "pinner.Pin",
+    "caller": "(*platform/operation.Runner).firstPin",
+    "reason": "firstPin is the one function that chooses a DC (P2)"
+  },
+  {
+    "call": "pinner.PinPreferring",
+    "caller": "(*platform/operation.Runner).firstPin",
+    "reason": "firstPin is the one function that chooses a DC (P2)"
+  },
+  {
+    "call": "pinner.PinExact",
+    "caller": "(*platform/operation.Runner).firstPin",
+    "reason": "firstPin is the one function that chooses a DC (P2)"
+  },
+  {
+    "call": "pinner.PinOther",
+    "caller": "(*platform/operation.Runner).readTier0",
+    "reason": "the Tier-0 re-read tries one other DC when the pinned one cannot answer; never persisted"
+  },
+  {
+    "call": "Pinned.withOther",
+    "caller": "(*platform/operation.Runner).readTier0",
+    "reason": "the same fallback read"
+  },
+  {
+    "call": "Runner.pinnedOf",
+    "caller": "(*platform/operation.Runner).readTier0",
+    "reason": "the operation's own persisted pins"
+  },
+  {
+    "call": "Runner.pinnedOf",
+    "caller": "(*platform/operation.run).pinnedFacts",
+    "reason": "the request's own pins on the inline run path"
+  },
+  {
+    "call": "Runner.storePinned",
+    "caller": "(*platform/operation.run).pinnedFacts",
+    "reason": "Store run: no DC pin (R-STORE)"
+  },
+  {
+    "call": "Runner.storePinned",
+    "caller": "(*platform/operation.Runner).planUndo",
+    "reason": "Store undo visibility check: no DC pin (R-STORE)"
+  },
+  {
+    "call": "authorize",
+    "caller": "(*platform/operation.Runner).preauthScope",
+    "reason": "R-ROOT-PRE: preauth precedes the pin, so a scope root may be read unpinned (preauth -> recheck -> Authorize -> liveRoots.Resolve). It fails closed, only pre-filters, and evaluate and apply decide again on the pin. Test TestPreauthScopeZeroDirectoryReads covers the kernel only, not the authorizer"
+  },
+  {
+    "call": "step.Spec",
+    "caller": "(*platform/operation.run).applyOne",
+    "reason": "Store run: the request's pins; Store actions make no directory write (H5)"
+  },
+  {
+    "call": "PlanContext.Pins",
+    "caller": "(*platform/operation.run).planSteps$1",
+    "reason": "Store run: the request's own pins, never a DC the kernel chose; run refuses directory targets (R-STORE, H5)"
+  },
+  {
+    "call": "action.Plan",
+    "caller": "(*platform/operation.run).planSteps$1",
+    "reason": "Store run Plan reads with no DC pin; PlanCtx would refuse them (H5, R-STORE)"
+  },
+  {
+    "call": "action.Plan",
+    "caller": "platform/operation.planMember",
+    "reason": "forwards the ctx of the kernel's own Plan call to a composite member"
+  }
+]

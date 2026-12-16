@@ -34,14 +34,14 @@ const (
 // storeClasses are the target classes authorised as rows of activeDIQ's own store.
 // Module classes are named here as strings: the kernel does not import modules. compose/server checks that
 // every Store Action's class is listed.
-var storeClasses = []string{TargetClassRole, TargetClassAssignment, TargetClassTenant, TargetClassReportSchedule, "settings", "migration_project", "migration_job", "report_settings", "notify_settings", "legal_hold", "agent_policy", "correlation"}
+var storeClasses = []string{TargetClassRole, TargetClassAssignment, TargetClassTenant, TargetClassReportSchedule, "settings", "migration_project", "migration_job", "report_settings", "notify_settings", "legal_hold", "agent_policy", "correlation", "security_alert"}
 
 // IsStoreClass reports whether class c is authorised as a row of activeDIQ's own store.
 func IsStoreClass(c string) bool { return slices.Contains(storeClasses, c) }
 
 // ErrDenied is wrapped by every refusal. The reason is a stable authz.Reason or an rbac reason; it
 // carries no grant detail.
-var ErrDenied = errors.New("rbac: denied")
+var ErrDenied = authority.ErrDenied
 
 // Reasons rbac adds to authz's.
 const (

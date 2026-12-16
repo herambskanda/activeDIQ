@@ -20,6 +20,9 @@ type LinkValue struct {
 // directory text. Nothing here is a secret.
 type ObjectState struct {
 	Exists bool
+	// GUID is the object's objectGUID, set by ChildByRDN, which is asked for a name and answers
+	// identities. A read by GUID leaves it empty.
+	GUID string
 	// Class is the live object class label ("user", "organizationalUnit", "container", ...).
 	Class string
 	// Tier0 is the connector's Tier-0 verdict for the object, read on the same DC.
@@ -56,6 +59,11 @@ type ObjectReader interface {
 	// pins (the group's side of the link: `memberOf` of the member, GUID-matched, for a group too large
 	// to read in full). A read error is an error, never false.
 	DirectMember(ctx context.Context, pins authority.Pins, group, member authority.TargetRef) (bool, error)
+	// ChildByRDN lists the direct children of parent whose naming attribute ("cn", or "ou" for an OU)
+	// equals rdn, on the pins: how a create is read back without trusting the GUID Apply reported. Only
+	// GUID (and Exists) need be set; two entries already mean the name is ambiguous. A read error is an
+	// error, never an empty answer. The adapter searches with ConnectorReads.ChildGUIDs.
+	ChildByRDN(ctx context.Context, pins authority.Pins, parent authority.TargetRef, namingAttr, rdn string) ([]ObjectState, error)
 	// RecycleBin reports whether the AD Recycle Bin is enabled for the forest of the naming context.
 	RecycleBin(ctx context.Context, pins authority.Pins, nc authority.NamingContextID) (bool, error)
 }

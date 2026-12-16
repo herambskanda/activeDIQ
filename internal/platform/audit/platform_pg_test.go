@@ -22,10 +22,7 @@ func (fixedInstallKeys) DEK(context.Context, store.Tx, uint32, string) (keys.DEK
 func (r *rig) platformSetup() *audit.PlatformCheckpointer {
 	r.t.Helper()
 	pc := audit.NewPlatformCheckpointer(r.ch, fixedInstallKeys{}, r.anchor)
-	err := r.db.WithPlatform(context.Background(), "audit test: initialise the platform chain", func(ctx context.Context, tx store.Tx) error {
-		return pc.InitPlatform(ctx, tx)
-	})
-	if err != nil {
+	if _, err := pc.InitPlatform(context.Background(), r.db); err != nil {
 		r.t.Fatal(err)
 	}
 	return pc
@@ -133,7 +130,7 @@ func TestPlatformChainGuards(t *testing.T) {
 		}
 		pc := r.platformSetup()
 		// Idempotent.
-		if err := r.db.WithPlatform(ctx, "audit test: init twice", func(ctx context.Context, tx store.Tx) error { return pc.InitPlatform(ctx, tx) }); err != nil {
+		if _, err := pc.InitPlatform(ctx, r.db); err != nil {
 			t.Fatal(err)
 		}
 		if n, _ := r.adminStrings(`SELECT count(*)::text FROM platform_audit_checkpoint_key`); len(n) != 1 || n[0] != "1" {

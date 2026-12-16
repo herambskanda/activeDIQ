@@ -189,6 +189,8 @@ type lifeSpec[In any] struct {
 	reversibility operation.Reversibility // the Descriptor's worst case
 	secret        bool
 	plan          func(ctx context.Context, p LifecyclePorts, pc operation.PlanContext, in In) (*lifePlan, error)
+	// addressed names the objects of an input before Plan (operation.Typed.Addressed).
+	addressed func(in In) []operation.AddressedRef
 	// satisfied reports whether the live read shows the verb's after-state.
 	satisfied func(pl lifePayload, st client.ObjectState) bool
 	// before reports whether it still shows the before-state.
@@ -196,8 +198,12 @@ type lifeSpec[In any] struct {
 	inverse func(pl lifePayload, o LifeOutcome) (In, error)
 	// showDeleted reads the object as a deleted one (restore's before-state).
 	showDeleted bool
-	// readBack: Verify reads the created object, by the GUID Apply returned.
+	// create: Verify locates the created object by its planned parent and name, never by the GUID Apply
+	// returned (P7).
 	create bool
+	// class is the object class the verb acts on; refKind is the directory ref a verified step leaves
+	// ("create", "move", "restore"), or "" for none.
+	class, refKind string
 	// gone: Verify expects the object to be absent (delete).
 	gone bool
 }
@@ -249,11 +255,12 @@ func LifecycleActions(p LifecyclePorts) ([]operation.Action, error) {
 }
 
 func buildLife[In any](p LifecyclePorts, sp lifeSpec[In]) (operation.Action, error) {
-	return operation.Define(operation.Typed[In, lifePayload, LifeOutcome]{
+	ty := operation.Typed[In, lifePayload, LifeOutcome]{
 		Descriptor: operation.Descriptor{
 			ID: sp.id, Version: 1, Permission: sp.perm, ScopeClass: authz.ScopeTenant, Input: sp.schema, Target: operation.TargetAD,
 			Reversibility: sp.reversibility, AuditKind: sp.audit, SecretInput: sp.secret,
 		},
+		Addressed: sp.addressed,
 		Plan: func(ctx context.Context, pc operation.PlanContext, in In) ([]operation.TypedStep[lifePayload], error) {
 			if p.Reader == nil {
 				return nil, errUnavailable
@@ -291,10 +298,23 @@ func buildLife[In any](p LifecyclePorts, sp lifeSpec[In]) (operation.Action, err
 			pl := tp.Payload
 			ref := tp.Plan.Target
 			if sp.create {
-				if o.Object == "" {
+				if pl.Parent == "" || pl.RDN == "" {
 					return operation.Verdict{Reason: "created_object_unknown"}, nil
 				}
-				ref.GUID = o.Object
+				naming := "cn"
+				if sp.class == "organizationalUnit" {
+					naming = "ou"
+				}
+				found, err := p.Reader.ChildByRDN(pinnedFor(ctx, s, ref.NC), stepPinsFor(s, ref.NC), parentRef(ref.Connection, pl.Parent, ref.NC), naming, pl.RDN)
+				switch {
+				case err != nil:
+					return operation.Verdict{}, readError(err)
+				case len(found) == 0:
+					return operation.Verdict{Reason: "created_object_not_found"}, nil
+				case len(found) > 1:
+					return operation.Verdict{Reason: "created_object_ambiguous"}, nil
+				}
+				ref.GUID = found[0].GUID
 			}
 			st, err := p.Reader.Object(pinnedFor(ctx, s, ref.NC), stepPinsFor(s, ref.NC), ref, nil, false)
 			if err != nil {
@@ -316,7 +336,7 @@ func buildLife[In any](p LifecyclePorts, sp lifeSpec[In]) (operation.Action, err
 			if !sp.satisfied(pl, st) {
 				return operation.Verdict{Reason: "object_not_as_planned"}, nil
 			}
-			return operation.Verdict{OK: true}, nil
+			return operation.Verdict{OK: true, Object: ref.GUID}, nil
 		},
 		Inverse: func(tp operation.TypedStep[lifePayload], o LifeOutcome) (In, error) {
 			var zero In
@@ -363,7 +383,19 @@ func buildLife[In any](p LifecyclePorts, sp lifeSpec[In]) (operation.Action, err
 		Touched:       func(tp operation.TypedStep[lifePayload]) []authority.TargetRef { return touchedOf(tp) },
 		AlsoAuthorize: func(tp operation.TypedStep[lifePayload]) []authority.TargetRef { return alsoOf(tp) },
 		Tier0:         func(o LifeOutcome) []step.Tier0Finding { return o.Tier0 },
-	})
+		Refs: func(tp operation.TypedStep[lifePayload], object string) (operation.DirectoryRef, bool) {
+			if sp.refKind == "" {
+				return operation.DirectoryRef{}, false
+			}
+			t := tp.Plan.Target
+			return operation.DirectoryRef{Object: object, Container: tp.Payload.Parent, Class: sp.class, Kind: sp.refKind,
+				Connection: t.Connection, NC: t.NC}, true
+		},
+	}
+	if sp.create {
+		ty.Created = func(o LifeOutcome) string { return o.Object }
+	}
+	return operation.Define(ty)
 }
 
 // parentRef names a container of the target's naming context.
@@ -430,6 +462,18 @@ func stepPinsFor(s step.Step, nc authority.NamingContextID) authority.Pins {
 // because the connector reads the class (and, for kinds 4-6, the parent and RDN) live.
 func (t Target) objTarget() authority.TargetRef {
 	return authority.TargetRef{Connection: t.ConnectionID, GUID: t.ObjectGUID, NC: authority.NamingContextID(t.NamingContext)}
+}
+
+// addressedParent is the container an input names (a create's parent, a move's or restore's destination), or none
+// when the input leaves it to the directory's last known parent. Preauth decides it under the action's own
+// permission like a step target (inventory, or the requester's recorded refs for a container the sync has not
+// seen), so no caller learns from a refusal whether a container exists; the pipeline authorises it again live
+// at evaluate and apply (alsoOf).
+func addressedParent(connection, nc, parent string) []operation.AddressedRef {
+	if parent == "" {
+		return nil
+	}
+	return []operation.AddressedRef{{Ref: authority.TargetRef{Connection: connection, GUID: parent, NC: authority.NamingContextID(nc)}}}
 }
 
 // readObject reads the target live and refuses what no lifecycle Action may touch: a missing object, one
@@ -514,10 +558,13 @@ func validValue(v string) bool {
 // ---- create ----
 
 var createSpec = lifeSpec[CreateInput]{
+	addressed: func(in CreateInput) []operation.AddressedRef {
+		return addressedParent(in.ConnectionID, in.NamingContext, in.ParentGuid)
+	},
 	id: CreateID, perm: PermCreate, schema: "#/components/schemas/AdUserCreate", audit: AuditCreated,
 	// A create is Reversible while it has no link values; once the account is in groups its delete is
 	// Lossy, which the Descriptor's worst case states.
-	reversibility: operation.Lossy, secret: true, create: true,
+	reversibility: operation.Lossy, secret: true, create: true, class: ClassUser, refKind: "create",
 	plan: planCreate,
 	satisfied: func(pl lifePayload, st client.ObjectState) bool {
 		return st.Class == ClassUser && st.Parent == pl.Parent && strings.EqualFold(st.RDN, pl.RDN)
@@ -693,7 +740,8 @@ func sortedKeys(m map[string]string) []string {
 
 func updateSpec(c objClass) lifeSpec[UpdateInput] {
 	return lifeSpec[UpdateInput]{
-		id: c.id("update"), perm: c.perm("update"), schema: c.schema("Update"), audit: c.audit("updated"),
+		addressed: func(in UpdateInput) []operation.AddressedRef { return []operation.AddressedRef{{Ref: in.objTarget()}} },
+		id:        c.id("update"), perm: c.perm("update"), schema: c.schema("Update"), audit: c.audit("updated"),
 		reversibility: operation.Reversible,
 		plan:          planUpdate(c),
 		satisfied:     func(lifePayload, client.ObjectState) bool { return true }, // refined by updateVerify below
@@ -773,7 +821,8 @@ func deleteSpec(c objClass) lifeSpec[DeleteInput] {
 		schema = "#/components/schemas/AdUserAccount"
 	}
 	return lifeSpec[DeleteInput]{
-		id: c.id("delete"), perm: c.perm("delete"), schema: schema, audit: c.audit("deleted"),
+		addressed: func(in DeleteInput) []operation.AddressedRef { return []operation.AddressedRef{{Ref: in.objTarget()}} },
+		id:        c.id("delete"), perm: c.perm("delete"), schema: schema, audit: c.audit("deleted"),
 		reversibility: operation.Irreversible, gone: true,
 		plan:      planDelete(c),
 		satisfied: func(lifePayload, client.ObjectState) bool { return false },
@@ -849,7 +898,10 @@ func childrenReason(cc *client.ChildCount) string {
 
 func moveSpec(c objClass) lifeSpec[MoveInput] {
 	return lifeSpec[MoveInput]{
-		id: c.id("move"), perm: c.perm("move"), schema: c.schema("Move"), audit: c.audit("moved"),
+		addressed: func(in MoveInput) []operation.AddressedRef {
+			return append([]operation.AddressedRef{{Ref: in.objTarget()}}, addressedParent(in.ConnectionID, in.NamingContext, in.NewParentGuid)...)
+		},
+		class: c.Live, refKind: "move", id: c.id("move"), perm: c.perm("move"), schema: c.schema("Move"), audit: c.audit("moved"),
 		reversibility: operation.Reversible,
 		plan:          planMove(c),
 		satisfied:     func(pl lifePayload, st client.ObjectState) bool { return st.Parent == pl.Parent },
@@ -896,7 +948,8 @@ func planMove(c objClass) planFn[MoveInput] {
 
 func renameSpec(c objClass) lifeSpec[RenameInput] {
 	return lifeSpec[RenameInput]{
-		id: c.id("rename"), perm: c.perm("move"), schema: c.schema("Rename"), audit: c.audit("renamed"),
+		addressed: func(in RenameInput) []operation.AddressedRef { return []operation.AddressedRef{{Ref: in.objTarget()}} },
+		id:        c.id("rename"), perm: c.perm("move"), schema: c.schema("Rename"), audit: c.audit("renamed"),
 		reversibility: operation.Reversible,
 		plan:          planRename(c),
 		satisfied:     func(pl lifePayload, st client.ObjectState) bool { return strings.EqualFold(st.RDN, pl.RDN) },
@@ -946,7 +999,12 @@ func planRename(c objClass) planFn[RenameInput] {
 
 func restoreSpec(c objClass) lifeSpec[RestoreInput] {
 	return lifeSpec[RestoreInput]{
-		id: c.id("restore"), perm: c.perm("restore"), schema: c.schema("Restore"), audit: c.audit("restored"),
+		addressed: func(in RestoreInput) []operation.AddressedRef {
+			// The object is deleted: preauth decides it on its last known parent.
+			refs := []operation.AddressedRef{{Ref: in.objTarget(), Deleted: true}}
+			return append(refs, addressedParent(in.ConnectionID, in.NamingContext, in.NewParentGuid)...)
+		},
+		class: c.Live, refKind: "restore", id: c.id("restore"), perm: c.perm("restore"), schema: c.schema("Restore"), audit: c.audit("restored"),
 		reversibility: operation.Lossy, showDeleted: true,
 		plan:      planRestore(c),
 		satisfied: func(pl lifePayload, st client.ObjectState) bool { return !st.Deleted && st.Parent == pl.Parent },

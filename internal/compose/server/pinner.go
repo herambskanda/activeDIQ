@@ -12,6 +12,9 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 )
 
+// ErrDCNotListed is returned by PinExact when no listed writable DC has the requested DSA GUID.
+var ErrDCNotListed = errors.New("server: the exact DC is not a listed writable DC")
+
 // ErrNoPinnableDC is returned when the connection has no reachable writable DC for the naming context.
 var ErrNoPinnableDC = errors.New("server: no reachable writable DC to pin for the naming context")
 
@@ -30,6 +33,7 @@ var (
 	_ operation.Pinner         = dcPinner{}
 	_ operation.FallbackPinner = dcPinner{}
 	_ operation.SitePinner     = dcPinner{}
+	_ operation.ExactPinner    = dcPinner{}
 )
 
 func newDCPinner(dcs DCLister) (dcPinner, error) {
@@ -68,6 +72,24 @@ func (p dcPinner) PinPreferring(ctx context.Context, connectionID string, nc aut
 		return operation.DCPin{}, ErrNoPinnableDC
 	}
 	return pick(bySitePreference(list, sites)[0])
+}
+
+// PinExact pins the writable DC whose DSA GUID is dsaGUID and no other (ADR-0005 amendment M2b-F4K P2): an
+// If-Match or undo pin. A DC that is not listed (gone, down, an RODC) is an error, never another DC.
+func (p dcPinner) PinExact(ctx context.Context, connectionID string, nc authority.NamingContextID, dsaGUID string) (operation.DCPin, error) {
+	list, err := p.dcs.WritableDCs(ctx, connectionID, nc)
+	if err != nil {
+		return operation.DCPin{}, fmt.Errorf("server: pin exact: %w", err)
+	}
+	for _, dc := range list {
+		if strings.EqualFold(dc.DSAGUID, dsaGUID) {
+			if dc.Host == "" {
+				return operation.DCPin{}, client.ErrDCIdentity
+			}
+			return operation.DCPin{Host: dc.Host, DSAGUID: dc.DSAGUID}, nil
+		}
+	}
+	return operation.DCPin{}, ErrDCNotListed
 }
 
 // bySitePreference returns the DCs ordered by the rank of their site in sites (case-insensitive); DCs of

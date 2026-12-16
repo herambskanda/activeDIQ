@@ -113,6 +113,17 @@ type observingRecorder struct {
 	operation.Observer
 }
 
+// The registry also asks a directory member to name its objects; the recorder must not hide that.
+type addressingRecorder struct {
+	callRecorder
+	operation.Addresser
+}
+
+type observingAddressingRecorder struct {
+	observingRecorder
+	operation.Addresser
+}
+
 // pinnedFacts is the composite's PlanContext.Facts in the harness.
 type pinnedFacts struct {
 	port operation.LiveFacts
@@ -156,9 +167,16 @@ func checkComposite(t testing.TB, composite operation.Action, fx CompositeFixtur
 			add(ClauseCompositeMember, "member %q fails its own Contract: %s", id, v)
 		}
 		r := callRecorder{Action: m.Action, calls: &calls}
-		if o, ok := m.Action.(operation.Observer); ok {
+		o, observes := m.Action.(operation.Observer)
+		a, addresses := m.Action.(operation.Addresser)
+		switch {
+		case observes && addresses:
+			actions = append(actions, observingAddressingRecorder{observingRecorder{r, o}, a})
+		case observes:
 			actions = append(actions, observingRecorder{r, o})
-		} else {
+		case addresses:
+			actions = append(actions, addressingRecorder{r, a})
+		default:
 			actions = append(actions, r)
 		}
 	}
