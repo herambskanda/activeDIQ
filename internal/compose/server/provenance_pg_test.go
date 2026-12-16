@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -276,6 +277,15 @@ SELECT $1::uuid, $2::uuid, c.change_id, $3::uuid, $4::uuid, 'add', now() FROM c`
 			t.Fatal("a new membership made outside activeDIQ was not reported")
 		}
 		e.want(actor, u4, false)
+
+		// A member named by DN cannot be followed to an object, so the writer's ties are unknown: refused.
+		writer := e.local("system", 90)
+		u7, _ := e.directory(conn)
+		e.want(writer, u7, false)
+		e.wrote(writer, plan(conn, granting, "ad.object.update", e.update("add", "member", "CN=n,DC=example,DC=test")...))
+		if _, err := e.tied(writer, u7); !errors.Is(err, errProvenanceUnresolved) {
+			t.Fatalf("an unresolved member DN: %v", err)
+		}
 
 		// An object the inventory does not hold is unknown membership: refused.
 		u5, g5 := e.directory(conn)
