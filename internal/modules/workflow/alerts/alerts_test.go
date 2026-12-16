@@ -19,14 +19,14 @@ func TestClassify(t *testing.T) {
 		items    Counts
 		want     Class
 	}{
-		{operation.PartiallySucceeded, true, one, ItemFailed},
-		{operation.PartiallySucceeded, true, none, ""},
-		{operation.Failed, true, Counts{}, RunFailed},
-		{operation.PlanFailed, true, Counts{}, NotExecuted},
-		{operation.Cancelled, true, one, RunCancelled},
-		{operation.Cancelled, true, Counts{}, ""},
-		{operation.Succeeded, true, one, ""},
-		{operation.Failed, false, one, ""},
+		{operation.OpPartiallySucceeded, true, one, ItemFailed},
+		{operation.OpPartiallySucceeded, true, none, ""},
+		{operation.OpFailed, true, Counts{}, RunFailed},
+		{operation.OpPlanFailed, true, Counts{}, NotExecuted},
+		{operation.OpCancelled, true, one, RunCancelled},
+		{operation.OpCancelled, true, Counts{}, ""},
+		{operation.OpSucceeded, true, one, ""},
+		{operation.OpFailed, false, one, ""},
 	} {
 		got, ok := Classify(Closed{Operation: c.state, Approved: c.approved, Items: c.items})
 		if ok != (c.want != "") || (ok && got != c.want) {

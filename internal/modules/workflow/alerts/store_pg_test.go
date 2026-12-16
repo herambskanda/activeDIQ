@@ -77,7 +77,7 @@ func raiseReadAcknowledge(t *testing.T, server *storetest.Server) {
 	})
 	log := &sink{}
 	raiser := Raiser{Holders: rbac.Owners{}, Audit: log, AdminPermission: "workflow.admin", NewID: id}
-	closed := Closed{RequestID: request, Operation: operation.PartiallySucceeded, Approved: true, Items: Counts{Failed: 3, Succeeded: 17, Total: 20}}
+	closed := Closed{RequestID: request, Operation: operation.OpPartiallySucceeded, Approved: true, Items: Counts{Failed: 3, Succeeded: 17, Total: 20}}
 	raise := func(ctx context.Context, tx dbstore.Tx) error { return raiser.OnClosed(ctx, tx, a, closed) }
 
 	// Switched off: no row, one suppressed event (AC-66).

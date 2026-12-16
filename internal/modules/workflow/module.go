@@ -3,9 +3,14 @@
 package workflow
 
 import (
+	"crypto/rand"
+
 	"github.com/skenzeriq/activediq/internal/directory"
+	"github.com/skenzeriq/activediq/internal/modules/workflow/alerts"
 	"github.com/skenzeriq/activediq/internal/modules/workflow/api"
+	"github.com/skenzeriq/activediq/internal/modules/workflow/closer"
 	"github.com/skenzeriq/activediq/internal/platform"
+	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/module"
@@ -45,5 +50,23 @@ func (m *Module) Register(r *module.Registrar) error {
 	if m.deps.ReadScopes != nil {
 		h.Scopes = m.deps.ReadScopes
 	}
-	return r.API(api.Bind(h))
+	if err := r.API(api.Bind(h)); err != nil {
+		return err
+	}
+	return m.registerCloser(r)
+}
+
+// registerCloser contributes the Request completion consumer (K7). Without a runner no Operation can
+// end, so there is nothing to consume.
+func (m *Module) registerCloser(r *module.Registrar) error {
+	d := m.deps
+	if d.DB == nil || d.Jobs == nil || d.Audit == nil || d.Runner == nil {
+		return nil
+	}
+	job, _, err := closer.Job(d.Jobs, &closer.Consumer{DB: d.DB, Events: audit.Reader{}, Status: d.Runner, Audit: d.Audit,
+		Alerts: alerts.Raiser{Holders: rbac.Owners{}, Audit: d.Audit, AdminPermission: string(AdminPermission), NewID: rand.Text}})
+	if err != nil {
+		return err
+	}
+	return r.Job(job)
 }

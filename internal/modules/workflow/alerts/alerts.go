@@ -57,13 +57,13 @@ func Classify(c Closed) (Class, bool) {
 		return "", false
 	}
 	switch c.Operation {
-	case operation.PartiallySucceeded:
+	case operation.OpPartiallySucceeded:
 		return ItemFailed, c.Items.Failed > 0
-	case operation.Failed:
+	case operation.OpFailed:
 		return RunFailed, true
-	case operation.PlanFailed:
+	case operation.OpPlanFailed:
 		return NotExecuted, true
-	case operation.Cancelled:
+	case operation.OpCancelled:
 		return RunCancelled, c.Items.Failed > 0
 	}
 	return "", false
