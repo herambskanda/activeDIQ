@@ -66,6 +66,14 @@ func (h *Handlers) WithdrawRequest(ctx context.Context, in api.WithdrawRequestIn
 	if err != nil {
 		return nil, err
 	}
+	// A repeat of the requester's own withdrawal answers as the first did and records nothing more.
+	if req.State == requests.StateCancelled && req.RequesterID == d.v.Principal && (in.Body == nil || in.Body.Reason == nil) {
+		out, err := h.requestDetail(ctx, d.tid, d.v, in.RequestID)
+		if err != nil {
+			return nil, err
+		}
+		return api.WithdrawRequest200{Body: out}, nil
+	}
 	target, err := requests.Withdraw(req.Snapshot(), requests.Withdrawer{IsRequester: req.RequesterID == d.v.Principal, IsAdmin: d.v.Admin})
 	switch {
 	case errors.Is(err, requests.ErrWithdrawNeedAdmin):
@@ -99,38 +107,26 @@ func (h *Handlers) WithdrawRequest(ctx context.Context, in api.WithdrawRequestIn
 	return api.WithdrawRequest200{Body: out}, nil
 }
 
-// withdrawOwn cancels the requester's operation, then records it. An operation already cancelled is what
-// an earlier call leaves when recording failed; the completion consumer may also record it first.
+// withdrawOwn cancels the requester's held operation and records the Request cancelled in one
+// transaction, so neither is left without the other or without its audit. An operation released meanwhile
+// is refused and left running.
 func (h *Handlers) withdrawOwn(ctx context.Context, d decider, id apitypes.UUID, r store.Request, target requests.WithdrawTarget) error {
-	status, err := h.Kernel.StatusOf(ctx, d.tid, r.OperationID)
-	if err != nil {
-		return err
-	}
-	switch status.State {
-	case operation.OpCancelled:
-	case operation.OpAwaitingApproval:
-		state, err := h.Kernel.Cancel(ctx, d.tid, humanChain(d.v.Principal), r.OperationID)
-		if err != nil {
-			return err
-		}
-		if state != operation.OpCancelled {
-			return nil // released meanwhile and now stopping: the completion consumer records how it ends
-		}
-	default:
-		return notWithdrawable()
-	}
 	return h.DB.WithTenant(ctx, d.tid, func(ctx context.Context, tx dbstore.Tx) error {
 		if _, err := store.ShareEnabled(ctx, tx, d.tid.String()); err != nil {
+			return err
+		}
+		if err := h.Kernel.CancelHeldTx(ctx, tx, d.tid, humanChain(d.v.Principal), r.OperationID); err != nil {
 			return err
 		}
 		cur, err := party(ctx, tx, d.v, id)
 		if err != nil {
 			return err
 		}
-		if cur.State != target.To {
-			if err := store.MoveTo(ctx, tx, d.tid.String(), store.Move{ID: cur.ID, Version: cur.Version, To: target.To, Stage: cur.Stage}); err != nil {
-				return err
-			}
+		if cur.State == target.To {
+			return nil // recorded by a concurrent call
+		}
+		if err := store.MoveTo(ctx, tx, d.tid.String(), store.Move{ID: cur.ID, Version: cur.Version, To: target.To, Stage: cur.Stage}); err != nil {
+			return err
 		}
 		return h.auditWithdraw(ctx, tx, d, r.ID, audit.Success, "")
 	})

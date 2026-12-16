@@ -39,7 +39,7 @@ type Kernel interface {
 	ResumeRequest(ctx context.Context, t tenant.ID, opID, planHash, requestRef string) (operation.Submission, error)
 	RejectRequest(ctx context.Context, t tenant.ID, opID, planHash, requestRef string, ap operation.Approval) error
 	StatusOf(ctx context.Context, t tenant.ID, opID string) (operation.Status, error)
-	Cancel(ctx context.Context, t tenant.ID, actor authority.Chain, opID string) (operation.OperationState, error)
+	CancelHeldTx(ctx context.Context, tx dbstore.Tx, t tenant.ID, actor authority.Chain, opID string) error
 	ExpireRequestTx(ctx context.Context, tx dbstore.Tx, t tenant.ID, e operation.Expiry) error
 }
 

@@ -42,9 +42,15 @@ type fakeKernel struct {
 	log                    syncLog
 }
 
-func (k *fakeKernel) Cancel(context.Context, tenant.ID, authority.Chain, string) (operation.OperationState, error) {
-	k.cancelled++
-	return operation.OpCancelled, nil
+func (k *fakeKernel) CancelHeldTx(context.Context, dbstore.Tx, tenant.ID, authority.Chain, string) error {
+	switch k.status.State {
+	case operation.OpCancelled:
+		return nil
+	case operation.OpAwaitingApproval:
+		k.cancelled++
+		return nil
+	}
+	return operation.ErrConflict
 }
 
 func (k *fakeKernel) ExpireRequestTx(_ context.Context, _ dbstore.Tx, _ tenant.ID, e operation.Expiry) error {

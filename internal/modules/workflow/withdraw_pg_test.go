@@ -14,7 +14,7 @@ func awaitingKernel() *fakeKernel {
 	return &fakeKernel{status: operation.Status{State: operation.OpAwaitingApproval, PlanHash: planHash}}
 }
 
-// The requester's withdrawal cancels the operation; a second one is refused.
+// The requester's withdrawal cancels the operation; a repeat answers 200 and changes nothing.
 func TestWithdrawCancel(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		k := awaitingKernel()
@@ -34,8 +34,11 @@ func TestWithdrawCancel(t *testing.T) {
 		if !k.log.has(kindWithdrawn, audit.Success, "") {
 			t.Error("not audited")
 		}
-		if code, body := decide(srv, alice, id, "withdraw", `{}`); code != 409 || k.cancelled != 1 {
+		if code, body := decide(srv, alice, id, "withdraw", `{}`); code != 200 || k.cancelled != 1 {
 			t.Errorf("second: %d %s", code, body)
+		}
+		if got := r.stateOf(id); got != "cancelled 0" {
+			t.Errorf("after the repeat: %q", got)
 		}
 	})
 }
@@ -85,6 +88,21 @@ func TestWithdrawRefusals(t *testing.T) {
 		}
 		if got := r.stateOf(id); got != "in_approval 0" || k.cancelled != 0 || len(k.expired) != 0 {
 			t.Errorf("state %q, cancels %d, expiries %d", got, k.cancelled, len(k.expired))
+		}
+	})
+}
+
+// An operation already cancelled with its Request still open is recorded and audited.
+func TestWithdrawAlreadyCancelledOperation(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		k := awaitingKernel()
+		r, srv, id := decideRig(t, s, k, nil, definitions.QuorumAny, bob)
+		k.status.State = operation.OpCancelled
+		if code, body := decide(srv, alice, id, "withdraw", `{}`); code != 200 {
+			t.Fatalf("withdraw: %d %s", code, body)
+		}
+		if got := r.stateOf(id); got != "cancelled 0" || k.cancelled != 0 || !k.log.has(kindWithdrawn, audit.Success, "") {
+			t.Errorf("state %q, cancels %d", got, k.cancelled)
 		}
 	})
 }
