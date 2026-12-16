@@ -24,7 +24,11 @@ type HeldOperation struct {
 }
 
 // HoldObserver is the optional half of a Gate that keeps Requests. OnHeld is called in the hold
-// transaction with the Ref its Route returned; an error rolls the hold back.
+// transaction with the Ref its Route returned; an error rolls the hold back. It is also how the gate
+// learns a new plan hash (K6): a plan that lapsed before queueing is planned again, and a changed plan
+// is held again, so OnHeld is called once more for the same Ref with the new PlanHash. The observer
+// must then treat the decisions made on the old hash as spent. A plan that came out unchanged keeps
+// its approval and is queued without a second call.
 type HoldObserver interface {
 	OnHeld(ctx context.Context, tx store.Tx, op HeldOperation, ref string) error
 }
