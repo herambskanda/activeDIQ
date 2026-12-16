@@ -43,11 +43,12 @@ const (
 // Enqueuer queues mail; *delivery.Deliveries is one.
 type Enqueuer interface {
 	EnqueueEach(ctx context.Context, tx store.Tx, nd delivery.NewDelivery, accounts []string, by authority.Chain) error
+	EnqueueEachNotSent(ctx context.Context, tx store.Tx, nd delivery.NewDelivery, accounts []string, by authority.Chain, code string) error
 }
 
 // Mail queues the alert mails in the caller's transaction. A Delivery holds ids only; MailRenderer
-// writes the message at send time. While no relay is configured nothing is queued, so configuring one
-// later sends no old notice (FR-36).
+// writes the message at send time. While no relay is configured the Delivery is recorded as not sent
+// (mail_not_configured), so configuring one later sends no old notice (FR-36).
 type Mail struct {
 	Deliveries Enqueuer
 	// Configured says the tenant has a mail relay; nil reads the notify settings.
@@ -66,10 +67,18 @@ func (m Mail) enqueue(ctx context.Context, tx store.Tx, nd delivery.NewDelivery,
 	if err != nil {
 		return false, fmt.Errorf("workflow alerts: mail settings: %w", err)
 	}
-	if !ok || len(accounts) == 0 {
+	if len(accounts) == 0 {
 		return false, nil
 	}
 	nd.TemplateVersion = templateVersion
+	if !ok {
+		// A key of its own: a digest of the same hour must still go out once mail is configured.
+		nd.DedupKey += ":off"
+		if err := m.Deliveries.EnqueueEachNotSent(ctx, tx, nd, accounts, by, delivery.CodeMailNotConfigured); err != nil {
+			return false, fmt.Errorf("workflow alerts: record mail not sent: %w", err)
+		}
+		return false, nil
+	}
 	if err := m.Deliveries.EnqueueEach(ctx, tx, nd, accounts, by); err != nil {
 		return false, fmt.Errorf("workflow alerts: queue mail: %w", err)
 	}

@@ -40,8 +40,15 @@ func (s *sink) count(k audit.Kind) (n int) {
 }
 
 type queued struct {
-	got []delivery.NewDelivery
-	to  []string
+	got     []delivery.NewDelivery
+	to      []string
+	notSent []string // accounts whose mail was recorded as not sent
+	code    string
+}
+
+func (q *queued) EnqueueEachNotSent(_ context.Context, _ dbstore.Tx, _ delivery.NewDelivery, accounts []string, _ authority.Chain, code string) error {
+	q.notSent, q.code = append(q.notSent, accounts...), code
+	return nil
 }
 
 func (q *queued) EnqueueEach(_ context.Context, _ dbstore.Tx, nd delivery.NewDelivery, accounts []string, _ authority.Chain) error {

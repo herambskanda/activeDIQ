@@ -58,6 +58,10 @@ func (noMail) EnqueueEach(context.Context, dbstore.Tx, delivery.NewDelivery, []s
 	return nil
 }
 
+func (noMail) EnqueueEachNotSent(context.Context, dbstore.Tx, delivery.NewDelivery, []string, authority.Chain, string) error {
+	return nil
+}
+
 // newAlertRig is the read rig with the alert ports wired; alice may read the whole directory, and alice,
 // bob and eve (no party) each have an alert on alice's Request.
 func newAlertRig(t *testing.T, s *storetest.Server) *alertRig {

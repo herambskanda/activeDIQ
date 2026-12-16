@@ -11,6 +11,8 @@ import (
 	"github.com/skenzeriq/activediq/internal/modules/workflow/store"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/audit/chain"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	dbstore "github.com/skenzeriq/activediq/internal/platform/store"
@@ -18,6 +20,16 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	"github.com/skenzeriq/activediq/internal/platform/tenant/tenanttest"
 )
+
+type noMail struct{}
+
+func (noMail) EnqueueEach(context.Context, dbstore.Tx, delivery.NewDelivery, []string, authority.Chain) error {
+	return nil
+}
+
+func (noMail) EnqueueEachNotSent(context.Context, dbstore.Tx, delivery.NewDelivery, []string, authority.Chain, string) error {
+	return nil
+}
 
 func TestMain(m *testing.M) { os.Exit(storetest.Main(m)) }
 
@@ -148,7 +160,8 @@ func consumer(t *testing.T, server *storetest.Server) {
 	log := &sink{}
 	ev := &events{list: []chain.Envelope{{Seq: 1, Kind: "unrelated"}}}
 	st := statuses{}
-	raiser := alerts.Raiser{Holders: rbac.Owners{}, Audit: log, AdminPermission: "workflow.admin", NewID: id}
+	raiser := alerts.Raiser{Holders: rbac.Owners{}, Audit: log, AdminPermission: "workflow.admin", NewID: id,
+		Mail: alerts.Mail{Deliveries: noMail{}}}
 	c := &Consumer{DB: db, Events: ev, Status: st, Alerts: raiser, Audit: log}
 	run := func() {
 		t.Helper()
