@@ -293,13 +293,6 @@ func TestIngestWithoutAClassifierFormsNothingAndRecordsNoEvaluation(t *testing.T
 		x.link(t, true)
 		x.attest(t, true, true)
 		at := x.now.Add(-20 * time.Minute)
-		stored := func() bool {
-			v, err := x.r.LinkedPeersStored(context.Background(), x.a, x.adA)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return v
-		}
 		asOf := func(c inventory.ConnectionID) time.Time {
 			got, err := x.r.CorrelationsFor(context.Background(), x.a, inventory.Ref{Connection: c, Object: usr1})
 			if err != nil {
@@ -307,31 +300,31 @@ func TestIngestWithoutAClassifierFormsNothingAndRecordsNoEvaluation(t *testing.T
 			}
 			return got.EvaluatedAt
 		}
+		noneEvaluated := func(when string) {
+			t.Helper()
+			if !asOf(x.adA).IsZero() || !asOf(x.enA).IsZero() || x.count(t, `SELECT count(*) FROM public.correlations`) != 0 {
+				t.Fatalf("%s: as-of AD %v Entra %v", when, asOf(x.adA), asOf(x.enA))
+			}
+		}
 
-		// Linked, but no Entra object stored: nothing to pair, the AD side is evaluated as before.
+		// Linked, Entra sync pending: the AD cycle succeeds and vouches for nothing.
 		if _, err := x.ingest(t, x.adA, at, adDomainHead(), adUserCG(usr1, cg)); err != nil {
 			t.Fatal(err)
 		}
-		if stored() || !asOf(x.adA).Equal(at) {
-			t.Fatalf("no entra objects: stored %v, as-of %v", stored(), asOf(x.adA))
-		}
+		noneEvaluated("no entra objects")
 
-		// The Entra objects arrive, with a matching anchor: the AD cycle succeeds and vouches for nothing.
-		x.ing = classified
+		// The same once the Entra objects are stored, with a matching anchor.
 		if err := x.tx(t, x.a, func(ctx context.Context, tx store.Tx) error {
-			_, err := x.ing.Populate(ctx, tx, x.enA, at, []inventory.Observation{enUserFor(enU1, cg, userSID)})
+			_, err := classified.Populate(ctx, tx, x.enA, at, []inventory.Observation{enUserFor(enU1, cg, userSID)})
 			return err
 		}); err != nil {
 			t.Fatal(err)
 		}
-		x.ing = inventory.Ingester{Classifier: unavailableClassifier{}}
 		res, err := x.ingest(t, x.adA, at.Add(time.Minute), adUserCG(usr1, cg))
 		if err != nil || res.Pairs != 0 {
 			t.Fatalf("ad cycle: %+v %v", res, err)
 		}
-		if !stored() || !asOf(x.adA).Equal(at) || !asOf(x.enA).IsZero() || x.count(t, `SELECT count(*) FROM public.correlations`) != 0 {
-			t.Fatalf("stored %v, as-of AD %v Entra %v", stored(), asOf(x.adA), asOf(x.enA))
-		}
+		noneEvaluated("entra objects stored")
 
 		// A live correlation cannot be left unjudged: the cycle still fails.
 		x.ing = classified

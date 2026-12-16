@@ -59,7 +59,6 @@ type Tier0Sources struct {
 	Correlations CorrelationSource
 	Designations Designations
 	HybridLinks  HybridLinks
-	Peers        LinkedPeers
 	Overrides    OverrideSource
 	Revision     RevisionSource
 	Parents      ParentSource
@@ -77,7 +76,7 @@ var errTier0Sources = errors.New("client: Tier0 builder needs a tenant and every
 func CheckTier0Sources(s Tier0Sources) error {
 	switch {
 	case s.Connections == nil, s.Correlations == nil, s.Designations == nil,
-		s.HybridLinks == nil, s.Peers == nil, s.Overrides == nil, s.Revision == nil, s.Parents == nil:
+		s.HybridLinks == nil, s.Overrides == nil, s.Revision == nil, s.Parents == nil:
 		return errTier0Sources
 	}
 	return nil
@@ -246,14 +245,13 @@ func (b *tier0Builder) statement(ctx context.Context, ref inventory.Ref, peerKin
 	if err != nil {
 		return nil, ctxErr(ReasonSourceUnavailable, err)
 	}
-	if len(cs.Links) == 0 && peerKind == connectorv1.ProviderKind_PROVIDER_KIND_ENTRA {
+	if len(cs.Links) == 0 {
+		if err := b.requireUnlinked(ctx, ref.Connection, peerKind); err != nil {
+			return nil, err
+		}
 		// no_hybrid_link only when the connection has no HybridLink at all (DM-21). This is read live
 		// now, so it is the one empty answer that may be stamped with the time of the read (§8.3 F3).
-		has, err := b.HybridLinks.HasHybridLink(ctx, b.Tenant, connection.ID(ref.Connection))
-		if err != nil {
-			return nil, ctxErr(ReasonSourceUnavailable, err)
-		}
-		if !has {
+		if peerKind == connectorv1.ProviderKind_PROVIDER_KIND_ENTRA {
 			st.Correlation = &connectorv1.CorrelationStatement_NoHybridLink{NoHybridLink: &connectorv1.NoHybridLink{}}
 			st.ComputedAt = timestamppb.New(b.Now())
 			return st, nil
@@ -262,6 +260,11 @@ func (b *tier0Builder) statement(ctx context.Context, ref inventory.Ref, peerKin
 	ls, asOf, err := b.fresh(ctx, ref, cs)
 	if err != nil {
 		return nil, err
+	}
+	if len(ls) == 0 && len(cs.Links) > 0 { // the live re-read emptied the set
+		if err := b.requireUnlinked(ctx, ref.Connection, peerKind); err != nil {
+			return nil, err
+		}
 	}
 	peers := &connectorv1.CorrelatedPeers{}
 	for _, l := range ls {
@@ -276,15 +279,30 @@ func (b *tier0Builder) statement(ctx context.Context, ref inventory.Ref, peerKin
 	return st, nil
 }
 
+// requireUnlinked refuses (stale facts) an empty link set on a hybrid-linked connection. No pair
+// classifier is bound, so nothing establishes that such an object has no peer: not an evaluation,
+// which may predate the peer side's objects, and not a one-object live read, which cannot find peers.
+// Binding a classifier replaces this with a check of an evaluation that covers both sides.
+func (b *tier0Builder) requireUnlinked(ctx context.Context, conn inventory.ConnectionID, peerKind connectorv1.ProviderKind) error {
+	has := b.HybridLinks.HasHybridLink
+	if peerKind == connectorv1.ProviderKind_PROVIDER_KIND_AD {
+		has = b.HybridLinks.EntraHasHybridLink
+	}
+	linked, err := has(ctx, b.Tenant, connection.ID(conn))
+	if err != nil {
+		return ctxErr(ReasonSourceUnavailable, err)
+	}
+	if linked {
+		return ctxErr(ReasonStaleFacts, nil)
+	}
+	return nil
+}
+
 // fresh returns the links with the as-of time of the oldest fact they rest on. An empty answer is
 // itself a fact, true as of the correlation evaluation that covers ref (Correlations.EvaluatedAt); a
 // zero EvaluatedAt, or a link whose tier0 status or evaluation has no as-of, is just as unknown:
 // neither may be stamped with the time of assembly. Unknown or older than the connector accepts
 // means one live re-read; if that does not settle it the write is refused.
-//
-// The live re-read reads one object, so it cannot find a peer: it settles an empty link set only when
-// no directory linked to ref's connection has stored objects. Otherwise the empty set needs a fresh
-// evaluation.
 func (b *tier0Builder) fresh(ctx context.Context, ref inventory.Ref, cs inventory.Correlations) ([]inventory.Link, time.Time, error) {
 	if asOf, known := oldestFact(cs); known && b.Now().Sub(asOf) <= statementAgeBudget {
 		return cs.Links, asOf, nil
@@ -299,15 +317,7 @@ func (b *tier0Builder) fresh(ctx context.Context, ref inventory.Ref, cs inventor
 	if cs, err = b.Correlations.CorrelationsFor(ctx, b.Tenant, ref); err != nil {
 		return nil, time.Time{}, ctxErr(ReasonSourceUnavailable, err)
 	}
-	if len(cs.Links) == 0 {
-		stored, err := b.Peers.LinkedPeersStored(ctx, b.Tenant, ref.Connection)
-		if err != nil {
-			return nil, time.Time{}, ctxErr(ReasonSourceUnavailable, err)
-		}
-		if stored {
-			return nil, time.Time{}, ctxErr(ReasonStaleFacts, nil)
-		}
-		// Nothing to pair with: the fact is as of the live read.
+	if len(cs.Links) == 0 { // the live read found none: the fact is as of that read
 		if read.IsZero() || b.Now().Sub(read) > statementAgeBudget {
 			return nil, time.Time{}, ctxErr(ReasonStaleFacts, nil)
 		}

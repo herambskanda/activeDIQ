@@ -69,8 +69,9 @@ func (f fakeDes) DesignationsFor(context.Context, tenant.ID, inventory.Connectio
 }
 
 type fakeLinks struct {
-	has bool
-	err error
+	has      bool // the AD connection has a hybrid link
+	entraHas bool // the Entra tenant has one
+	err      error
 }
 
 func (f fakeLinks) Confirmed(context.Context, tenant.ID, connection.ID, connection.NCGUID, connection.ID) (bool, error) {
@@ -79,14 +80,8 @@ func (f fakeLinks) Confirmed(context.Context, tenant.ID, connection.ID, connecti
 func (f fakeLinks) HasHybridLink(context.Context, tenant.ID, connection.ID) (bool, error) {
 	return f.has, f.err
 }
-
-type fakePeers struct {
-	stored bool
-	err    error
-}
-
-func (f fakePeers) LinkedPeersStored(context.Context, tenant.ID, inventory.ConnectionID) (bool, error) {
-	return f.stored, f.err
+func (f fakeLinks) EntraHasHybridLink(context.Context, tenant.ID, connection.ID) (bool, error) {
+	return f.entraHas, f.err
 }
 
 type fakeOv struct {
@@ -131,7 +126,6 @@ type rig struct {
 	corr    *fakeCorr
 	des     fakeDes
 	links   fakeLinks
-	peers   fakePeers
 	ov      fakeOv
 	ref     *fakeRefresh
 	conns   fakeConns
@@ -151,7 +145,7 @@ func (r *rig) builder(t *testing.T) Tier0Builder {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := Tier0Sources{Tenant: tid, Connections: r.conns, Correlations: r.corr, Designations: r.des, HybridLinks: r.links, Peers: r.peers,
+	s := Tier0Sources{Tenant: tid, Connections: r.conns, Correlations: r.corr, Designations: r.des, HybridLinks: r.links,
 		Overrides: r.ov, Revision: fakeRev{}, Parents: r.parents, Now: func() time.Time { return t0Now }}
 	if r.ref != nil {
 		s.Refresh = r.ref
@@ -225,35 +219,24 @@ func TestNoHybridLinkOnlyWhenTheConnectionHasNone(t *testing.T) {
 	if st.GetNoHybridLink() == nil || !st.GetComputedAt().AsTime().Equal(t0Now) {
 		t.Fatalf("statement = %v", st)
 	}
-	// A hybrid connection with no stored correlation and no completed evaluation: the absence has no
-	// known as-of, so without a live read the write is refused, never stamped "now".
-	r.links.has = true
-	r.corr.unevaluated = true
-	if _, err = r.builder(t).Build(context.Background(), StagePlan, adOp()); !isReason(err, ReasonStaleFacts) {
-		t.Fatalf("empty answer on a hybrid connection, no refresher: %v", err)
-	}
-	// With a refresher the statement is stamped with the time of that read.
-	readAt := t0Now.Add(-30 * time.Second)
-	r.ref = &fakeRefresh{at: readAt}
-	got, err = r.builder(t).Build(context.Background(), StagePlan, adOp())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st := got.Context.Statements[0]; st.GetNoHybridLink() != nil || st.GetPeers() == nil || len(st.GetPeers().Peers) != 0 ||
-		!st.GetComputedAt().AsTime().Equal(readAt) {
-		t.Fatalf("statement = %v", st)
-	}
-	r.ref = nil
-	// Once an evaluation has completed, the empty answer is a fact as of that evaluation (T-0378).
-	r.corr.unevaluated = false
-	evald := t0Now.Add(-2 * time.Minute)
-	r.corr.evald = evald
-	got, err = r.builder(t).Build(context.Background(), StagePlan, adOp())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st := got.Context.Statements[0]; st.GetPeers() == nil || len(st.GetPeers().Peers) != 0 || !st.GetComputedAt().AsTime().Equal(evald) {
-		t.Fatalf("evaluated-empty statement = %v", st)
+	// An unlinked cloud tenant: the empty answer is stamped as of the live read, then as of the
+	// completed evaluation once there is one (T-0378).
+	entraOp := adOp()
+	entraOp.Target.Connection = entraConn
+	readAt, evald := t0Now.Add(-30*time.Second), t0Now.Add(-2*time.Minute)
+	for name, want := range map[string]time.Time{"live read": readAt, "evaluated": evald} {
+		r.corr.unevaluated, r.ref = name == "live read", nil
+		if r.corr.evald = evald; r.corr.unevaluated {
+			r.corr.evald, r.ref = time.Time{}, &fakeRefresh{at: readAt}
+		}
+		got, err = r.builder(t).Build(context.Background(), StagePlan, entraOp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st := got.Context.Statements[0]; st.GetNoHybridLink() != nil || st.GetPeers() == nil || len(st.GetPeers().Peers) != 0 ||
+			!st.GetComputedAt().AsTime().Equal(want) {
+			t.Fatalf("%s: statement = %v", name, st)
+		}
 	}
 	r.corr.evald = time.Time{}
 	r.links.err = errors.New("db down")
@@ -262,42 +245,46 @@ func TestNoHybridLinkOnlyWhenTheConnectionHasNone(t *testing.T) {
 	}
 }
 
-// A one-object live read cannot find peers, so an empty link set in a hybrid domain whose peer
-// directory has stored objects needs a fresh evaluation. AD-only and cloud-only connections keep the
-// live read.
-func TestEmptyLinkSetWithStoredPeersNeedsAFreshEvaluation(t *testing.T) {
+// No classifier is bound, so an empty link set on a hybrid-linked connection is refused whatever its
+// evaluation says: one may predate the peer side's objects, and a one-object live read cannot find
+// peers. AD-only and unlinked cloud connections keep the live read.
+func TestEmptyLinkSetOnAHybridLinkedConnectionIsRefused(t *testing.T) {
 	entraOp := adOp()
 	entraOp.Target.Connection = entraConn
 	for name, c := range map[string]struct {
 		op     WriteOp
-		hasAD  bool // HasHybridLink of the AD connection
-		stored bool
+		links  fakeLinks
 		refuse bool
 	}{
-		"hybrid AD target":     {op: adOp(), hasAD: true, stored: true, refuse: true},
-		"hybrid Entra target":  {op: entraOp, stored: true, refuse: true},
-		"hybrid, no peers yet": {op: adOp(), hasAD: true},
-		"AD only":              {op: adOp()},
-		"cloud only":           {op: entraOp},
+		"hybrid AD target":    {op: adOp(), links: fakeLinks{has: true}, refuse: true},
+		"hybrid Entra target": {op: entraOp, links: fakeLinks{entraHas: true}, refuse: true},
+		"AD only":             {op: adOp()},
+		"unlinked cloud":      {op: entraOp},
 	} {
-		t.Run(name, func(t *testing.T) {
-			r := newRig()
-			r.links.has, r.peers.stored, r.corr.unevaluated, r.ref = c.hasAD, c.stored, true, &fakeRefresh{}
-			_, err := r.builder(t).Build(context.Background(), StagePlan, c.op)
-			if c.refuse && !isReason(err, ReasonStaleFacts) || !c.refuse && err != nil {
-				t.Fatalf("got %v", err)
-			}
-		})
+		for _, unevaluated := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, unevaluated %v", name, unevaluated), func(t *testing.T) {
+				r := newRig()
+				r.links, r.corr.unevaluated, r.ref = c.links, unevaluated, &fakeRefresh{}
+				_, err := r.builder(t).Build(context.Background(), StagePlan, c.op)
+				if c.refuse && !isReason(err, ReasonStaleFacts) || !c.refuse && err != nil {
+					t.Fatalf("got %v", err)
+				}
+			})
+		}
 	}
 
-	r := newRig() // a fresh evaluation that found no peer is still accepted
-	r.links.has, r.peers.stored = true, true
-	if _, err := r.builder(t).Build(context.Background(), StagePlan, adOp()); err != nil {
-		t.Fatalf("fresh evaluation: %v", err)
+	stale := link(inventory.StateMatched, true, "E1")
+	stale.FactsAsOf, stale.GateCheckedAt = t0Now.Add(-30*time.Minute), t0Now.Add(-40*time.Minute)
+	r := newRig() // the live re-read empties the set: refused like any other empty set
+	r.links.has, r.corr.links = true, []inventory.Link{stale}
+	r.ref = &fakeRefresh{apply: func() { r.corr.links = nil }}
+	if _, err := r.builder(t).Build(context.Background(), StagePlan, adOp()); !isReason(err, ReasonStaleFacts) {
+		t.Fatalf("emptied by the re-read: %v", err)
 	}
-	r.peers.err, r.corr.unevaluated, r.ref = errors.New("db down"), true, &fakeRefresh{}
-	if _, err := r.builder(t).Build(context.Background(), StagePlan, adOp()); !isReason(err, ReasonSourceUnavailable) {
-		t.Fatalf("a failed peer read: %v", err)
+	r = newRig()
+	r.links.entraHas, r.links.err = true, errors.New("db down")
+	if _, err := r.builder(t).Build(context.Background(), StagePlan, entraOp); !isReason(err, ReasonSourceUnavailable) {
+		t.Fatalf("a failed link read: %v", err)
 	}
 }
 

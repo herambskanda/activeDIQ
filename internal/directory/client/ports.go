@@ -61,12 +61,6 @@ const (
 	StageApply Stage = "apply"
 )
 
-// LinkedPeers says whether a directory joined to a connection by a hybrid link has stored users or
-// groups. inventory.Reader implements it.
-type LinkedPeers interface {
-	LinkedPeersStored(ctx context.Context, tid tenant.ID, conn inventory.ConnectionID) (bool, error)
-}
-
 // Tier0Builder builds the per-request Tier0Context that every Plan and Apply carries (connector
 // contract §8.3 F1). The skeleton declares the hook; T-0109 implements it. A builder error or a nil
 // context refuses the write.

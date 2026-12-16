@@ -44,20 +44,6 @@ const linkColumns = `c.id::text, c.ad_connection_id::text, c.ad_object_guid::tex
 	LEAST(COALESCE(c.ad_facts_as_of, c.facts_as_of), COALESCE(c.entra_facts_as_of, c.facts_as_of)),
 	ac.kind, ec.kind`
 
-// LinkedPeersStored reports whether a directory joined to conn by a hybrid link has stored users or
-// groups: objects a one-object read of conn cannot find as peers. It is false for a connection with no
-// hybrid link.
-func (r *Reader) LinkedPeersStored(ctx context.Context, tid tenant.ID, conn ConnectionID) (stored bool, err error) {
-	err = r.with(ctx, tid, func(ctx context.Context, tx store.Tx) (e error) {
-		stored, e = linkedPeersStored(ctx, tx, conn)
-		return e
-	})
-	if err != nil {
-		return false, err
-	}
-	return stored, nil
-}
-
 // CorrelationsFor implements CorrelationSource.
 func (r *Reader) CorrelationsFor(ctx context.Context, tid tenant.ID, ref Ref) (Correlations, error) {
 	if !ref.Valid() {
