@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/modules/workflow/requests"
 	"github.com/skenzeriq/activediq/internal/modules/workflow/settings"
+	"github.com/skenzeriq/activediq/internal/platform/operation"
 	dbstore "github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
@@ -130,11 +132,13 @@ func (b *bridge) LockSettings(ctx context.Context) (bool, error) {
 	return on, nil
 }
 
-// ExpireOpenRequests locks every open Request ORDER BY id FOR UPDATE and ends each through the
-// kernel's ExpireRequest with the reason.
+// ExpireOpenRequests locks the open Requests that are not executing ORDER BY id FOR UPDATE and ends
+// each through the kernel's ExpireRequest with the reason. The kernel alone knows whether an approved
+// one is still awaiting approval or already queued: it answers operation.ErrExpireNotAwait for the
+// latter, and that Request is left alone (plan decision 10). The count is of Requests actually expired.
 func (b *bridge) ExpireOpenRequests(ctx context.Context, reason string) (int, error) {
 	const q = `SELECT id::text FROM public.workflow_requests WHERE tenant_id = $1::uuid AND state = ANY($2::text[]) ORDER BY id FOR UPDATE`
-	rows, err := b.tx.Query(ctx, q, b.tenant, openStateStrings())
+	rows, err := b.tx.Query(ctx, q, b.tenant, drainStates())
 	if err != nil {
 		return 0, err
 	}
@@ -151,12 +155,26 @@ func (b *bridge) ExpireOpenRequests(ctx context.Context, reason string) (int, er
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
+	return expireEach(ids, func(id string) error { return b.s.Expire(ctx, b.tx, id, reason) })
+}
+
+// drainStates is the open states a switch-off may end: executing work is left to finish.
+func drainStates() []string {
+	return slices.DeleteFunc(openStateStrings(), func(s string) bool { return s == string(requests.StateExecuting) })
+}
+
+func expireEach(ids []string, expire func(id string) error) (int, error) {
+	n := 0
 	for _, id := range ids {
-		if err := b.s.Expire(ctx, b.tx, id, reason); err != nil {
+		switch err := expire(id); {
+		case errors.Is(err, operation.ErrExpireNotAwait):
+		case err != nil:
 			return 0, fmt.Errorf("expire request %s: %w", id, err)
+		default:
+			n++
 		}
 	}
-	return len(ids), nil
+	return n, nil
 }
 
 // WriteEnabled stores the value and the last-change columns the banner reads.

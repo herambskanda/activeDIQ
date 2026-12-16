@@ -26,6 +26,7 @@ type NewDecision struct {
 	ID        string
 	RequestID string
 	Decision  requests.Decision
+	PlanHash  string // the hash of the plan the decider read; a stale or empty one is ErrPlanChanged
 	Reason    string // the reject reason, or an optional comment
 }
 
@@ -36,11 +37,22 @@ type Recorded struct {
 	Stage   []Decision
 }
 
-// Decide records the viewer's decision. In one step it locks the Request FOR UPDATE (concurrent
-// decisions on one Request serialise here), takes the switch row FOR SHARE, and checks that the viewer
+// samePlan refuses a decision that was not taken on the stored plan (FR-04): the hash the decider read
+// must be present and equal. It is never filled in from the stored row.
+func samePlan(seen, stored string) error {
+	if seen == "" || seen != stored {
+		return ErrPlanChanged
+	}
+	return nil
+}
+
+// Decide records the viewer's decision. In one step it takes the switch row FOR SHARE, locks the
+// Request FOR UPDATE (concurrent decisions on one Request serialise here), and checks that the viewer
 // is a party (else ErrNotFound), that the Request awaits a decision (ErrNotOpen), that the viewer is a
 // current assignee (ErrNotAssignee), is not the requester (ErrSelfDecision) and has not decided this
-// stage and plan hash (ErrAlreadyDecided), then appends the decision bound to the Request's plan hash.
+// stage and plan hash (ErrAlreadyDecided), and read the stored plan (ErrPlanChanged), then appends the
+// decision bound to that hash. Every later decision, run or reassign transaction takes the same order:
+// the switch row first (shareSwitch), then Request rows, including before SetAssignees and MoveTo.
 // Whether the viewer may decide at all (workflow.admin never confers it) and quorum are the caller's.
 func Decide(ctx context.Context, tx dbstore.Tx, v requests.Viewer, n NewDecision) (Recorded, error) {
 	if err := checkViewer(v); err != nil {
@@ -55,17 +67,22 @@ func Decide(ctx context.Context, tx dbstore.Tx, v requests.Viewer, n NewDecision
 	if err != nil {
 		return Recorded{}, err
 	}
-	const lock = `SELECT ` + requestCols + ` FROM public.workflow_requests r WHERE ` + partyR + ` AND r.id = $4::uuid FOR UPDATE OF r`
-	req, err := notFound(scanRequest(tx.QueryRow(ctx, lock, v.Tenant, v.Principal, v.Admin, n.RequestID)))
-	if err != nil {
-		return Recorded{}, err
-	}
+	// Lock order (plan decision 10): the switch row first, then the Request. A switch-off takes them in
+	// that order too, so a decision and a drain cannot deadlock.
 	on, err := shareSwitch(ctx, tx, v.Tenant)
 	if err != nil {
 		return Recorded{}, err
 	}
 	if !on {
 		return Recorded{}, ErrDisabled
+	}
+	const lock = `SELECT ` + requestCols + ` FROM public.workflow_requests r WHERE ` + partyR + ` AND r.id = $4::uuid FOR UPDATE OF r`
+	req, err := notFound(scanRequest(tx.QueryRow(ctx, lock, v.Tenant, v.Principal, v.Admin, n.RequestID)))
+	if err != nil {
+		return Recorded{}, err
+	}
+	if err := samePlan(n.PlanHash, req.PlanHash); err != nil {
+		return Recorded{}, err
 	}
 	if !req.State.Awaiting() {
 		return Recorded{}, ErrNotOpen
@@ -80,14 +97,14 @@ func Decide(ctx context.Context, tx dbstore.Tx, v requests.Viewer, n NewDecision
   (tenant_id, id, request_id, stage, decider, decision, plan_hash, comment)
   VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''))
   ON CONFLICT DO NOTHING`
-	tag, err := tx.Exec(ctx, ins, v.Tenant, n.ID, req.ID, req.Stage, v.Principal, string(n.Decision), req.PlanHash, comment)
+	tag, err := tx.Exec(ctx, ins, v.Tenant, n.ID, req.ID, req.Stage, v.Principal, string(n.Decision), n.PlanHash, comment)
 	if err != nil {
 		return Recorded{}, fmt.Errorf("workflow store: record decision: %w", err)
 	}
 	if tag.RowsAffected() != 1 {
 		return Recorded{}, ErrAlreadyDecided
 	}
-	stage, err := stageDecisions(ctx, tx, v.Tenant, req.ID, req.Stage, req.PlanHash)
+	stage, err := stageDecisions(ctx, tx, v.Tenant, req.ID, req.Stage, n.PlanHash)
 	if err != nil {
 		return Recorded{}, err
 	}

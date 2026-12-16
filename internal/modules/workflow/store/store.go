@@ -33,6 +33,7 @@ var (
 	ErrNotFound       = errors.New("workflow store: request not found")
 	ErrDisabled       = errors.New("workflow store: approval workflows are off")
 	ErrConflict       = errors.New("workflow store: the request changed; reload and retry")
+	ErrPlanChanged    = errors.New("workflow store: the plan changed since it was read")
 	ErrNotOpen        = errors.New("workflow store: the request is not awaiting a decision")
 	ErrNotAssignee    = errors.New("workflow store: the caller is not a current assignee")
 	ErrSelfDecision   = errors.New("workflow store: the requester cannot decide their own request")
@@ -433,7 +434,8 @@ type Move struct {
 // MoveTo locks the Request FOR UPDATE and applies one state change the pure state machine allows
 // (requests.Transition) and the outcome rules accept, bumping the version. It returns ErrConflict when
 // the stored version is not the caller's, and wraps requests.ErrBadTransition when the edge is not
-// allowed. System paths (the gate callbacks, ExpireRequest) call it with the tenant; it returns no row.
+// allowed. A caller on a decision path takes the switch row first (shareSwitch), as Decide does.
+// System paths (the gate callbacks, ExpireRequest) call it with the tenant; it returns no row.
 func MoveTo(ctx context.Context, tx dbstore.Tx, tenant string, m Move) error {
 	const lock = `SELECT state, version FROM public.workflow_requests WHERE tenant_id = $1::uuid AND id = $2::uuid FOR UPDATE`
 	var from string
@@ -465,7 +467,8 @@ func MoveTo(ctx context.Context, tx dbstore.Tx, tenant string, m Move) error {
 }
 
 // SetAssignees replaces the current assignees; everyone who was current and is not in the new list
-// becomes a former assignee, who stays a party for reading (FR-25). The Request is locked FOR UPDATE.
+// becomes a former assignee, who stays a party for reading (FR-25). The Request is locked FOR UPDATE; a
+// caller on a decision path takes the switch row first (shareSwitch), as Decide does.
 func SetAssignees(ctx context.Context, tx dbstore.Tx, tenant, id string, version int, current []string, reasons []byte) error {
 	if current == nil {
 		current = []string{}

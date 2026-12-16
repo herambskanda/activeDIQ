@@ -260,7 +260,7 @@ func TestConcurrentDecisions(t *testing.T) {
 		decide := func(who string) error {
 			return e.in(e.a, func(ctx context.Context, tx dbstore.Tx) error {
 				_, err := Decide(ctx, tx, viewer(e.a, who, false),
-					NewDecision{ID: tenanttest.NewID(t).String(), RequestID: id, Decision: requests.DecisionApprove})
+					NewDecision{ID: tenanttest.NewID(t).String(), RequestID: id, Decision: requests.DecisionApprove, PlanHash: fmt.Sprintf("%064x", 1)})
 				return err
 			})
 		}
@@ -297,21 +297,21 @@ func TestConcurrentDecisions(t *testing.T) {
 		})
 		// Refusals: requester, stranger (404), reject without a reason, a closed request.
 		self := e.in(e.a, func(ctx context.Context, tx dbstore.Tx) error {
-			_, err := Decide(ctx, tx, viewer(e.a, "req", false), NewDecision{ID: tenanttest.NewID(t).String(), RequestID: id, Decision: requests.DecisionApprove})
+			_, err := Decide(ctx, tx, viewer(e.a, "req", false), NewDecision{ID: tenanttest.NewID(t).String(), RequestID: id, Decision: requests.DecisionApprove, PlanHash: fmt.Sprintf("%064x", 1)})
 			return err
 		})
 		if !errors.Is(self, ErrSelfDecision) && !errors.Is(self, ErrNotAssignee) {
 			t.Errorf("requester decide: %v", self)
 		}
 		stranger := e.in(e.a, func(ctx context.Context, tx dbstore.Tx) error {
-			_, err := Decide(ctx, tx, viewer(e.a, "stranger", false), NewDecision{ID: tenanttest.NewID(t).String(), RequestID: id, Decision: requests.DecisionApprove})
+			_, err := Decide(ctx, tx, viewer(e.a, "stranger", false), NewDecision{ID: tenanttest.NewID(t).String(), RequestID: id, Decision: requests.DecisionApprove, PlanHash: fmt.Sprintf("%064x", 1)})
 			return err
 		})
 		if !errors.Is(stranger, ErrNotFound) {
 			t.Errorf("stranger decide: %v", stranger)
 		}
 		noReason := e.in(e.a, func(ctx context.Context, tx dbstore.Tx) error {
-			_, err := Decide(ctx, tx, viewer(e.a, "a1", false), NewDecision{ID: tenanttest.NewID(t).String(), RequestID: id, Decision: requests.DecisionReject})
+			_, err := Decide(ctx, tx, viewer(e.a, "a1", false), NewDecision{ID: tenanttest.NewID(t).String(), RequestID: id, Decision: requests.DecisionReject, PlanHash: fmt.Sprintf("%064x", 1)})
 			return err
 		})
 		if !errors.Is(noReason, requests.ErrReasonRequired) {
@@ -321,7 +321,7 @@ func TestConcurrentDecisions(t *testing.T) {
 			return MoveTo(ctx, tx, e.a.String(), Move{ID: id, Version: 2, To: requests.StateRejected, EndReason: "withdrawn_by_admin"})
 		})
 		closed := e.in(e.a, func(ctx context.Context, tx dbstore.Tx) error {
-			_, err := Decide(ctx, tx, viewer(e.a, "a1", false), NewDecision{ID: tenanttest.NewID(t).String(), RequestID: id, Decision: requests.DecisionApprove})
+			_, err := Decide(ctx, tx, viewer(e.a, "a1", false), NewDecision{ID: tenanttest.NewID(t).String(), RequestID: id, Decision: requests.DecisionApprove, PlanHash: fmt.Sprintf("%064x", 1)})
 			return err
 		})
 		if !errors.Is(closed, ErrNotOpen) {
@@ -372,7 +372,7 @@ func TestTenancy(t *testing.T) {
 			return nil
 		})
 		err := e.in(e.b, func(ctx context.Context, tx dbstore.Tx) error {
-			_, err := Decide(ctx, tx, viewer(e.b, "a1", false), NewDecision{ID: tenanttest.NewID(t).String(), RequestID: id, Decision: requests.DecisionApprove})
+			_, err := Decide(ctx, tx, viewer(e.b, "a1", false), NewDecision{ID: tenanttest.NewID(t).String(), RequestID: id, Decision: requests.DecisionApprove, PlanHash: fmt.Sprintf("%064x", 1)})
 			return err
 		})
 		if !errors.Is(err, ErrNotFound) {
@@ -502,7 +502,7 @@ func TestDecisionsAreAppendOnly(t *testing.T) {
 		id := e.request(e.a, "req", "a1")
 		e.must(e.a, func(ctx context.Context, tx dbstore.Tx) error {
 			_, err := Decide(ctx, tx, viewer(e.a, "a1", false),
-				NewDecision{ID: tenanttest.NewID(t).String(), RequestID: id, Decision: requests.DecisionApprove, Reason: "looks fine"})
+				NewDecision{ID: tenanttest.NewID(t).String(), RequestID: id, Decision: requests.DecisionApprove, PlanHash: fmt.Sprintf("%064x", 1), Reason: "looks fine"})
 			return err
 		})
 		for name, sql := range map[string]string{
@@ -590,5 +590,96 @@ func TestListNarrowsSortsAndCounts(t *testing.T) {
 			}
 			return nil
 		})
+	})
+}
+
+// A decision on a plan that was re-planned after the approver read it is refused and writes nothing.
+func TestDecideRefusesAStalePlanHash(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		e.setSwitch(e.a, true)
+		id := e.request(e.a, "req", "appr")
+		old, next := fmt.Sprintf("%064x", 1), fmt.Sprintf("%064x", 2)
+		e.must(e.a, func(ctx context.Context, tx dbstore.Tx) error {
+			return MoveTo(ctx, tx, e.a.String(), Move{ID: id, Version: 2, To: requests.StateInApproval, Stage: 1, PlanHash: next})
+		})
+		for _, hash := range []string{old, ""} {
+			err := e.in(e.a, func(ctx context.Context, tx dbstore.Tx) error {
+				_, err := Decide(ctx, tx, viewer(e.a, "appr", false), NewDecision{ID: tenanttest.NewID(t).String(),
+					RequestID: id, Decision: requests.DecisionApprove, PlanHash: hash})
+				return err
+			})
+			if !errors.Is(err, ErrPlanChanged) {
+				t.Errorf("hash %q: %v", hash, err)
+			}
+		}
+		e.must(e.a, func(ctx context.Context, tx dbstore.Tx) error {
+			var n int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM public.workflow_approval_decisions`).Scan(&n); err != nil {
+				return err
+			}
+			if n != 0 {
+				t.Errorf("%d decisions recorded", n)
+			}
+			return nil
+		})
+	})
+}
+
+// Switching off with one executing and one waiting Request succeeds and leaves the executing one.
+func TestSwitchOffLeavesRunningRequests(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		e.setSwitch(e.a, true)
+		running, waiting := e.request(e.a, "req", "appr"), e.request(e.a, "req", "appr")
+		e.must(e.a, func(ctx context.Context, tx dbstore.Tx) error {
+			for i, to := range []requests.State{requests.StateApproved, requests.StateExecuting} {
+				if err := MoveTo(ctx, tx, e.a.String(), Move{ID: running, Version: 2 + i, To: to, Stage: 1}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if res := e.setSwitch(e.a, false); res.Drained != 1 {
+			t.Errorf("drained %d, want 1", res.Drained)
+		}
+		e.must(e.a, func(ctx context.Context, tx dbstore.Tx) error {
+			for id, want := range map[string]requests.State{running: requests.StateExecuting, waiting: requests.StateExpired} {
+				r, err := Get(ctx, tx, viewer(e.a, "req", false), id)
+				if err != nil {
+					return err
+				}
+				if r.State != want {
+					t.Errorf("request %s is %s, want %s", id, r.State, want)
+				}
+			}
+			return nil
+		})
+	})
+}
+
+// Decisions racing switch-offs never deadlock: both take the switch row before any Request row.
+func TestDecideRacesSwitchOffWithoutDeadlock(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		for i := 0; i < 20; i++ {
+			e.setSwitch(e.a, true)
+			id := e.request(e.a, "req", "appr")
+			var wg sync.WaitGroup
+			var decideErr error
+			d := NewDecision{ID: tenanttest.NewID(t).String(), RequestID: id, Decision: requests.DecisionApprove,
+				PlanHash: fmt.Sprintf("%064x", 1)}
+			wg.Go(func() {
+				decideErr = e.db.WithTenant(context.Background(), e.a, func(ctx context.Context, tx dbstore.Tx) error {
+					_, err := Decide(ctx, tx, viewer(e.a, "appr", false), d)
+					return err
+				})
+			})
+			e.setSwitch(e.a, false) // fails the test on any error, 40P01 included
+			wg.Wait()
+			if decideErr != nil && !errors.Is(decideErr, ErrDisabled) && !errors.Is(decideErr, ErrNotOpen) {
+				t.Fatalf("round %d: %v", i, decideErr)
+			}
+		}
 	})
 }

@@ -241,8 +241,15 @@ const (
 	OpCancelled OperationEvent = "operation.cancelled"
 )
 
-// OperationResult is how a finished Operation ended, by item counts.
-type OperationResult struct{ Succeeded, Failed int }
+// ResultPlanFailed is the completion event's result detail for an operation whose plan failed: no step
+// ran, so the counts say nothing.
+const ResultPlanFailed = "plan_failed"
+
+// OperationResult is how a finished Operation ended: the event's result detail and the item counts.
+type OperationResult struct {
+	Result            string
+	Succeeded, Failed int
+}
 
 // FromOperation maps an Operation event to the Request's next state and outcome (FR-24). It
 // returns the current state unchanged and false when the Request already ended or the edge does
@@ -258,6 +265,8 @@ func FromOperation(cur State, ev OperationEvent, res OperationResult) (State, Ou
 	case OpCompleted:
 		to = StateClosed
 		switch {
+		case res.Result == ResultPlanFailed:
+			out = OutcomeFailed
 		case res.Failed == 0:
 			out = OutcomeCompleted
 		case res.Succeeded == 0:
