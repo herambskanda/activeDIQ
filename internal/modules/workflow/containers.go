@@ -58,7 +58,7 @@ func containerNames(ctx context.Context, tx dbstore.Tx, tid tenant.ID, scope aut
 			report.Cmp{Column: "connection_id", Op: report.OpEq, Value: report.GUIDV(conn)},
 		}}
 		def := report.Definition{ID: "request-container", Version: 1, Category: report.CategoryUsers, Title: "Container", Dataset: inventory.DatasetOUs,
-			Columns: []report.ColumnID{"dn"}, Presets: []report.Preset{{ID: "one", Where: where, Sort: []report.SortKey{{Column: "dn"}}}}}
+			Columns: []report.ColumnID{"dn"}, Presets: []report.Preset{{ID: "one", Where: where, Sort: []report.SortKey{{Column: "dn", Dir: report.Asc}}}}}
 		rq, err := report.Resolve(def, "one", report.RunParams{}, src)
 		if err != nil {
 			return nil, fmt.Errorf("workflow: container read: %w", err)
