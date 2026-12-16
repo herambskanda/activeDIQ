@@ -211,7 +211,7 @@ func TestPartyPredicate(t *testing.T) {
 // Hostile values never reach the SQL text: they travel only as arguments.
 func TestValuesNeverInSQLText(t *testing.T) {
 	hostile := "x'; DROP TABLE workflow_requests;--"
-	for _, box := range []Box{BoxToApprove, BoxMine} {
+	for _, box := range []Box{BoxToApprove, BoxMine, BoxAttention} {
 		f, err := BoxPredicate(Viewer{Tenant: hostile, Principal: hostile}, box, DefaultColumns, 1)
 		if err != nil {
 			t.Fatal(err)

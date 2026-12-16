@@ -198,7 +198,9 @@ const MaxPageSize = 200
 const boxR = partyR + `
     AND (($4::text = 'all')
       OR ($4::text = 'mine' AND r.requester_id = $2)
-      OR ($4::text = 'to-approve' AND $2 = ANY(r.current_assignees) AND r.state = ANY($5::text[])))`
+      OR ($4::text = 'to-approve' AND $2 = ANY(r.current_assignees) AND r.state = ANY($5::text[]))
+      OR ($4::text = 'attention' AND EXISTS (SELECT 1 FROM public.workflow_failure_alerts f WHERE f.tenant_id = r.tenant_id
+        AND f.request_id = r.id AND f.acknowledged_at IS NULL AND f.recipient_account_id::text = $2)))`
 
 const filteredR = boxR + `
     AND ($6::text = '' OR r.state = $6

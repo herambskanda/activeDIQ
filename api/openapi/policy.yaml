@@ -43,7 +43,10 @@
 #   uiprefs.self     getUiPreference, putUiPreference, deleteUiPreference (T-2081) are ordinary permissioned operations on the caller's own
 #                    rows: one x-permission, session cookie + CSRF only (no bearer scheme), no account or tenant parameter, no step-up,
 #                    not audited (bookkeeping, home-report-widgets.md W5). No row is stale or missing.
-#   workflow.party   the eight TM-WF-PARTY operations: authenticated plus party guard, session only; no other workflow operation is authenticated.
+#   workflow.party   the nine TM-WF-PARTY operations: authenticated plus party guard, session only; no other workflow operation is authenticated.
+#   workflow steps   setWorkflowEnabled (workflow.admin) and publishWorkflowDefinition (workflow.define) need step-up, checked in the
+#                    handler. No stepUp row: a row would also put step-up on the reads that share the permission.
+#                    The definition draft reads and writes are ordinary workflow.define operations: no row, no step-up.
 #   helpdesk.*       issueCallerVerification and verifyCallerVerification (T-2145, modules/helpdesk.yaml) are ordinary permissioned operations:
 #                    x-permission helpdesk.caller.verify (not objects.user.reset_password: routing that permission would make it a step-up row, TM-D16), no step-up (the caller's proof stands in for the technician's MFA, TM-D16),
 #                    no anonymous or authenticated row. POST only with CSRF and Idempotency-Key; a token principal is refused in the handler.
@@ -162,6 +165,9 @@ authenticated:
     ref: TM-WF-PARTY
   - operation: getRequestCounts
     reason: Party read (FR-25). Session only. Rows are filtered in SQL to the caller's Requests; a non-party gets a 404 identical to a missing id.
+    ref: TM-WF-PARTY
+  - operation: acknowledgeRequestAlert
+    reason: Acknowledges the caller's own failed-change alert row (spec FR-42). Session only. The account is taken from the session; party guard first, non-party 404 byte-equal to a missing id; changes no other row, Request or Operation.
     ref: TM-WF-PARTY
   - operation: approveRequest
     reason: Workflow decision by assignment (spec K9, FR-27). Session only. The handler answers 404 to a non-party (FR-25), calls CheckDecision (K3), and the kernel re-checks every decision and the coverage (K4) and, with no approver basis, operation.approve over every item.

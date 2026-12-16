@@ -42,6 +42,8 @@ const (
 	admin = "00000000-0000-4000-8000-0000000000aa" // holds workflow.admin
 )
 
+const testSession = "s"
+
 // ports fakes the console session (our own seam): the X-Test-User header names the signed-in account.
 // It also fakes the permission check: only admin holds workflow.admin.
 type ports struct{ tenant string }
@@ -51,7 +53,7 @@ func (p ports) Authenticate(r *http.Request) (apihost.Principal, error) {
 	if r.Header.Get("X-Test-Token") != "" {
 		kind = apihost.KindToken
 	}
-	return apihost.Principal{ID: r.Header.Get("X-Test-User"), Tenant: p.tenant, Kind: kind, SessionID: "s", CSRF: "c"}, nil
+	return apihost.Principal{ID: r.Header.Get("X-Test-User"), Tenant: p.tenant, Kind: kind, SessionID: testSession, CSRF: "c"}, nil
 }
 func (ports) CheckCSRF(*http.Request, apihost.Principal) error { return nil }
 func (ports) Allow(context.Context, apihost.Principal, string, string) (bool, error) {
@@ -65,14 +67,15 @@ func (ports) AllowPrincipal(context.Context, string, apihost.Principal) (apihost
 }
 func (ports) Fresh(context.Context, apihost.Principal) (bool, error) { return true, nil }
 
-type fakeAuthz struct{}
+// fakeAuthz takes admin's grant away once revoked is set and true.
+type fakeAuthz struct{ revoked *bool }
 
 func (fakeAuthz) FactsQuery(authority.Chain, authz.Permission, authority.TargetRef) authority.FactsQuery {
 	var q authority.FactsQuery
 	return q
 }
-func (fakeAuthz) Authorize(_ context.Context, c authority.Chain, perm authz.Permission, _ authority.TargetRef, _ authority.Facts) error {
-	if perm == AdminPermission && string(c.Requester.ID) == admin {
+func (f fakeAuthz) Authorize(_ context.Context, c authority.Chain, perm authz.Permission, _ authority.TargetRef, _ authority.Facts) error {
+	if perm == AdminPermission && string(c.Requester.ID) == admin && (f.revoked == nil || !*f.revoked) {
 		return nil
 	}
 	return rbac.ErrDenied
@@ -345,11 +348,11 @@ func TestListAndCountsShowOnlyOwnRequests(t *testing.T) {
 		}
 
 		for user, want := range map[string]string{
-			alice: `{"mine":1,"toApprove":0}`,
-			bob:   `{"mine":0,"toApprove":1}`,
-			carol: `{"mine":0,"toApprove":0}`,
-			eve:   `{"mine":0,"toApprove":0}`,
-			admin: `{"all":2,"mine":0,"toApprove":0}`,
+			alice: `{"attention":0,"mine":1,"toApprove":0}`,
+			bob:   `{"attention":0,"mine":0,"toApprove":1}`,
+			carol: `{"attention":0,"mine":0,"toApprove":0}`,
+			eve:   `{"attention":0,"mine":0,"toApprove":0}`,
+			admin: `{"all":2,"attention":0,"mine":0,"toApprove":0}`,
 		} {
 			var m map[string]any
 			r.decode(r.get(user, "/requests/counts"), &m)
@@ -533,7 +536,6 @@ func TestWritesAnswer501(t *testing.T) {
 		before := snapshot()
 		base := "/requests/" + r.mine
 		for _, c := range []struct{ user, method, path, body string }{
-			{admin, "PUT", "/workflow/settings", `{"enabled":false}`},
 			{bob, "POST", base + "/approve", `{"planHash":"` + hash + `"}`},
 			{bob, "POST", base + "/reject", `{"planHash":"` + hash + `","reason":"no thanks"}`},
 			{alice, "POST", base + "/withdraw", `{}`},

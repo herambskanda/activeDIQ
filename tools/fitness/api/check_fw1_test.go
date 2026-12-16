@@ -48,7 +48,7 @@ func Test_fw1_workflow_party_operations(t *testing.T) {
 		{"operations and rows equal", fw1Tree(two, two), ""},
 		{"dropped row", fw1Tree(two, two[:1]), "needs a policy.yaml authenticated row"},
 		{"orphan row", fw1Tree(two[:1], two), "names no authenticated workflow operation"},
-		{"ninth operation", fw1Tree([]string{"deleteRequest"}, []string{"deleteRequest"}), "only the named party operations"},
+		{"unnamed operation", fw1Tree([]string{"deleteRequest"}, []string{"deleteRequest"}), "only the named party operations"},
 		{"bearer scheme", func() map[string]string {
 			f := fw1Tree(two[:1], two[:1])
 			repl(f, fw1File, "          csrfToken: []\n", "          csrfToken: []\n        - bearerAuth: []\n")
@@ -70,15 +70,15 @@ func Test_fw1_workflow_party_operations(t *testing.T) {
 	}
 }
 
-// From S3 the set is exactly the eight.
-func Test_fw1_requires_all_eight_once_landed(t *testing.T) {
+// From S3 the set is exactly the nine.
+func Test_fw1_requires_all_nine_once_landed(t *testing.T) {
 	old := fw1AllLanded
 	fw1AllLanded = true
 	t.Cleanup(func() { fw1AllLanded = old })
 	if got := fw1(t, fw1Tree(fw1Operations, fw1Operations)); len(got) != 0 {
-		t.Errorf("all eight: %v", got)
+		t.Errorf("all nine: %v", got)
 	}
-	if got := fw1(t, fw1Tree(fw1Operations[:7], fw1Operations[:7])); len(got) != 1 {
-		t.Errorf("seven of eight: %v", got)
+	if got := fw1(t, fw1Tree(fw1Operations[:8], fw1Operations[:8])); len(got) != 1 {
+		t.Errorf("eight of nine: %v", got)
 	}
 }

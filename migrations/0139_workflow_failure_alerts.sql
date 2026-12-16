@@ -5,7 +5,7 @@
 --                            No name, DN, value, error text or comment has a column (FR-37). Written only in the
 --                            transaction that closes or cancels the Request; a recipient changes only
 --                            acknowledged_at of their own row.
---   workflow_alert_settings  One row per tenant. No row means both settings are on.
+--   workflow_alert_settings  One row per tenant. No row means every setting is on.
 --
 -- close_reason records why a Request closed when the state and outcome do not say it: plan_failed after a
 -- final approval (closed/failed).
@@ -35,6 +35,8 @@ CREATE TABLE public.workflow_failure_alerts (
 -- De-duplication (FR-39): a replayed close or a second worker inserts nothing.
 CREATE UNIQUE INDEX workflow_failure_alerts_once ON public.workflow_failure_alerts (tenant_id, request_id, recipient_account_id, class);
 CREATE INDEX workflow_failure_alerts_open ON public.workflow_failure_alerts (tenant_id, recipient_account_id, request_id) WHERE acknowledged_at IS NULL;
+-- The hourly mail budget per recipient (FR-39).
+CREATE INDEX workflow_failure_alerts_recent ON public.workflow_failure_alerts (tenant_id, recipient_account_id, raised_at);
 
 ALTER TABLE public.workflow_failure_alerts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.workflow_failure_alerts FORCE ROW LEVEL SECURITY;
@@ -50,6 +52,7 @@ CREATE TABLE public.workflow_alert_settings (
   tenant_id uuid PRIMARY KEY REFERENCES public.tenants (id),
   alerts_enabled boolean NOT NULL DEFAULT true,
   notify_admins boolean NOT NULL DEFAULT true,
+  email_enabled boolean NOT NULL DEFAULT true,
   changed_by text CHECK (changed_by <> '' AND length(changed_by) <= 200),
   changed_at timestamptz,
   CHECK ((changed_by IS NULL) = (changed_at IS NULL))

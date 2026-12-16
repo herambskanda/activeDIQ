@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,8 +90,28 @@ func TestDisclosedWithholdsCounts(t *testing.T) {
 }
 
 func TestReduces(t *testing.T) {
-	on := Settings{true, true}
-	if !on.Reduces(Settings{false, true}) || !on.Reduces(Settings{true, false}) || on.Reduces(on) || (Settings{}).Reduces(on) {
+	on := Settings{AlertsEnabled: true, NotifyAdmins: true, EmailEnabled: true}
+	noAlerts, noAdmins, noEmail := on, on, on
+	noAlerts.AlertsEnabled, noAdmins.NotifyAdmins, noEmail.EmailEnabled = false, false, false
+	if !on.Reduces(noAlerts) || !on.Reduces(noAdmins) || !on.Reduces(noEmail) || on.Reduces(on) || (Settings{}).Reduces(on) {
 		t.Fatal("Reduces")
+	}
+}
+
+func TestMailBodies(t *testing.T) {
+	r := MailRenderer{Origin: "https://iq.example.test"}
+	a := Alert{RequestID: "r1", Class: ItemFailed, Counts: Counts{Failed: 3, Total: 20}}
+	if c := r.failed(a, false); c.Subject != subjectFailed || !strings.Contains(c.Text, "3 failed") {
+		t.Errorf("tenant-wide: %+v", c)
+	}
+	if c := r.failed(a, true); strings.Contains(c.Text, "Items:") {
+		t.Errorf("counts disclosed: %q", c.Text)
+	}
+	c := r.reduced(map[string]string{offEmail: "1"})
+	if c.Subject != subjectReduced || !strings.Contains(c.Text, "e-mail was turned off") || strings.Contains(c.Text, "alerts were turned off") {
+		t.Errorf("reduction: %+v", c)
+	}
+	if !(Settings{EmailEnabled: true}).Reduces(Settings{}) {
+		t.Error("turning e-mail off is a reduction")
 	}
 }

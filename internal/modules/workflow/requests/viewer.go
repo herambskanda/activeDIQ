@@ -25,6 +25,8 @@ const (
 	BoxToApprove Box = "to-approve"
 	BoxMine      Box = "mine"
 	BoxAll       Box = "all"
+	// BoxAttention holds the Requests with a failed-change alert the viewer has not acknowledged (FR-35).
+	BoxAttention Box = "attention"
 )
 
 // Typed errors for the handler to map: ErrForbidden is 403 forbidden (the all box without
@@ -131,6 +133,11 @@ func BoxPredicate(v Viewer, box Box, c Columns, first int) (Fragment, error) {
 		b.lit(" = ANY(", c.CurrentAssignee, ") AND ", c.State, " = ANY(")
 		b.ph(awaitingStrings())
 		b.lit(")")
+	case BoxAttention:
+		b.lit(" AND EXISTS (SELECT 1 FROM public.workflow_failure_alerts f WHERE f.tenant_id = workflow_requests.", c.Tenant,
+			" AND f.request_id = workflow_requests.id AND f.acknowledged_at IS NULL AND f.recipient_account_id::text = ")
+		b.ph(v.Principal)
+		b.lit(")")
 	default:
 		return Fragment{}, ErrBadBox
 	}
@@ -152,7 +159,7 @@ func ParseBox(s string) (Box, error) {
 	switch Box(s) {
 	case "":
 		return BoxToApprove, nil
-	case BoxToApprove, BoxMine, BoxAll:
+	case BoxToApprove, BoxMine, BoxAll, BoxAttention:
 		return Box(s), nil
 	}
 	return "", ErrBadBox

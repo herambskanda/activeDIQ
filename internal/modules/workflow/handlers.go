@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/skenzeriq/activediq/internal/modules/workflow/alerts"
 	"github.com/skenzeriq/activediq/internal/modules/workflow/api"
 	"github.com/skenzeriq/activediq/internal/modules/workflow/approvers"
 	"github.com/skenzeriq/activediq/internal/modules/workflow/definitions"
@@ -17,6 +18,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/modules/workflow/store"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
+	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authn"
 	"github.com/skenzeriq/activediq/internal/platform/authn/tenantref"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -41,7 +43,12 @@ type Handlers struct {
 	Log   *slog.Logger         // nil: slog.Default()
 	// Scopes yields the viewer's directory read scope for the container of a create; nil names no container.
 	Scopes rbac.ReadScopeProducer
-	// Kernel is the operation runner; nil answers every decision 501.
+	Audit  audit.Sink // nil refuses the alert writes
+	// AlertNotice mails the other admins when alerting is reduced; unwired, a reduction fails.
+	AlertNotice alerts.Notice
+	// Runner runs the definition Actions and the switch-off drain; nil refuses both.
+	Runner *operation.Runner
+	// Kernel is the operation runner as the decisions see it; nil answers every decision 501.
 	Kernel Kernel
 	// Status says whether an approver's account is active; nil refuses every approval.
 	Status approvers.AccountStatus
@@ -128,6 +135,12 @@ func (h *Handlers) GetWorkflowSettings(ctx context.Context, _ api.GetWorkflowSet
 			return err
 		}
 		out.Enabled = s.Enabled
+		n, err := alerts.Attention(ctx, tx, v)
+		if err != nil {
+			return err
+		}
+		attention := int64(n)
+		out.Attention = &attention
 		if s.ChangedAt == nil || s.ChangedTo == nil {
 			return nil
 		}
@@ -265,6 +278,12 @@ func (h *Handlers) GetRequestCounts(ctx context.Context, _ api.GetRequestCountsI
 			all := int64(n)
 			out.All = &all
 		}
+		unseen, err := alerts.Attention(ctx, tx, v)
+		if err != nil {
+			return err
+		}
+		attention := int64(unseen)
+		out.Attention = &attention
 		return nil
 	})
 	if err != nil {
@@ -303,7 +322,13 @@ func (h *Handlers) requestDetail(ctx context.Context, tid tenant.ID, v requests.
 		if req, err = party(ctx, tx, v, id); err != nil {
 			return err
 		}
-		out, err = detail(ctx, tx, tid, v, req)
+		if out, err = detail(ctx, tx, tid, v, req); err != nil {
+			return err
+		}
+		out.Alert, err = h.requestAlert(ctx, tx, tid, v, req.ID)
+		if errors.Is(err, alerts.ErrNoAlert) {
+			return nil
+		}
 		return err
 	})
 	if err != nil {
