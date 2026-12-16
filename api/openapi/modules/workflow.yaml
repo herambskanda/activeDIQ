@@ -695,9 +695,11 @@ components:
         pattern: ^[A-Za-z0-9._~-]+$
   schemas:
     RequestStateQuery:
-      description: A state to filter by. Closed, so an unknown value is a 400.
+      description: >-
+        A state to filter by. Closed, so an unknown value is a 400. running is no Request state: it matches approved, awaiting_run and
+        executing together.
       type: string
-      enum: [submitted, in_review, in_approval, approved, awaiting_run, executing, closed, rejected, cancelled, expired, withdrawn]
+      enum: [submitted, in_review, in_approval, approved, awaiting_run, executing, running, closed, rejected, cancelled, expired, withdrawn]
     RequestPriorityQuery:
       description: A priority to filter by. Closed, so an unknown value is a 400.
       type: string

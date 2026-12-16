@@ -17,7 +17,7 @@ export const isRunning = (s: State): boolean =>
   s === "approved" || s === "awaiting_run" || s === "executing";
 
 /** The chip's words. A closed request says how it ended when the page knows (the list does not). */
-export function stateText(s: State, outcome?: Outcome): string {
+export function stateText(s: State | "running", outcome?: Outcome): string {
   switch (s) {
     case "submitted":
       return t("stateSubmitted");
@@ -25,6 +25,7 @@ export function stateText(s: State, outcome?: Outcome): string {
       return t("stateInReview");
     case "in_approval":
       return t("stateWaiting");
+    case "running": // the list filter's one value for the three states below
     case "approved":
     case "awaiting_run":
     case "executing":

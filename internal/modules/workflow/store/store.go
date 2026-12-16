@@ -164,7 +164,7 @@ type Cursor struct {
 // newest first, the default page size.
 type ListOptions struct {
 	Box      requests.Box
-	State    requests.State
+	State    requests.State // "running" matches approved, awaiting_run and executing
 	Priority string
 	Kind     string // the Action id
 	Search   string // plain text found in the number as shown or the Action id
@@ -192,7 +192,8 @@ const boxR = partyR + `
       OR ($4::text = 'to-approve' AND $2 = ANY(r.current_assignees) AND r.state = ANY($5::text[])))`
 
 const filteredR = boxR + `
-    AND ($6::text = '' OR r.state = $6)
+    AND ($6::text = '' OR r.state = $6
+      OR ($6::text = 'running' AND r.state IN ('approved', 'awaiting_run', 'executing')))
     AND ($7::text = '' OR r.priority = $7)
     AND ($8::text = '' OR r.action_id = $8)
     AND ($9::text = '' OR strpos(lower('R-' || lpad(r.number::text, greatest(4, length(r.number::text)), '0') || ' ' || r.action_id), lower($9)) > 0)`
