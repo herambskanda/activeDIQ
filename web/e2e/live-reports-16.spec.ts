@@ -118,6 +118,10 @@ async function pickSubject(page: Page, kind: "group" | "user"): Promise<void> {
   await page.getByRole("button", { name: /^Run for 1 / }).click();
 }
 
+// 8 min: on the standard lab (one DC, about 5,000 accounts) the per-DC read did 200 accounts per 10.5 s
+// (17 Dec 2026), about 4.5 min in all, and shows no row until it ends. The specs set no time limit for it.
+const PER_DC_MS = 480_000;
+
 for (const { id, title, subject, perDc, mayBeEmpty } of SPEC_REPORTS) {
   test(`${id} ${title}: opens on the lab, returns its rows, offers Export`, async ({ page }) => {
     test.setTimeout(FIRST_SYNC_MS + 5 * 60_000); // the first test waits for the sync
@@ -131,7 +135,8 @@ for (const { id, title, subject, perDc, mayBeEmpty } of SPEC_REPORTS) {
     const rows = page.locator("tbody tr[data-row]");
     const none = page.getByText("No rows match", { exact: true });
     await expect(mayBeEmpty ? rows.first().or(none) : rows.first()).toBeVisible({
-      timeout: 180_000,
+      // A per-DC report asks the DC once per account and shows no row until all are read.
+      timeout: perDc ? PER_DC_MS : 180_000,
     });
     await expect(page.locator(".diq-state--error")).toHaveCount(0);
     await expect(page.getByText("Not synced yet", { exact: true })).toHaveCount(0);
@@ -139,7 +144,8 @@ for (const { id, title, subject, perDc, mayBeEmpty } of SPEC_REPORTS) {
 
     const exportButton = page.getByRole("button", { name: "Export", exact: true });
     if ((await rows.count()) > 0) {
-      await expect(rows.first().locator("th, td").first()).toHaveText(/\S/);
+      // Not the first cell: accounts with no display name sort first and their Name is blank.
+      await expect(rows.first()).toHaveText(/\S/);
       await expect(exportButton).toBeEnabled();
     } else {
       await expect(none).toBeVisible();
