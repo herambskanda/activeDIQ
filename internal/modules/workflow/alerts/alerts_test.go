@@ -90,8 +90,10 @@ func TestDisclosedWithholdsCounts(t *testing.T) {
 }
 
 func TestReduces(t *testing.T) {
-	on := Settings{true, true}
-	if !on.Reduces(Settings{false, true}) || !on.Reduces(Settings{true, false}) || on.Reduces(on) || (Settings{}).Reduces(on) {
+	on := Settings{AlertsEnabled: true, NotifyAdmins: true, EmailEnabled: true}
+	noAlerts, noAdmins, noEmail := on, on, on
+	noAlerts.AlertsEnabled, noAdmins.NotifyAdmins, noEmail.EmailEnabled = false, false, false
+	if !on.Reduces(noAlerts) || !on.Reduces(noAdmins) || !on.Reduces(noEmail) || on.Reduces(on) || (Settings{}).Reduces(on) {
 		t.Fatal("Reduces")
 	}
 }
