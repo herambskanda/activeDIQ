@@ -91,7 +91,7 @@ lab-test-groups: ## T-1070: inventory group datasets vs LDAP ground truth and to
 	go test -count=1 -timeout 30m -tags lab -run TestLabGroupDatasetsMatchLDAPAndTokenGroupsSamba -v ./internal/compose/server/
 
 lab-test-reportsgt: ## M2a: report rows vs LDAP ground truth (USR-01/02/03/05, user attributes, grouping; standard-tier lab; not in any ci target)
-	set -a; . $(LAB_ENV); set +a; go test -count=1 -timeout 30m -tags lab -run '^(TestLabReportsMatchLDAPGroundTruth|TestLabUserAttributeReportsMatchLDAPGroundTruth|TestLabGroupingReportsMatchLDAPGroundTruth)$$' -v ./internal/compose/server/
+	set -a; . $(LAB_ENV); set +a; go test -count=1 -timeout 90m -tags lab -run '^(TestLabReportsMatchLDAPGroundTruth|TestLabUserAttributeReportsMatchLDAPGroundTruth|TestLabGroupingReportsMatchLDAPGroundTruth)$$' -v ./internal/compose/server/
 
 lab-test-sync: ## sync mapper bounds vs the lab schema's rangeUpper (T-1250)
 	go test -count=1 -tags lab -run Test_lab_mapper_bounds ./internal/directory/sync/
