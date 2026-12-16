@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/skenzeriq/activediq/internal/modules/workflow/approvers"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
@@ -28,7 +29,7 @@ func (a approvalStanding) Standing(ctx context.Context, tx store.Tx, t tenant.ID
 	if c.RequestRef != "" {
 		decided, err := a.deciders(ctx, tx, t.String(), c.RequestRef, c.Operation, c.PlanHash)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %w", operation.ErrStandingUnavailable, err)
 		}
 		if len(decided) == 0 {
 			return errors.New("server: the request has no recorded approval of this plan")
@@ -37,7 +38,7 @@ func (a approvalStanding) Standing(ctx context.Context, tx store.Tx, t tenant.ID
 	}
 	counted, err := approvers.Counted(ctx, a.status, tx, t, who)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", operation.ErrStandingUnavailable, err)
 	}
 	if len(counted) != len(who) {
 		return errApproverGone

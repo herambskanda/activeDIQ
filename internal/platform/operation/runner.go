@@ -509,6 +509,9 @@ func (u *run) applyOne(ctx context.Context, tx store.Tx, idx int, sp StepPlan) (
 	key := step.Key{Operation: u.req.Operation, Item: idx, Step: 0}
 	u.failKey, u.failTgt = key, sp.Target
 	if err := r.checkStanding(ctx, tx, u.req.Tenant, u.approval); err != nil {
+		if errors.Is(err, ErrStandingUnavailable) {
+			return StepResult{}, err // a failed lookup is not a denial
+		}
 		return StepResult{}, u.denied(ReasonApprovalLapsed, err)
 	}
 	q := r.cfg.Authz.FactsQuery(u.req.Actor, u.d.Permission, sp.Target)

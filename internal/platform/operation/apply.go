@@ -237,6 +237,9 @@ func (r *Runner) execute(ctx context.Context, t tenant.ID, tx txFunc, c *claimed
 		if ctx.Err() != nil {
 			return ctx.Err() // shutting down: nothing is written and the claim lapses
 		}
+		if errors.Is(err, ErrStandingUnavailable) || (err != nil && !errors.Is(err, ErrApprovalLapsed)) {
+			return err // the lookup failed: the claim lapses and the step is tried again
+		}
 		if err != nil {
 			return r.record(ctx, t, tx, c, recordSpec{failed: ReasonApprovalLapsed, outcome: audit.Denied})
 		}

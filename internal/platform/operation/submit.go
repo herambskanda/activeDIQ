@@ -736,6 +736,7 @@ func (r *Runner) route(ctx context.Context, t tenant.ID, opID string) (Submissio
 		return sub, errors.Join(ErrGate, gerr, r.recordGateError(ctx, t, op))
 	}
 	approved := op.ApprovedBy != "" && op.ApprovedHash == op.PlanHash
+	route = keepHeld(op, route, approved)
 	err = r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
 		cur, err := loadOp(ctx, tx, t, opID, true)
 		if err != nil {
@@ -763,9 +764,10 @@ func (r *Runner) route(ctx context.Context, t tenant.ID, opID string) (Submissio
 			sub.State = OpApproved
 			return setOperationState(ctx, tx, t, opID, OpPlanned, OpApproved)
 		case hold != HoldNone || route.Kind == RouteHold:
-			reason := recordedHold(hold, route)
+			reason := reholdReason(cur.Hold, hold, route)
 			sub.State, sub.Hold = OpAwaitingApproval, reason
-			if _, err := tx.Exec(ctx, `UPDATE public.operations SET hold_reason = $3, request_ref = NULLIF($4, '')
+			if _, err := tx.Exec(ctx, `UPDATE public.operations SET hold_reason = $3, request_ref = NULLIF($4, ''),
+  approved_by = NULL, approved_plan_hash = NULL, approved_at = NULL
 WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, string(reason), route.Ref); err != nil {
 				return err
 			}
@@ -774,6 +776,9 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, string(reason),
 			}
 			if err := r.onHeld(ctx, tx, HeldOperation{Tenant: t, Operation: opID, Action: cur.Action, PlanHash: cur.PlanHash,
 				Hold: reason, Origin: cur.Origin, Chain: cur.Chain}, route.Ref); err != nil {
+				return err
+			}
+			if err := r.onSpent(ctx, tx, t, opID, route.Ref, cur.Revision); err != nil {
 				return err
 			}
 			kv := []any{"hold_reason", string(reason)}
