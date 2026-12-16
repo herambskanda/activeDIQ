@@ -44,13 +44,14 @@ var ErrDenied = errors.New("rbac: denied")
 
 // Reasons rbac adds to authz's.
 const (
-	ReasonUnsupportedChain authz.Reason = "chain_not_a_direct_human"
-	ReasonNoTenant         authz.Reason = "no_tenant"
-	ReasonScopeOnly        authz.Reason = "tier0_scope_permission_off_scope"
-	ReasonBadTarget        authz.Reason = "target_not_a_guid"
-	ReasonTokenUnusable    authz.Reason = "token_unusable"
-	ReasonNoTokenSource    authz.Reason = "token_source_missing"
-	ReasonAutomationDenied authz.Reason = "automation_policy_not_granted"
+	ReasonUnsupportedChain  authz.Reason = "chain_not_a_direct_human"
+	ReasonNoTenant          authz.Reason = "no_tenant"
+	ReasonScopeOnly         authz.Reason = "tier0_scope_permission_off_scope"
+	ReasonBadTarget         authz.Reason = "target_not_a_guid"
+	ReasonTokenUnusable     authz.Reason = "token_unusable"
+	ReasonNoTokenSource     authz.Reason = "token_source_missing"
+	ReasonAutomationDenied  authz.Reason = "automation_policy_not_granted"
+	ReasonTokenControlPlane authz.Reason = "control_plane_is_personal"
 )
 
 func denied(r authz.Reason) error { return fmt.Errorf("%w: %s", ErrDenied, r) }
@@ -147,6 +148,10 @@ func (a *Authorizer) Authorize(ctx context.Context, chain authority.Chain, perm 
 		c, err := a.tokens.Constraint(ctx, tn, tokenID, string(chain.Requester.ID))
 		if err != nil {
 			return denied(ReasonTokenUnusable)
+		}
+		// Control-plane authority is personal (DM-36.I4): no token carries it, whatever its subset says.
+		if authz.NeverCrosses(perm) {
+			return denied(ReasonTokenControlPlane)
 		}
 		tok = &c
 	}
