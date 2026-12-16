@@ -236,10 +236,6 @@ func TestLabReportsMatchLDAPGroundTruth(t *testing.T) {
 		nonEmpty := map[string]bool{"usr-01/all": true, "usr-01/enabled": true, "usr-01/disabled": true, "usr-01/recently_created": true,
 			"usr-02/expired": true, "usr-02/soon": true, "usr-02/never": true, "usr-03/inactive": true, "usr-03/recent": true,
 			"usr-03/never": true, "usr-05/locked_out": true}
-		// Product bugs this test found, by preset (kept as failing-by-design, not skipped).
-		knownBugs := map[string]string{
-			"usr-03/never": "T-1935: the sync records an attribute the DC omits as not read",
-		}
 		for _, key := range sortedKeys2(truths) {
 			t.Run(strings.ReplaceAll(key, "/", "_"), func(t *testing.T) {
 				def, preset, _ := strings.Cut(key, "/")
@@ -258,16 +254,6 @@ func TestLabReportsMatchLDAPGroundTruth(t *testing.T) {
 				}
 				if msg, ok := guidSetDiff(inter(got, may), got); !ok {
 					problems = append(problems, "rows with no LDAP match: "+msg)
-				}
-				// A preset blocked by a filed product bug is expected to differ from LDAP; it must keep differing
-				// until the bug is fixed, and the run fails the moment it starts to match, so the entry is removed.
-				if bug, known := knownBugs[key]; known {
-					if len(problems) == 0 {
-						t.Errorf("%s now equals the LDAP ground truth: %s is fixed, remove it from knownBugs", key, bug)
-					} else {
-						t.Logf("%s: EXPECTED TO FAIL (%s): %s", key, bug, strings.Join(problems, "; "))
-					}
-					return
 				}
 				for _, p := range problems {
 					t.Errorf("%s: %s", key, p)

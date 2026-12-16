@@ -2,7 +2,7 @@
 title: Universal search latency benchmark
 status: draft
 owner: test-engineer
-updated: 2026-11-02
+updated: 2026-12-15
 ---
 
 # Universal search latency benchmark (T-1102, ADR-0011 rule 14, fitness SE6)
@@ -48,6 +48,23 @@ timed-out fuzzy query on pg18 aborted the run and lost its table.
 **A miss is attributed by the plan, not by the clock.** The plan-probe lines (`removed by filter`, the fuzzy scan
 node) do not depend on host load. If the fuzzy CTE reads the tenant's whole fuzzy-kind key set, the miss is real
 on any host (T-1180), not contention.
+
+## Recorded numbers (M2a-F2, T-2627)
+
+**Before the fix (S1, 2026-12-09, 50,000 objects, 15 queries per class and caller, medians).** Source:
+`factory/demos/evidence/T-2627/README.md` and its `search-profile-pg16.txt` / `-pg18.txt`. The handler answered in 271 to 350 ms
+(pg16 admin) and 203 to 287 ms (pg18 admin) for exact, prefix and fuzzy1, over the 200 ms budget; nomatch took 19 to 27 ms. The statement
+alone took 128 to 266 ms for those classes. JIT compilation was 53 to 73 % of statement execution time on both versions; planning was 4 to 9 ms.
+Handler minus statement was 35 to 120 ms for exact, prefix and fuzzy1. The profile pointed to JIT (branch A of the plan).
+
+**After the fix (S2).** The tracker (`/home/khushi/AD/workflow/trackers/M2a.md`, 11 Dec entry) records one `TestSearchLatency50k` run
+on which every class passed: p95 at most 184.7 ms on pg16 and at most 178.7 ms on pg18, budget 200 ms. Per-class rows are not written
+there, so none are quoted here. Re-read the table in `search-latency-pg16.txt` / `-pg18.txt` from the next nightly.
+
+**5,000 objects.** Not yet measured: S3 profile pending. No 5k number is recorded anywhere yet.
+
+**Nightly timeout.** `make search-latency` runs about 76 minutes. The fitness job passes `go test -timeout 100m` for this test (SE6 binding,
+`tools/fitness/search/bindings.go`, `se6Timeout`); go test's default of 10 minutes would kill it. A binding with no `Timeout` keeps that default.
 
 ## What is measured
 

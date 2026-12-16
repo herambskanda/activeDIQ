@@ -58,7 +58,8 @@ func (registryScope) VerifyScope(_ context.Context, c connection.Connection) (cl
 }
 
 // verifyOptions wires the VerifyConnection half of the directory client: the gRPC transport over the
-// connector source (the same one reads use) and the registry scope. Without a source it refuses.
+// connector source (the same one reads use, which routes under the tenant of the call's context; the
+// connection service puts the tenant there) and the registry scope. Without a source it refuses.
 func verifyOptions(src client.ConnectorSource) ([]client.Option, error) {
 	if src == nil {
 		return nil, ErrNoVerifySource
