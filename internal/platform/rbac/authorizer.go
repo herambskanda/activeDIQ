@@ -42,13 +42,14 @@ var ErrDenied = errors.New("rbac: denied")
 
 // Reasons rbac adds to authz's.
 const (
-	ReasonUnsupportedChain authz.Reason = "chain_not_a_direct_human"
-	ReasonNoTenant         authz.Reason = "no_tenant"
-	ReasonScopeOnly        authz.Reason = "tier0_scope_permission_off_scope"
-	ReasonBadTarget        authz.Reason = "target_not_a_guid"
-	ReasonTokenUnusable    authz.Reason = "token_unusable"
-	ReasonNoTokenSource    authz.Reason = "token_source_missing"
-	ReasonAutomationDenied authz.Reason = "automation_policy_not_granted"
+	ReasonUnsupportedChain  authz.Reason = "chain_not_a_direct_human"
+	ReasonNoTenant          authz.Reason = "no_tenant"
+	ReasonScopeOnly         authz.Reason = "tier0_scope_permission_off_scope"
+	ReasonBadTarget         authz.Reason = "target_not_a_guid"
+	ReasonTokenUnusable     authz.Reason = "token_unusable"
+	ReasonNoTokenSource     authz.Reason = "token_source_missing"
+	ReasonAutomationDenied  authz.Reason = "automation_policy_not_granted"
+	ReasonRequesterInactive authz.Reason = "requester_account_inactive"
 )
 
 func denied(r authz.Reason) error { return fmt.Errorf("%w: %s", ErrDenied, r) }
@@ -63,7 +64,18 @@ type Authorizer struct {
 	members authz.Membership // DM-36.I2; nil: group subjects grant nothing
 	tokens  TokenSource      // DM-32; nil: a chain through an API token is refused
 	reach   GroupReach       // TM-D18 membership guard; nil refuses every group-membership permission
+	account AccountStatus    // DM-30 account state; nil: not checked (tests and grant-only wiring)
 }
+
+// AccountStatus says whether the account an authorisation is for can still act: it exists and is active.
+// It reads committed state outside the caller's transaction, as Source does.
+type AccountStatus interface {
+	Active(ctx context.Context, t tenant.ID, account string) (bool, error)
+}
+
+// WithAccountStatus makes Authorize refuse a requester who is not an active account. Work queued or held
+// before the account was disabled or deleted is authorised again when it runs, and is refused there.
+func WithAccountStatus(s AccountStatus) Option { return func(a *Authorizer) { a.account = s } }
 
 // TokenSource reads an API token's constraint (DM-32): its permission subset, mandatory expiry and
 // scope narrowing. It returns an error unless the token is active and owned by owner; a disabled or
@@ -125,6 +137,15 @@ func (a *Authorizer) Authorize(ctx context.Context, chain authority.Chain, perm 
 	// permission as its own subject (DM-60.I2).
 	if chain.Validate() != nil || chain.Requester.Kind != authority.Human {
 		return denied(ReasonUnsupportedChain)
+	}
+	if a.account != nil {
+		active, err := a.account.Active(ctx, tn, string(chain.Requester.ID))
+		if err != nil {
+			return fmt.Errorf("rbac: reading account state: %w", err)
+		}
+		if !active {
+			return denied(ReasonRequesterInactive)
+		}
 	}
 	var tokenID, policy string
 	for _, v := range chain.Via {
