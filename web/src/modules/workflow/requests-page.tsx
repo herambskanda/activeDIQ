@@ -109,12 +109,18 @@ export function RequestsPage() {
           ? c.toApprove
           : box === "mine"
             ? c.mine
-            : c.all;
+            : box === "attention"
+              ? c.attention
+              : c.all;
     return n === undefined ? text : t("tabWithCount", { label: text, n });
   };
   const tabs: { id: Box; text: string }[] = [
     { id: "to-approve", text: t("boxApprove") },
     { id: "mine", text: t("boxMine") },
+    // The server sends the count of unacknowledged failed changes; a link to the box keeps its tab.
+    ...(c?.attention !== undefined || query.box === "attention"
+      ? [{ id: "attention" as const, text: t("boxAttention") }]
+      : []),
     ...(c?.all !== undefined ? [{ id: "all" as const, text: t("boxAll") }] : []),
   ];
 
@@ -220,6 +226,8 @@ function EmptyBox({ box }: { readonly box: Box }) {
       ? [t("emptyApproveTitle"), t("emptyApproveBody")]
       : box === "mine"
         ? [t("emptyMineTitle"), t("emptyMineBody")]
+        : box === "attention"
+          ? [t("emptyAttentionTitle"), t("emptyAttentionBody")]
         : [t("emptyAllTitle"), t("emptyAllBody")];
   return (
     <StatePanel title={title}>

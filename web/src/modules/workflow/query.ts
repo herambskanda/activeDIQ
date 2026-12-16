@@ -2,7 +2,7 @@ import type { Box, RequestListQuery, Sort, SortKey } from "./types";
 
 /** The server caps a page at 50; these are the sizes the pager offers. */
 export const PAGE_SIZES = [25, 50] as const;
-const BOXES: readonly Box[] = ["to-approve", "mine", "all"];
+const BOXES: readonly Box[] = ["to-approve", "mine", "attention", "all"];
 /** The contract's closed filter values (RequestStateQuery, RequestPriorityQuery). */
 export const STATES = [
   "submitted",

@@ -7,16 +7,28 @@ import { type RequestDetail, WorkflowError } from "./types";
 
 export const REASON_MAX = 1000;
 
+interface Refusal {
+  readonly detail?: string | undefined;
+  readonly traceId?: string | undefined;
+}
+
+const serverWords = ({ detail, traceId }: Refusal) => (
+  <>
+    {detail}
+    {traceId !== undefined && <span className="diq-mono"> {t("traceId", { id: traceId })}</span>}
+  </>
+);
+
 /** What a refused decision tells the page to show above the request. */
 export type DecisionNote =
   | { readonly kind: "plan_changed" }
   | { readonly kind: "plan_updated" }
-  | { readonly kind: "decided_elsewhere" }
+  | ({ readonly kind: "conflict" } & Refusal)
   | { readonly kind: "not_approver" }
   | { readonly kind: "self_approval" }
   | { readonly kind: "assignee_changed" }
   | { readonly kind: "workflows_off" }
-  | { readonly kind: "failed" };
+  | ({ readonly kind: "failed" } & Refusal);
 
 export function noteBanner(note: DecisionNote) {
   switch (note.kind) {
@@ -32,10 +44,10 @@ export function noteBanner(note: DecisionNote) {
           {t("updatedBody")}
         </Banner>
       );
-    case "decided_elsewhere":
+    case "conflict":
       return (
-        <Banner tone="crit" title={t("decidedElsewhereTitle")}>
-          {t("decidedElsewhereAnon")}
+        <Banner tone="crit" title={t("decisionRefused")}>
+          {serverWords(note)}
         </Banner>
       );
     case "not_approver":
@@ -63,9 +75,15 @@ export function noteBanner(note: DecisionNote) {
         </Banner>
       );
     case "failed":
-      return (
+      // A release the server refuses leaves the decision recorded, so the server's answer is never
+      // reworded as "not recorded": the re-read timeline shows what was.
+      return note.detail === undefined ? (
         <Banner tone="crit" title={t("decisionFailed")}>
           {t("decisionFailedBody")}
+        </Banner>
+      ) : (
+        <Banner tone="crit" title={t("decisionRefused")}>
+          {serverWords(note)} {t("decisionCheckTimeline")}
         </Banner>
       );
   }
@@ -74,14 +92,15 @@ export function noteBanner(note: DecisionNote) {
 const noteOf = (e: WorkflowError): DecisionNote => {
   switch (e.kind) {
     case "plan_changed":
-    case "decided_elsewhere":
     case "not_approver":
     case "self_approval":
     case "assignee_changed":
     case "workflows_off":
       return { kind: e.kind };
+    case "conflict":
+      return { kind: "conflict", detail: e.detail, traceId: e.traceId };
     default:
-      return { kind: "failed" };
+      return { kind: "failed", detail: e.detail, traceId: e.traceId };
   }
 };
 
@@ -142,7 +161,7 @@ export function useDecision(
       } else {
         setPending(null);
         onNote(noteOf(err));
-        if (err.kind !== "failed") onDecided();
+        onDecided();
       }
     } finally {
       setBusy(false);

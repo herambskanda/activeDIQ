@@ -12,6 +12,7 @@ export type RequestCounts = S["RequestCounts"];
 export type RequestItem = S["RequestItem"];
 export type RequestItemPage = S["RequestItemPage"];
 export type RequestDecision = S["RequestDecision"];
+export type RequestAlert = S["RequestAlert"];
 export type PlanCount = S["PlanCount"];
 export type PersonRef = S["PersonRef"];
 export type WorkflowSettings = S["WorkflowSettings"];
@@ -44,7 +45,7 @@ export type WorkflowErrorKind =
   | "forbidden"
   | "step_up_required"
   | "plan_changed"
-  | "decided_elsewhere"
+  | "conflict"
   | "not_approver"
   | "self_approval"
   | "assignee_changed"
@@ -58,6 +59,8 @@ export class WorkflowError extends Error {
     readonly kind: WorkflowErrorKind,
     /** Trace ID of the failed call, shown in the error panel. */
     readonly traceId?: string,
+    /** The server's own sentence for the refusal, shown as it came. */
+    readonly detail?: string,
   ) {
     super(kind);
   }
@@ -85,4 +88,8 @@ export interface WorkflowApi {
   withdraw(id: string): Promise<RequestDetail>;
   /** Plans the failed items again; answers the new Request. */
   retryFailed(id: string): Promise<RequestDetail>;
+  /** Plans a rejected, expired or withdrawn request again; answers the new Request. */
+  resubmit(id: string): Promise<RequestDetail>;
+  /** Marks the viewer's own failed-change alert of the request as seen. */
+  acknowledgeAlert(id: string): Promise<RequestAlert>;
 }

@@ -15,6 +15,7 @@ export const catalogue = defineCatalogue("workflow", {
   boxesLabel: "Request lists",
   boxApprove: "To approve",
   boxMine: "Mine",
+  boxAttention: "Needs attention",
   boxAll: "All",
   tabWithCount: "{label} ({n, number})",
 
@@ -58,6 +59,9 @@ export const catalogue = defineCatalogue("workflow", {
   emptyApproveBody: "Requests that need your approval appear here.",
   emptyMineTitle: "No requests",
   emptyMineBody: "Requests you raise appear here.",
+  emptyAttentionTitle: "No failed changes to check",
+  emptyAttentionBody:
+    "Requests whose approved changes did not all run appear here until you acknowledge them.",
   emptyAllTitle: "No requests yet",
   emptyAllBody: "Requests appear here when a change needs approval.",
   noMatchTitle: "No requests match",
@@ -158,9 +162,8 @@ export const catalogue = defineCatalogue("workflow", {
   staleBody: "The new plan is shown below and your reason is kept. Check it, then decide again.",
   updatedBody: "The new plan is shown below.",
   approveNeedsRows: "You can approve once the items of this plan are shown.",
-  decidedElsewhereTitle: "Someone else decided first",
-  decidedElsewhereAnon:
-    "Your decision was not recorded because the request was decided a moment ago.",
+  decisionRefused: "The server refused your decision",
+  decisionCheckTimeline: "Check the timeline to see whether your decision was recorded.",
   notApproverTitle: "You are no longer an approver of this request",
   notApproverBody:
     "Your decision was not recorded. Ask a workflow administrator if you need approver access back.",
@@ -174,6 +177,15 @@ export const catalogue = defineCatalogue("workflow", {
   withdrawBody: "Nothing will run. The request is closed.",
   keep: "Keep request",
   retryButton: "Retry failed changes",
+  resubmitButton: "Resubmit request",
+  alertItemFailed: "Some approved changes failed",
+  alertRunFailed: "The approved changes failed to run",
+  alertNotExecuted: "The approved changes were not run",
+  alertRunCancelled: "The run was cancelled",
+  alertRaised: "Alert raised {at}.",
+  alertCounts: "{failed, number} of {total, plural, one {# item} other {# items}} failed.",
+  alertAcknowledge: "Acknowledge alert",
+  alertAcknowledged: "You have acknowledged this alert.",
   runningNote: "This page updates by itself.",
 
   whyTitle: "Why it needs approval",

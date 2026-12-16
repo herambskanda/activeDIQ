@@ -29,15 +29,17 @@ const codesOf = (e: ApiError): readonly string[] => [
 export function toWorkflowError(e: unknown): WorkflowError {
   if (!(e instanceof ApiError)) return new WorkflowError("unavailable");
   const traceId = e.problem.traceId;
+  const words = e.problem.detail ?? e.problem.title;
+  const refusal = (kind: WorkflowErrorKind) => new WorkflowError(kind, traceId, words);
   for (const code of codesOf(e)) {
     const kind = DECISION_CODES[code];
-    if (kind !== undefined) return new WorkflowError(kind, traceId);
+    if (kind !== undefined) return refusal(kind);
   }
-  if (e.status === 404) return new WorkflowError("not_found", traceId);
-  if (e.status === 403) return new WorkflowError("forbidden", traceId);
-  // A 409 with no more specific code is a concurrent decision: someone else decided first.
-  if (e.status === 409) return new WorkflowError("decided_elsewhere", traceId);
-  return new WorkflowError("failed", traceId);
+  if (e.status === 404) return refusal("not_found");
+  if (e.status === 403) return refusal("forbidden");
+  // A 409 with no more specific code: the request no longer awaits this caller's decision.
+  if (e.status === 409) return refusal("conflict");
+  return refusal("failed");
 }
 
 async function call<T>(p: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<T> {
@@ -120,6 +122,18 @@ export function createWorkflowApi(client: ApiClient): WorkflowApi {
     retryFailed: (id) =>
       call(
         client.POST("/requests/{requestId}/retry-failed-items", {
+          params: { path: { requestId: id }, header: key() },
+        }),
+      ),
+    resubmit: (id) =>
+      call(
+        client.POST("/requests/{requestId}/resubmit", {
+          params: { path: { requestId: id }, header: key() },
+        }),
+      ),
+    acknowledgeAlert: (id) =>
+      call(
+        client.POST("/requests/{requestId}/alert/acknowledge", {
           params: { path: { requestId: id }, header: key() },
         }),
       ),

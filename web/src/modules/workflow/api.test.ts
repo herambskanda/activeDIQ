@@ -48,12 +48,13 @@ describe("toWorkflowError", () => {
     [404, "feature_disabled", "workflows_off"],
     [404, undefined, "not_found"],
     [403, undefined, "forbidden"],
-    [409, undefined, "decided_elsewhere"],
+    [409, undefined, "conflict"],
     [500, undefined, "failed"],
   ] as const)("%i %s becomes %s and keeps the trace", (status, code, kind) => {
     const e = toWorkflowError(problem(status, code));
     expect(e.kind).toBe(kind);
     expect(e.traceId).toBe("t-1");
+    expect(e.detail).toBe("x");
   });
   it("treats a network failure as unavailable", () => {
     expect(toWorkflowError(new TypeError("fetch failed")).kind).toBe("unavailable");
@@ -123,6 +124,17 @@ describe("createWorkflowApi", () => {
     await expect(bad.api.confirmStepUp("000000")).rejects.toEqual(
       new WorkflowError("invalid_code"),
     );
+  });
+
+  it("resubmits and acknowledges through their own routes", async () => {
+    const { api, seen } = clientAnswering(200, {});
+    await api.resubmit("r1");
+    await api.acknowledgeAlert("r1");
+    expect(seen.map((s) => new URL(s.url).pathname)).toEqual([
+      "/v1/requests/r1/resubmit",
+      "/v1/requests/r1/alert/acknowledge",
+    ]);
+    expect(seen[0]?.headers.get("Idempotency-Key")).not.toBeNull();
   });
 
   it("withdraws and retries through their own routes", async () => {
