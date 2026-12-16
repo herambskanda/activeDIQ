@@ -1,13 +1,26 @@
 -- 0135_authz_control_plane_prefixes: the control-plane list of the 0037 guard becomes a function
 -- (M2d-F1 S0c; DM-36.I4, TM-D17 rule 5). Owner: internal/platform/rbac.
 --
--- The guard's own array had drifted from authz.NeverCrosses: siem., notify., audit. and agentfleet. were
--- refused in Go only. The function holds the whole Go list, including workflow.admin and workflow.define,
--- and control_plane_prefixes_db_parity pins the two equal. A later permission family is added by
+-- The guard's own array had drifted from authz.NeverCrosses: siem., notify., audit., agentfleet.,
+-- security. and fleet. were refused in Go only. The function holds the whole Go list, including
+-- workflow.admin and workflow.define, plus compliance., which authz.NeverCrosses does not list yet;
+-- control_plane_prefixes_db_parity pins that exact difference. A later permission family is added by
 -- CREATE OR REPLACE of the function alone. An entry ends in "." or is one exact permission name.
 --
--- Revokes nothing: the guard fires on insert and update only, and a stored non-account assignment holding
--- a newly listed permission grants nothing at run time (rbac personalOnly).
+-- Existing rows: nothing is deleted or revoked, and the upgrade does not fail. The guard fires on insert
+-- and update only, and a stored non-account assignment holding a newly listed permission stays revocable
+-- (delegation.assignment.revoke). It grants nothing at run time where authz.NeverCrosses lists the
+-- permission (rbac personalOnly); compliance. is not in that list yet, so such a row still grants it. The
+-- block at the end reports these rows to the PostgreSQL server log. To list them, as a role that bypasses row-level security:
+--
+--   SELECT a.tenant_id, a.id AS assignment_id, a.subject_kind, r.role_name, p.permission
+--     FROM public.authz_assignments a
+--     JOIN public.authz_roles r ON r.tenant_id = a.tenant_id AND r.id = a.role_id
+--     LEFT JOIN public.authz_role_permissions p ON p.tenant_id = a.tenant_id AND p.role_id = a.role_id
+--          AND EXISTS (SELECT 1 FROM unnest(public.authz_control_plane_prefixes()) x WHERE starts_with(p.permission, x))
+--    WHERE a.subject_kind <> 'account' AND a.assignment_state = 'active'
+--      AND (p.permission IS NOT NULL OR (r.role_name = 'tenant-owner' AND r.built_in))
+--    ORDER BY 1, 2, 5;
 
 CREATE FUNCTION public.authz_control_plane_prefixes() RETURNS text[]
   LANGUAGE sql IMMUTABLE PARALLEL SAFE
@@ -50,3 +63,26 @@ BEGIN
   RETURN NEW;
 END
 $fn$;
+
+-- The owner runs this with no app.tenant_id and FORCE ROW LEVEL SECURITY binds the owner too: the report
+-- would see no row. NO FORCE for the read only, inside the migration's one transaction, then FORCE again.
+ALTER TABLE public.authz_roles NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.authz_role_permissions NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.authz_assignments NO FORCE ROW LEVEL SECURITY;
+DO $$
+DECLARE bad text;
+BEGIN
+  SELECT string_agg(a.id::text, ', ' ORDER BY a.id) INTO bad
+    FROM public.authz_assignments a
+    JOIN public.authz_roles r ON r.tenant_id = a.tenant_id AND r.id = a.role_id
+   WHERE a.subject_kind <> 'account' AND a.assignment_state = 'active'
+     AND ((r.role_name = 'tenant-owner' AND r.built_in)
+          OR EXISTS (SELECT 1 FROM public.authz_role_permissions p, unnest(public.authz_control_plane_prefixes()) x
+                      WHERE p.tenant_id = a.tenant_id AND p.role_id = a.role_id AND starts_with(p.permission, x)));
+  IF bad IS NOT NULL THEN
+    RAISE WARNING 'authz: active group or automation assignments hold control-plane authority (revoke them): %', bad;
+  END IF;
+END $$;
+ALTER TABLE public.authz_roles FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.authz_role_permissions FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.authz_assignments FORCE ROW LEVEL SECURITY;
