@@ -8,7 +8,7 @@ package workflow
 // the kernel refuses leaves it recorded, and the same call again retries the release.
 //
 // Reject: the Request's assignee and plan hash are checked, the kernel rejects the operation, and only
-// then is the rejection recorded.
+// then is the rejection recorded, whether or not the completion consumer has moved the Request by then.
 
 import (
 	"context"
@@ -373,8 +373,8 @@ func (h *Handlers) RejectRequest(ctx context.Context, in api.RejectRequestInput)
 		}
 		err = h.DB.WithTenant(ctx, d.tid, func(ctx context.Context, tx dbstore.Tx) error {
 			rec, err := store.Decide(ctx, tx, d.v, store.NewDecision{ID: newID(), RequestID: pos.req.ID,
-				Decision: requests.DecisionReject, PlanHash: hash, Reason: in.Body.Reason})
-			if err != nil {
+				Decision: requests.DecisionReject, PlanHash: hash, Reason: in.Body.Reason, KernelRejected: true})
+			if err != nil || rec.Request.State == requests.StateRejected { // the completion consumer moved it first
 				return err
 			}
 			return store.MoveTo(ctx, tx, d.tid.String(), store.Move{ID: rec.Request.ID, Version: rec.Request.Version,

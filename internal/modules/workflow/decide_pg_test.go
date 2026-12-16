@@ -9,10 +9,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/skenzeriq/activediq/internal/modules/workflow/alerts"
 	"github.com/skenzeriq/activediq/internal/modules/workflow/api"
+	"github.com/skenzeriq/activediq/internal/modules/workflow/closer"
 	"github.com/skenzeriq/activediq/internal/modules/workflow/definitions"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitest"
+	"github.com/skenzeriq/activediq/internal/platform/audit/chain"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	dbstore "github.com/skenzeriq/activediq/internal/platform/store"
@@ -32,6 +35,7 @@ type fakeKernel struct {
 	plan                   string // the operation's plan hash now; "" matches any
 	stepUp, fresh          bool   // the operation needs a step-up; the session has one
 	kinds                  []operation.DeciderKind
+	onReject               func() // runs after the kernel rejected, before the caller records it
 }
 
 // CheckDecider asks a fresh step-up of an approval only, as the kernel does.
@@ -64,6 +68,9 @@ func (k *fakeKernel) RejectRequest(_ context.Context, _ tenant.ID, _, hash, _ st
 	}
 	if k.reject == nil {
 		k.rejected++
+		if k.onReject != nil {
+			k.onReject()
+		}
 	}
 	return k.reject
 }
@@ -345,6 +352,57 @@ func TestRejectRecordsAfterAnEarlierFailure(t *testing.T) {
 			t.Errorf("state %q", got)
 		}
 	})
+}
+
+// The completion consumer and the handler's record may run in either order: the decision and its reason
+// are kept, and the Request ends rejected.
+func TestRejectIsRecordedInEitherOrderWithTheConsumer(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		for _, consumerFirst := range []bool{true, false} {
+			k := &fakeKernel{status: operation.Status{State: operation.OpRejected, PlanHash: planHash}}
+			r, srv, id := decideRig(t, s, k, nil, definitions.QuorumAny, bob)
+			consume := func() {
+				c := &closer.Consumer{DB: r.db, Events: noEvents{}, Status: k, Alerts: alerts.Raiser{}, Audit: &syncLog{}}
+				if err := c.Run(context.Background(), r.a); err != nil {
+					t.Error(err)
+				}
+			}
+			if consumerFirst {
+				k.onReject = consume
+			}
+			if code, b := decide(srv, bob, id, "reject", `{"planHash":"`+planHash+`","reason":"no thanks"}`); code != 200 || !strings.Contains(b, "no thanks") {
+				t.Errorf("consumer first %v: %d %s", consumerFirst, code, b)
+			}
+			consume()
+			if got := r.stateOf(id); got != "rejected 1" {
+				t.Errorf("consumer first %v: state %q", consumerFirst, got)
+			}
+		}
+	})
+}
+
+// A Request the consumer had already closed before the call takes no new decision.
+func TestRejectOfAnAlreadyRejectedRequestRecordsNothing(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		k := &fakeKernel{status: operation.Status{State: operation.OpRejected, PlanHash: planHash}}
+		r, srv, id := decideRig(t, s, k, nil, definitions.QuorumAny, bob)
+		c := &closer.Consumer{DB: r.db, Events: noEvents{}, Status: k, Alerts: alerts.Raiser{}, Audit: &syncLog{}}
+		if err := c.Run(context.Background(), r.a); err != nil {
+			t.Fatal(err)
+		}
+		if code, b := decide(srv, bob, id, "reject", `{"planHash":"`+planHash+`","reason":"no"}`); code != 409 {
+			t.Errorf("reject: %d %s", code, b)
+		}
+		if got := r.stateOf(id); got != "rejected 0" || k.rejected != 0 {
+			t.Errorf("state %q, kernel rejects %d", got, k.rejected)
+		}
+	})
+}
+
+type noEvents struct{}
+
+func (noEvents) ReadAfter(context.Context, dbstore.Tx, tenant.ID, uint64, int) ([]chain.Envelope, uint64, error) {
+	return nil, 0, nil
 }
 
 // The kernel released and then failed: the same call again finishes it instead of answering 409.

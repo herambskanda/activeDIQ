@@ -28,6 +28,9 @@ type NewDecision struct {
 	Decision  requests.Decision
 	PlanHash  string // the hash of the plan the decider read; a stale or empty one is ErrPlanChanged
 	Reason    string // the reject reason, or an optional comment
+	// KernelRejected says the caller has seen the kernel reject the Operation on this plan, so the
+	// rejection is still recorded when the completion consumer has already moved the Request to rejected.
+	KernelRejected bool
 }
 
 // Recorded is the outcome of Decide: the Request as locked and the decisions of its current stage and
@@ -85,7 +88,13 @@ func Decide(ctx context.Context, tx dbstore.Tx, v requests.Viewer, n NewDecision
 		return Recorded{}, err
 	}
 	if !req.State.Awaiting() {
-		return Recorded{}, ErrNotOpen
+		late, err := unrecordedRejection(ctx, tx, v.Tenant, req, n)
+		if err != nil {
+			return Recorded{}, err
+		}
+		if !late {
+			return Recorded{}, ErrNotOpen
+		}
 	}
 	if req.RequesterID == v.Principal {
 		return Recorded{}, ErrSelfDecision
@@ -124,6 +133,24 @@ func Decide(ctx context.Context, tx dbstore.Tx, v requests.Viewer, n NewDecision
 		return Recorded{}, err
 	}
 	return Recorded{Request: req, Stage: stage}, nil
+}
+
+// unrecordedRejection reports whether n is the record of a rejection the kernel made and the Request
+// already shows: rejected, not by a drain or expiry (those set an end reason), with no rejection on record.
+func unrecordedRejection(ctx context.Context, tx dbstore.Tx, tenant string, r Request, n NewDecision) (bool, error) {
+	if !n.KernelRejected || n.Decision != requests.DecisionReject || r.State != requests.StateRejected || r.EndReason != "" {
+		return false, nil
+	}
+	ds, err := stageDecisions(ctx, tx, tenant, r.ID, r.Stage, n.PlanHash)
+	if err != nil {
+		return false, err
+	}
+	for _, d := range ds {
+		if d.Decision == requests.DecisionReject {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func contains(s []string, x string) bool {
