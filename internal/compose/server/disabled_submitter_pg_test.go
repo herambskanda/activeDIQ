@@ -63,6 +63,9 @@ func dsAction(t *testing.T, conn string, writes *int) operation.Action {
 			return operation.Verdict{OK: true}, nil
 		},
 		Inverse: func(operation.TypedStep[dsPayload], dsOut) (dsIn, error) { return dsIn{}, operation.ErrIrreversible },
+		Observe: func(context.Context, authority.Pins, operation.TypedStep[dsPayload], time.Time) (operation.Observation, error) {
+			return operation.ObservedBefore, nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
