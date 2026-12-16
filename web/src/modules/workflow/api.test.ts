@@ -126,6 +126,17 @@ describe("createWorkflowApi", () => {
     );
   });
 
+  it("resubmits and acknowledges through their own routes", async () => {
+    const { api, seen } = clientAnswering(200, {});
+    await api.resubmit("r1");
+    await api.acknowledgeAlert("r1");
+    expect(seen.map((s) => new URL(s.url).pathname)).toEqual([
+      "/v1/requests/r1/resubmit",
+      "/v1/requests/r1/alert/acknowledge",
+    ]);
+    expect(seen[0]?.headers.get("Idempotency-Key")).not.toBeNull();
+  });
+
   it("withdraws and retries through their own routes", async () => {
     const { api, seen } = clientAnswering(200, {});
     await api.withdraw("r1");

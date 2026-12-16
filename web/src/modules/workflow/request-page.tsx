@@ -24,8 +24,14 @@ import { FailurePanel } from "./failure-panel";
 import { t } from "./messages";
 import { requestPath, REQUESTS_PATH } from "./paths";
 import { effectText, isOpen, isPolled, isRunning, requestNumber, StateChip } from "./status";
-import { type RequestDecision, type RequestDetail, type RequestItem, WorkflowError } from "./types";
-import { useAsync } from "./use-async";
+import {
+  type RequestAlert,
+  type RequestDecision,
+  type RequestDetail,
+  type RequestItem,
+  WorkflowError,
+} from "./types";
+import { asWorkflowError, useAsync } from "./use-async";
 
 /** A running request re-reads itself so the page follows the result. */
 export const RUNNING_POLL_MS = 3000;
@@ -158,6 +164,7 @@ function RequestView({
       )}
       {note !== null && <div className="wf-gap">{noteBanner(note)}</div>}
       {d.outcome !== undefined && <OutcomeBanner outcome={d.outcome} />}
+      {d.alert !== undefined && <AlertBanner id={r.requestId} alert={d.alert} reload={reload} />}
       {isRunning(r.state) && (
         <p className="wf-sub" role="status">
           {t("runningNote")}
@@ -236,6 +243,85 @@ function OutcomeBanner({ outcome }: { readonly outcome: NonNullable<RequestDetai
   );
 }
 
+function alertTitle(c: RequestAlert["class"]): string {
+  switch (c) {
+    case "item_failed":
+      return t("alertItemFailed");
+    case "run_failed":
+      return t("alertRunFailed");
+    case "not_executed":
+      return t("alertNotExecuted");
+    case "run_cancelled":
+      return t("alertRunCancelled");
+    default:
+      // An open enum: a class this client does not know shows as it came.
+      return c;
+  }
+}
+
+/** The viewer's own failed-change alert. Counts show only when the server sent them. */
+function AlertBanner({
+  id,
+  alert,
+  reload,
+}: {
+  readonly id: string;
+  readonly alert: RequestAlert;
+  readonly reload: () => void;
+}) {
+  const api = useWorkflowApi();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<WorkflowError | null>(null);
+
+  async function acknowledge() {
+    setBusy(true);
+    setFailed(null);
+    try {
+      await api.acknowledgeAlert(id);
+      reload();
+    } catch (e) {
+      setFailed(asWorkflowError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="wf-gap">
+      <Banner
+        tone={alert.acknowledged ? "info" : "crit"}
+        title={alertTitle(alert.class)}
+        actions={
+          alert.acknowledged ? undefined : (
+            <Button loading={busy} onClick={() => void acknowledge()}>
+              {t("alertAcknowledge")}
+            </Button>
+          )
+        }
+      >
+        {t("alertRaised", { at: formatDateTime(alert.raisedAt) })}
+        {alert.counts !== undefined && <> {t("alertCounts", { ...alert.counts })}</>}
+        {alert.acknowledged && <> {t("alertAcknowledged")}</>}
+      </Banner>
+      {failed !== null && <ActionFailure error={failed} />}
+    </div>
+  );
+}
+
+/** A refused write: the server's own sentence and the trace. */
+function ActionFailure({ error }: { readonly error: WorkflowError }) {
+  return (
+    <div className="wf-gap">
+      <Banner tone="crit" title={t("actionFailed")}>
+        {error.detail ?? t("decisionFailedBody")}
+        {error.traceId !== undefined && (
+          <span className="diq-mono"> {t("traceId", { id: error.traceId })}</span>
+        )}
+      </Banner>
+    </div>
+  );
+}
+
 function Actions({
   detail: d,
   reload,
@@ -266,6 +352,21 @@ function Actions({
       <div className="wf-actions">
         {d.request.canWithdraw && !confirming && (
           <Button onClick={() => setConfirming(true)}>{t("withdraw")}</Button>
+        )}
+        {d.request.canResubmit && (
+          <Button
+            variant="primary"
+            loading={busy}
+            // Resubmitting opens a new request linked to this one; the page follows it.
+            onClick={() =>
+              void run(
+                () => api.resubmit(id),
+                (n) => navigate(requestPath(n.request.requestId)),
+              )
+            }
+          >
+            {t("resubmitButton")}
+          </Button>
         )}
         {d.request.canRetryFailedItems && (
           <Button
@@ -313,16 +414,7 @@ function Actions({
           </Banner>
         </div>
       )}
-      {failed !== null && (
-        <div className="wf-gap">
-          <Banner tone="crit" title={t("actionFailed")}>
-            {failed.detail ?? t("decisionFailedBody")}
-            {failed.traceId !== undefined && (
-              <span className="diq-mono"> {t("traceId", { id: failed.traceId })}</span>
-            )}
-          </Banner>
-        </div>
-      )}
+      {failed !== null && <ActionFailure error={failed} />}
     </div>
   );
 }

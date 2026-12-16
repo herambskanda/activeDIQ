@@ -12,6 +12,7 @@ export type RequestCounts = S["RequestCounts"];
 export type RequestItem = S["RequestItem"];
 export type RequestItemPage = S["RequestItemPage"];
 export type RequestDecision = S["RequestDecision"];
+export type RequestAlert = S["RequestAlert"];
 export type PlanCount = S["PlanCount"];
 export type PersonRef = S["PersonRef"];
 export type WorkflowSettings = S["WorkflowSettings"];
@@ -87,4 +88,8 @@ export interface WorkflowApi {
   withdraw(id: string): Promise<RequestDetail>;
   /** Plans the failed items again; answers the new Request. */
   retryFailed(id: string): Promise<RequestDetail>;
+  /** Plans a rejected, expired or withdrawn request again; answers the new Request. */
+  resubmit(id: string): Promise<RequestDetail>;
+  /** Marks the viewer's own failed-change alert of the request as seen. */
+  acknowledgeAlert(id: string): Promise<RequestAlert>;
 }

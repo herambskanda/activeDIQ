@@ -120,6 +120,12 @@ function fakeApi(over: Partial<WorkflowApi> = {}): Fake {
     confirmStepUp: vi.fn(async () => undefined),
     withdraw: vi.fn(async () => detail()),
     retryFailed: vi.fn(async () => detail({}, { requestId: "id-new" })),
+    resubmit: vi.fn(async () => detail({}, { requestId: "id-again" })),
+    acknowledgeAlert: vi.fn(async () => ({
+      class: "item_failed" as const,
+      raisedAt: "2026-12-11T08:00:00Z",
+      acknowledged: true,
+    })),
     ...over,
   };
   return base as unknown as Fake;
@@ -812,6 +818,78 @@ describe("Request page", () => {
     await show(<RequestPage />, api, at);
     expect(host.querySelector("img")).toBeNull();
     expect(text()).toContain("<img src=x onerror=alert(1)>");
+  });
+});
+
+describe("Failed-change alerts and resubmit", () => {
+  const alert = {
+    class: "item_failed" as const,
+    raisedAt: "2026-12-11T08:00:00Z",
+    acknowledged: false,
+    counts: { failed: 13, total: 200 },
+  };
+  const closed = (over: Partial<RequestDetail> = {}) =>
+    detail({ outcome: "partial", ...over }, { state: "closed", canDecide: false });
+
+  it("lists the attention box with the server's count", async () => {
+    const api = fakeApi({ getCounts: vi.fn(async () => counts({ attention: 3 })) });
+    await show(<RequestsPage />, api, "/requests?box=attention");
+    expect(text()).toContain("Needs attention (3)");
+    expect(api.listRequests).toHaveBeenCalledWith(
+      expect.objectContaining({ box: "attention" }),
+      expect.anything(),
+    );
+  });
+
+  it("says when nothing needs attention", async () => {
+    const api = fakeApi({
+      listRequests: vi.fn(async () => page([])),
+      getCounts: vi.fn(async () => counts({ attention: 0 })),
+    });
+    await show(<RequestsPage />, api, "/requests?box=attention");
+    expect(text()).toContain("No failed changes to check");
+  });
+
+  it("shows the alert with its counts and acknowledges it", async () => {
+    const getRequest = vi
+      .fn()
+      .mockResolvedValueOnce(closed({ alert }))
+      .mockResolvedValue(closed({ alert: { ...alert, acknowledged: true } }));
+    const api = fakeApi({ getRequest });
+    await show(<RequestPage />, api, "/requests/id-1");
+    expect(text()).toContain("13 of 200 items failed.");
+    await click(button("Acknowledge alert"));
+    expect(api.acknowledgeAlert).toHaveBeenCalledWith("id-1");
+    expect(text()).toContain("You have acknowledged this alert.");
+    expect(button("Acknowledge alert")).toBeUndefined();
+  });
+
+  it("leaves out counts the server withheld and reports a refused acknowledge", async () => {
+    const { counts: _withheld, ...bare } = alert;
+    const api = fakeApi({
+      getRequest: vi.fn(async () => closed({ alert: bare })),
+      acknowledgeAlert: vi.fn().mockRejectedValue(new WorkflowError("failed", "7a1e")),
+    });
+    await show(<RequestPage />, api, "/requests/id-1");
+    expect(text()).not.toContain("items failed");
+    await click(button("Acknowledge alert"));
+    expect(text()).toContain("That did not go through");
+    expect(text()).toContain("Trace 7a1e");
+  });
+
+  it("offers resubmit only when the server does, then opens the new request", async () => {
+    const api = fakeApi({
+      getRequest: vi.fn(async () =>
+        detail({}, { state: "rejected", canDecide: false, canResubmit: true }),
+      ),
+    });
+    await show(<RequestPage />, api, "/requests/id-1");
+    await click(button("Resubmit request"));
+    expect(api.resubmit).toHaveBeenCalledWith("id-1");
+    expect(window.location.pathname).toBe("/requests/id-again");
+
+    await show(<RequestPage />, fakeApi(), "/requests/id-1");
+    expect(button("Resubmit request")).toBeUndefined();
   });
 });
 

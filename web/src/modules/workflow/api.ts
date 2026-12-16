@@ -125,5 +125,17 @@ export function createWorkflowApi(client: ApiClient): WorkflowApi {
           params: { path: { requestId: id }, header: key() },
         }),
       ),
+    resubmit: (id) =>
+      call(
+        client.POST("/requests/{requestId}/resubmit", {
+          params: { path: { requestId: id }, header: key() },
+        }),
+      ),
+    acknowledgeAlert: (id) =>
+      call(
+        client.POST("/requests/{requestId}/alert/acknowledge", {
+          params: { path: { requestId: id }, header: key() },
+        }),
+      ),
   };
 }
