@@ -200,11 +200,19 @@ func (h *Handlers) ApproveRequest(ctx context.Context, in api.ApproveRequestInpu
 		return nil, h.fail("record decision", decisionProblem(err))
 	}
 	if release != nil {
-		if _, err := h.Kernel.ApproveRequest(ctx, d.tid, req.OperationID, hash, req.ID, release); err != nil {
+		sub, err := h.Kernel.ApproveRequest(ctx, d.tid, req.OperationID, hash, req.ID, release)
+		if err != nil {
 			return nil, h.fail("release operation", decisionProblem(err))
 		}
-		if err := h.markApproved(ctx, d, in.RequestID); err != nil {
-			return nil, h.fail("mark approved", decisionProblem(err))
+		// A lapsed plan is planned again before queueing, and may be held again: the gate has then taken
+		// the Request back to its first stage, which must stay open to decide.
+		if sub.State == operation.OpAwaitingApproval {
+			return nil, planChanged()
+		}
+		if released(sub.State) {
+			if err := h.markApproved(ctx, d, in.RequestID); err != nil {
+				return nil, h.fail("mark approved", decisionProblem(err))
+			}
 		}
 	}
 	return h.approved(ctx, d, in.RequestID)
@@ -307,6 +315,17 @@ func coverage(ctx context.Context, tx dbstore.Tx, t tenant.ID, opID string) ([]s
 		return true
 	})
 	return out, err
+}
+
+// released says the kernel let the operation go. Any other state ends it, and the completion consumer
+// records that.
+func released(s operation.OperationState) bool {
+	switch s {
+	case operation.OpApproved, operation.OpQueued, operation.OpRunning, operation.OpCancelling, operation.OpCancelled,
+		operation.OpSucceeded, operation.OpPartiallySucceeded, operation.OpFailed, operation.OpNoChange:
+		return true
+	}
+	return false
 }
 
 // markApproved records that the kernel released the operation. The completion consumer may have moved

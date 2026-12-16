@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -23,6 +24,7 @@ type fakeKernel struct {
 	check, approve, reject error
 	released               [][]operation.BasisDecision
 	rejected               int
+	after                  operation.OperationState // what a release leaves; "" is queued
 }
 
 func (k *fakeKernel) CheckDecider(context.Context, tenant.ID, string, operation.Approval, operation.DeciderKind) error {
@@ -34,10 +36,11 @@ func (k *fakeKernel) CheckDecision(context.Context, tenant.ID, string, operation
 }
 
 func (k *fakeKernel) ApproveRequest(_ context.Context, _ tenant.ID, _, _, _ string, ds []operation.BasisDecision) (operation.Submission, error) {
-	if k.approve == nil {
-		k.released = append(k.released, ds)
+	if k.approve != nil {
+		return operation.Submission{}, k.approve
 	}
-	return operation.Submission{}, k.approve
+	k.released = append(k.released, ds)
+	return operation.Submission{State: cmp.Or(k.after, operation.OpQueued)}, nil
 }
 
 func (k *fakeKernel) RejectRequest(context.Context, tenant.ID, string, string, operation.Approval) error {
@@ -270,6 +273,20 @@ func TestOnePersonDoesNotDecideTwoStages(t *testing.T) {
 		if got := r.stateOf(id); got != "approved 2" || len(k.released) != 1 || len(k.released[0]) != 1 ||
 			string(k.released[0][0].Approval.Principal.ID) != carol {
 			t.Errorf("state %q, released %+v", got, k.released)
+		}
+	})
+}
+
+// A lapsed plan that is held again on release leaves the Request open to decide.
+func TestApproveOfALapsedPlanDoesNotMarkApproved(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		k := &fakeKernel{after: operation.OpAwaitingApproval}
+		r, srv, id := decideRig(t, s, k, nil, definitions.QuorumAny, bob)
+		if code, body := decide(srv, bob, id, "approve", approveBody); code != 409 || !strings.Contains(body, "plan_changed") {
+			t.Errorf("approve: %d %s", code, body)
+		}
+		if got := r.stateOf(id); got != "in_approval 1" {
+			t.Errorf("state %q", got)
 		}
 	})
 }
