@@ -39,6 +39,27 @@ func sinkImage(compose []byte) (string, error) {
 	return string(m[1]), nil
 }
 
+// heldMessages is how many messages the mail sink at base holds that match query.
+func heldMessages(base, query string) (int, error) {
+	cl := &http.Client{Timeout: 5 * time.Second}
+	r, err := cl.Get(base + "/api/v1/search?query=" + url.QueryEscape(query))
+	if err != nil {
+		return 0, err
+	}
+	defer r.Body.Close()
+	if r.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("the mail sink answered %d", r.StatusCode)
+	}
+	var v struct {
+		Messages []json.RawMessage `json:"messages"`
+	}
+	// Decode on its own line: in a return list, len would run before it and always count 0.
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&v); err != nil {
+		return 0, err
+	}
+	return len(v.Messages), nil
+}
+
 // mailDelivery is M2a-F5 acceptance 25 on the booted image: the owner sets a STARTTLS relay whose certificate
 // chains to a per-run CA, and the owner alert must fail verification without ACTIVEDIQ_EGRESS_CA_FILE and arrive
 // with it. The account is the first one, made with mailOwner; the caller has removed its own server.
@@ -77,20 +98,7 @@ func mailDelivery(ctx context.Context, repo, tag, addr string, db *pgharness.Dat
 	sink := &container{id: strings.TrimSpace(out)}
 	defer sink.rm()
 	held := func() (int, error) {
-		cl := &http.Client{Timeout: 5 * time.Second}
-		r, err := cl.Get(fmt.Sprintf("http://127.0.0.1:%d/api/v1/search?query=%s", api,
-			url.QueryEscape(`to:`+mailOwner+` subject:"`+mailSubject+`"`)))
-		if err != nil {
-			return 0, err
-		}
-		defer r.Body.Close()
-		var v struct {
-			Messages []json.RawMessage `json:"messages"`
-		}
-		if r.StatusCode != http.StatusOK {
-			return 0, fmt.Errorf("the mail sink answered %d", r.StatusCode)
-		}
-		return len(v.Messages), json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&v)
+		return heldMessages(fmt.Sprintf("http://127.0.0.1:%d", api), `to:`+mailOwner+` subject:"`+mailSubject+`"`)
 	}
 	if err := until(ctx, 30*time.Second, "the mail sink to answer", func() (bool, error) {
 		_, err := held()
