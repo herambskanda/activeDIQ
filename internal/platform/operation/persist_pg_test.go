@@ -1435,10 +1435,10 @@ func TestApprovals(t *testing.T) {
 			if err := p.r.Reject(ctx, p.tn, id, human); !errors.Is(err, ErrApprovalByRequest) {
 				t.Fatalf("direct reject: %v", err)
 			}
-			if _, err := p.r.ApproveRequest(ctx, p.tn, id, sub.PlanHash, "REQ-2", human); !errors.Is(err, ErrApprovalByRequest) {
+			if _, err := p.r.ApproveRequest(ctx, p.tn, id, sub.PlanHash, "REQ-2", p.set(sub, human)); !errors.Is(err, ErrApprovalByRequest) {
 				t.Fatalf("wrong request: %v", err)
 			}
-			if got, err := p.r.ApproveRequest(ctx, p.tn, id, sub.PlanHash, "REQ-1", human); err != nil || got.State != OpQueued {
+			if got, err := p.r.ApproveRequest(ctx, p.tn, id, sub.PlanHash, "REQ-1", p.set(sub, human)); err != nil || got.State != OpQueued {
 				t.Fatalf("%+v %v", got, err)
 			}
 		})

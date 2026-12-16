@@ -758,7 +758,7 @@ func (r *Runner) route(ctx context.Context, t tenant.ID, opID string) (Submissio
 				return err
 			}
 			return r.emit(ctx, tx, ev(KindOperationRejected, audit.Denied, "gate_denied"))
-		case approved && (hold != HoldNone || route.Kind == RouteHold):
+		case approved && (hold != HoldNone || route.Kind == RouteHold) && !outgrewBasis(cur.Hold, hold):
 			// A re-plan with an unchanged hash keeps its approval (rule 8).
 			sub.State = OpApproved
 			return setOperationState(ctx, tx, t, opID, OpPlanned, OpApproved)

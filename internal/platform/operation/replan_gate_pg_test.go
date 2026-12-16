@@ -34,7 +34,7 @@ func TestReplanBeforeQueueTellsTheGate(t *testing.T) {
 			if drift {
 				p.dir.set("a", "drifted")
 			}
-			got, err := p.r.ApproveRequest(ctx, p.tn, string(sub.Operation), sub.PlanHash, "REQ-1", Approval{Principal: bob, Interactive: true})
+			got, err := p.r.ApproveRequest(ctx, p.tn, string(sub.Operation), sub.PlanHash, "REQ-1", p.set(sub, Approval{Principal: bob, Interactive: true}))
 			if err != nil {
 				t.Fatal(err)
 			}

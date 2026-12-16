@@ -111,19 +111,23 @@ func (r *Runner) requireApproverScope(ctx context.Context, op opRecord, targets 
 // human outside the initiator chain, with a fresh step-up for an Irreversible or StepUp operation,
 // not tied to the initiator, and hold operation.approve over every item.
 func (r *Runner) Approve(ctx context.Context, t tenant.ID, opID, planHash string, ap Approval) (Submission, error) {
-	return r.approve(ctx, t, opID, planHash, "", ap)
+	return r.approve(ctx, t, opID, planHash, "", ap, nil)
 }
 
 // ApproveRequest is the gate's callback: a workflow Request that claimed the hold has completed its
-// stages and approves the operation. It needs the Request's reference; the approver rules still apply.
-func (r *Runner) ApproveRequest(ctx context.Context, t tenant.ID, opID, planHash, requestRef string, ap Approval) (Submission, error) {
+// stages and approves the operation. It needs the Request's reference and the final stage's decision
+// set, whose last entry releases the hold; authoriseRelease has the rules.
+func (r *Runner) ApproveRequest(ctx context.Context, t tenant.ID, opID, planHash, requestRef string, decisions []BasisDecision) (Submission, error) {
 	if requestRef == "" {
 		return Submission{}, ErrApprovalByRequest
 	}
-	return r.approve(ctx, t, opID, planHash, requestRef, ap)
+	if len(decisions) == 0 {
+		return Submission{}, fmt.Errorf("%w: no decision", ErrNotApprover)
+	}
+	return r.approve(ctx, t, opID, planHash, requestRef, releasing(decisions), decisions)
 }
 
-func (r *Runner) approve(ctx context.Context, t tenant.ID, opID, planHash, viaRequest string, ap Approval) (Submission, error) {
+func (r *Runner) approve(ctx context.Context, t tenant.ID, opID, planHash, viaRequest string, ap Approval, decisions []BasisDecision) (Submission, error) {
 	var op opRecord
 	var sum stepSummary
 	var targets []authority.TargetRef
@@ -154,10 +158,8 @@ func (r *Runner) approve(ctx context.Context, t tenant.ID, opID, planHash, viaRe
 	}
 	act, _ := r.cfg.Registry.Lookup(op.Action)
 	d := act.Describe()
-	if err := r.checkApprover(ctx, op, ap, d.NeedsStepUp(Input(op.Input)) || sum.Worst == Irreversible); err != nil {
-		return Submission{}, err
-	}
-	if err := r.requireApproverScope(ctx, op, targets, ap.Principal); err != nil {
+	needStepUp := d.NeedsStepUp(Input(op.Input)) || sum.Worst == Irreversible
+	if err := r.authoriseRelease(ctx, op, needStepUp, targets, ap, decisions); err != nil {
 		return Submission{}, err
 	}
 	sub := Submission{Operation: step.OperationID(opID), PlanHash: op.PlanHash}

@@ -48,6 +48,17 @@ func checkBasisDecisions(ctx context.Context, reason HoldReason, planHash string
 	if basis == nil {
 		return fmt.Errorf("%w: no approver basis", ErrNotApprover)
 	}
+	return checkCoverage(planHash, decisions, required, func(d BasisDecision) error {
+		if err := basis.Authorise(ctx, d.Approval, d.Coverage); err != nil {
+			return fmt.Errorf("%w: %w", ErrNotApprover, err)
+		}
+		return nil
+	})
+}
+
+// checkCoverage requires every decision to name planHash and cover something, authorise (when set) to
+// accept it, and the union of the decided keys to equal required exactly.
+func checkCoverage(planHash string, decisions []BasisDecision, required []string, authorise func(BasisDecision) error) error {
 	if len(required) == 0 || len(decisions) == 0 {
 		return fmt.Errorf("%w: nothing to cover", ErrBasisCoverage)
 	}
@@ -59,8 +70,10 @@ func checkBasisDecisions(ctx context.Context, reason HoldReason, planHash string
 		if len(d.Coverage) == 0 {
 			return fmt.Errorf("%w: a decision covers nothing", ErrBasisCoverage)
 		}
-		if err := basis.Authorise(ctx, d.Approval, d.Coverage); err != nil {
-			return fmt.Errorf("%w: %w", ErrNotApprover, err)
+		if authorise != nil {
+			if err := authorise(d); err != nil {
+				return err
+			}
 		}
 		for _, k := range d.Coverage {
 			union[k] = struct{}{}
