@@ -53,6 +53,11 @@ func (m *Module) Register(r *module.Registrar) error {
 	if err := r.API(api.Bind(h)); err != nil {
 		return err
 	}
+	if m.deps.DB != nil {
+		if err := r.ApprovalGate(NewGate(m.deps.DB)); err != nil {
+			return err
+		}
+	}
 	return m.registerCloser(r)
 }
 

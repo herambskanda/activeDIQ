@@ -1,0 +1,78 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/skenzeriq/activediq/internal/modules/workflow/definitions"
+	"github.com/skenzeriq/activediq/internal/platform/operation"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
+)
+
+func gateDef(id string, order int, edit func(*definitions.Published)) definitions.Published {
+	p := definitions.Published{ID: id, Version: 1, Definition: definitions.Definition{Order: order,
+		Stages: []definitions.Stage{{Kind: definitions.StageApproval, Quorum: definitions.QuorumAny,
+			Assignees: []definitions.Assignee{{Kind: definitions.AssigneeAccount, ID: "approver"}}}}}}
+	if edit != nil {
+		edit(&p)
+	}
+	return p
+}
+
+func TestGateRoute(t *testing.T) {
+	boom := errors.New("boom")
+	scoped := func(p *definitions.Published) {
+		p.AppliesTo.Scopes = []definitions.Scope{{Kind: definitions.ScopeConnection, Connection: "c"}}
+	}
+	manager := func(p *definitions.Published) {
+		p.Stages[0].Assignees = []definitions.Assignee{{Kind: definitions.AssigneeManagerOfTarget}}
+	}
+	other := func(p *definitions.Published) { p.AppliesTo.Actions = []string{"other.action"} }
+	for name, tc := range map[string]struct {
+		on   bool
+		defs []definitions.Published
+		read error
+		want operation.RouteKind
+		err  error
+	}{
+		"switch off":             {defs: []definitions.Published{gateDef("a", 1, nil)}, want: operation.RouteAllow},
+		"read fails":             {read: boom, err: boom},
+		"no definition":          {on: true, want: operation.RouteAllow},
+		"match":                  {on: true, defs: []definitions.Published{gateDef("a", 1, nil)}, want: operation.RouteHold},
+		"other action":           {on: true, defs: []definitions.Published{gateDef("a", 1, other)}, want: operation.RouteAllow},
+		"unsupported criterion":  {on: true, defs: []definitions.Published{gateDef("a", 1, scoped)}, err: errGateUnsupported},
+		"unsupported assignee":   {on: true, defs: []definitions.Published{gateDef("a", 1, manager)}, err: errGateUnsupported},
+		"unsupported but behind": {on: true, defs: []definitions.Published{gateDef("a", 1, nil), gateDef("b", 2, scoped)}, want: operation.RouteHold},
+		"unsupported in front":   {on: true, defs: []definitions.Published{gateDef("a", 2, nil), gateDef("b", 1, scoped)}, err: errGateUnsupported},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := &Gate{published: func(context.Context, tenant.ID) (bool, []definitions.Published, error) {
+				return tc.on, tc.defs, tc.read
+			}}
+			var tid tenant.ID
+			got, err := g.Route(context.Background(), operation.PlanSummary{Tenant: tid, Operation: "op", Items: 1,
+				Action: operation.Descriptor{ID: "test.action"}})
+			if !errors.Is(err, tc.err) || got.Kind != tc.want {
+				t.Fatalf("Route = %+v, %v; want %q, %v", got, err, tc.want, tc.err)
+			}
+			if got.Kind == operation.RouteHold && got.Ref != requestRef(tid, "op") {
+				t.Fatalf("ref = %q", got.Ref)
+			}
+		})
+	}
+}
+
+func TestRequestRefAndFirstStage(t *testing.T) {
+	var tid tenant.ID
+	if a := requestRef(tid, "op"); a != requestRef(tid, "op") || a == requestRef(tid, "op2") || len(a) != 36 || a[14] != '8' {
+		t.Fatalf("ref = %q", a)
+	}
+	if _, _, _, err := firstStageOf(gateDef("a", 1, nil), "approver"); !errors.Is(err, errGateUnsupported) {
+		t.Fatalf("requester as only assignee: %v", err)
+	}
+	_, who, _, err := firstStageOf(gateDef("a", 1, nil), "requester")
+	if err != nil || len(who) != 1 || who[0] != "approver" {
+		t.Fatalf("assignees = %v, %v", who, err)
+	}
+}
