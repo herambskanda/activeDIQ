@@ -4961,6 +4961,25 @@
         "type": "string",
         "x-activediq-enum": "open"
       },
+      "PublishedWorkflowDefinition": {
+        "properties": {
+          "definitionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "version": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "definitionId",
+          "version"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
       "Rdn": {
         "description": "One relative distinguished name component, unescaped, for breadcrumbs.",
         "properties": {
@@ -9413,11 +9432,68 @@
         "x-activediq-enum": "open",
         "x-activediq-tag": "reports"
       },
+      "RequestAlert": {
+        "description": "The caller's own failed-change alert. It carries a class, times and item counts, never a name or a value. counts is omitted unless the caller may read the whole directory (tenant-wide directory.read), because a count of items the caller may not read is detail.",
+        "properties": {
+          "acknowledged": {
+            "type": "boolean"
+          },
+          "class": {
+            "$ref": "#/components/schemas/RequestAlertClass"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/RequestAlertCounts"
+          },
+          "raisedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "class",
+          "raisedAt",
+          "acknowledged"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestAlertClass": {
+        "enum": [
+          "item_failed",
+          "run_failed",
+          "not_executed",
+          "run_cancelled"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "workflow"
+      },
+      "RequestAlertCounts": {
+        "properties": {
+          "failed": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "failed",
+          "total"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
       "RequestBox": {
         "enum": [
           "to-approve",
           "mine",
-          "all"
+          "all",
+          "attention"
         ],
         "type": "string",
         "x-activediq-tag": "workflow"
@@ -9426,6 +9502,12 @@
         "properties": {
           "all": {
             "description": "Present only for a workflow.admin holder.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "attention": {
+            "description": "Requests with a failed-change alert the caller has not acknowledged.",
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
@@ -9503,6 +9585,9 @@
       "RequestDetail": {
         "description": "The Request page. request is the same row listRequests returns; the rest is what only the page needs.",
         "properties": {
+          "alert": {
+            "$ref": "#/components/schemas/RequestAlert"
+          },
           "blockedCount": {
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -10227,6 +10312,27 @@
         "type": "object",
         "x-activediq-tag": "platform.authn"
       },
+      "SetWorkflowAlertSettingsRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "alertsEnabled": {
+            "type": "boolean"
+          },
+          "emailEnabled": {
+            "type": "boolean"
+          },
+          "notifyAdmins": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "alertsEnabled",
+          "notifyAdmins",
+          "emailEnabled"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
       "SetWorkflowEnabledRequest": {
         "additionalProperties": false,
         "properties": {
@@ -10878,8 +10984,459 @@
         "type": "object",
         "x-activediq-tag": "workflow"
       },
+      "WorkflowAlertSettings": {
+        "properties": {
+          "alertsEnabled": {
+            "type": "boolean"
+          },
+          "emailEnabled": {
+            "type": "boolean"
+          },
+          "lastChange": {
+            "$ref": "#/components/schemas/WorkflowAlertSettingsChange"
+          },
+          "notifyAdmins": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "alertsEnabled",
+          "notifyAdmins",
+          "emailEnabled"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowAlertSettingsChange": {
+        "description": "Who last changed the alert settings and when. Absent while they were never changed.",
+        "properties": {
+          "actorAccountId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "actorDisplayName": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "actorAccountId",
+          "actorDisplayName"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowAppliesTo": {
+        "additionalProperties": false,
+        "description": "An empty or absent criterion means any.",
+        "properties": {
+          "actions": {
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "holdReasons": {
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "minItems": {
+            "maximum": 20000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "origins": {
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "requesterGroups": {
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "requesterRoles": {
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowScope"
+            },
+            "maxItems": 50,
+            "type": "array"
+          }
+        },
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowAssignee": {
+        "additionalProperties": false,
+        "properties": {
+          "connection": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "kind": {
+            "description": "account, role, group, manager_of_target or manager_of_requester.",
+            "maxLength": 32,
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowDefinitionBody": {
+        "additionalProperties": false,
+        "properties": {
+          "appliesTo": {
+            "$ref": "#/components/schemas/WorkflowAppliesTo"
+          },
+          "expireAfterSeconds": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "order": {
+            "maximum": 1000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowStage"
+            },
+            "maxItems": 11,
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "order",
+          "appliesTo",
+          "stages",
+          "expireAfterSeconds"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowDefinitionCreateInput": {
+        "additionalProperties": false,
+        "description": "The input of the Action workflow.definition.create.",
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/WorkflowDefinitionBody"
+          },
+          "definitionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "nextVersion": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "definitionId",
+          "nextVersion",
+          "definition"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowDefinitionDeleteInput": {
+        "additionalProperties": false,
+        "description": "The input of the Action workflow.definition.delete.",
+        "properties": {
+          "definitionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "definitionId",
+          "revision"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowDefinitionDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "definitionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/WorkflowDefinitionDraftState"
+          },
+          "published": {
+            "$ref": "#/components/schemas/WorkflowDefinitionVersionState"
+          }
+        },
+        "required": [
+          "definitionId"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowDefinitionDraftCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/WorkflowDefinitionBody"
+          },
+          "definitionId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "definition"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowDefinitionDraftState": {
+        "additionalProperties": false,
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/WorkflowDefinitionBody"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "definition"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowDefinitionDraftUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/WorkflowDefinitionBody"
+          }
+        },
+        "required": [
+          "definition"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowDefinitionPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowDefinitionSummary"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "nextCursor": {
+            "maxLength": 1024,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowDefinitionPublishInput": {
+        "additionalProperties": false,
+        "description": "The input of the Action workflow.definition.publish.",
+        "properties": {
+          "definitionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "definitionId",
+          "revision"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowDefinitionSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "definitionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "hasDraft": {
+            "type": "boolean"
+          },
+          "latestVersion": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "order": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "publishedVersion": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "definitionId",
+          "name",
+          "order",
+          "hasDraft",
+          "latestVersion"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowDefinitionUpdateInput": {
+        "additionalProperties": false,
+        "description": "The input of the Action workflow.definition.update.",
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/WorkflowDefinitionBody"
+          },
+          "definitionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "definitionId",
+          "revision",
+          "definition"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowDefinitionVersionState": {
+        "additionalProperties": false,
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/WorkflowDefinitionBody"
+          },
+          "releasesHolds": {
+            "type": "boolean"
+          },
+          "version": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "releasesHolds",
+          "definition"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowScope": {
+        "additionalProperties": false,
+        "properties": {
+          "connection": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "kind": {
+            "description": "ou, group or connection.",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "object": {
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "connection"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
       "WorkflowSettings": {
         "properties": {
+          "attention": {
+            "description": "Requests with a failed-change alert the caller has not acknowledged, answered whatever the switch says. A number only.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -10924,6 +11481,42 @@
           "actorAccountId",
           "actorDisplayName",
           "drainedCount"
+        ],
+        "type": "object",
+        "x-activediq-tag": "workflow"
+      },
+      "WorkflowStage": {
+        "additionalProperties": false,
+        "properties": {
+          "assignees": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowAssignee"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "fallback": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowAssignee"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "kind": {
+            "description": "review, approval or execute.",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "quorum": {
+            "description": "any or all.",
+            "maxLength": 32,
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "assignees",
+          "quorum"
         ],
         "type": "object",
         "x-activediq-tag": "workflow"
@@ -25642,9 +26235,74 @@
         "x-permission": "authenticated"
       }
     },
+    "/requests/{requestId}/alert/acknowledge": {
+      "post": {
+        "description": "Marks the caller's own alert of the Request as seen. The account is the session's; no account or alert id is accepted. It changes no other person's alert, the Request or the Operation. A caller who is not a party gets the 404 of a missing id; a party with no alert gets 404. Acknowledging twice is 200 with no write and no second event. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).",
+        "operationId": "acknowledgeRequestAlert",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestAlert"
+                }
+              }
+            },
+            "description": "The caller's alert after the call"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReuse"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Acknowledge your own failed-change alert",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "write"
+        },
+        "x-activediq-parity": [
+          "ADM-123"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      }
+    },
     "/requests/{requestId}/approve": {
       "post": {
-        "description": "Records the caller's approval of the current stage, bound to the plan hash the caller saw (planHash in the body). The handler resolves the caller as a party first (a non-party gets the 404 of a missing id), calls the kernel's side-effect-free approver check for an early refusal, and then reaches the kernel only through the Request entry point, which re-runs the approver rules, the assignee basis and the coverage of the decision set. A party who fails a check gets 403 with errors[].code not_approver, self_approval, step_up_required or assignee_changed; step-up is the authenticator code, never a password. workflow.admin is never a basis to decide. 409 for a concurrent decision and 409 with errors[].code plan_changed when the plan changed since the caller read it (the Request page then reloads the new diff). On the final approval the operation is queued; the answer is the Request as it stands, and its state follows the operation within ten seconds. Idempotency-Key is required. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).",
+        "description": "Records the caller's approval of the current stage, bound to the plan hash the caller saw (planHash in the body). The handler resolves the caller as a party first (a non-party gets the 404 of a missing id), calls the kernel's side-effect-free approver check for an early refusal, and then reaches the kernel only through the Request entry point, which re-runs the approver rules, the assignee basis and the coverage of the decision set. A party who fails a check gets 403 with errors[].code not_approver, self_approval, step_up_required or assignee_changed; step-up is the authenticator code, never a password. workflow.admin is never a basis to decide. 409 for a concurrent decision and 409 with errors[].code plan_changed when the plan changed since the caller read it (the Request page then reloads the new diff). On the final approval the operation is queued; the answer is the Request as it stands, and its state follows the operation within ten seconds. On a review stage the decision is recorded as a pass. The decision is recorded before the operation is released: if the release is refused the answer is that refusal, the Request stays in approval, and the same call retries the release. The release needs operation.approve over every item and counts only approvers whose account is active; with quorum all, every current assignee. 501 for a definition with an execute stage, which cannot be run yet. Idempotency-Key is required. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).",
         "operationId": "approveRequest",
         "parameters": [
           {
@@ -25805,7 +26463,7 @@
     },
     "/requests/{requestId}/reject": {
       "post": {
-        "description": "Rejects the Request at the current stage with a reason of 1 to 1,000 characters, shown to the requester. The operation ends rejected and nothing is applied. Same party guard, kernel checks and refusals as approveRequest (404 for a non-party, 403 not_approver, self_approval, step_up_required or assignee_changed, 409 on a concurrent decision, 409 plan_changed when the hash is stale). Idempotency-Key is required. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).",
+        "description": "Rejects the Request at the current stage with a reason of 1 to 1,000 characters, shown to the requester. The operation ends rejected and nothing is applied. The kernel rejects the operation first and needs operation.approve over every item; no step-up. Same party guard and refusals as approveRequest (404 for a non-party, 403 not_approver, self_approval or assignee_changed, 409 on a concurrent decision or when the caller already decided this stage, 409 plan_changed when the hash is stale). Idempotency-Key is required. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).",
         "operationId": "rejectRequest",
         "parameters": [
           {
@@ -26282,6 +26940,699 @@
         "x-permission": "anonymous"
       }
     },
+    "/workflow/alert-settings": {
+      "get": {
+        "description": "Who is told when an approved change does not fully land. Needs workflow.admin (control-plane). Session principals only. While approval workflows are off: 404 feature_disabled.",
+        "operationId": "getWorkflowAlertSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowAlertSettings"
+                }
+              }
+            },
+            "description": "The settings"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Read the failed-change alert settings",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-123"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "workflow.admin"
+      },
+      "put": {
+        "description": "A direct audited settings write. A change that tells fewer people (alertsEnabled, notifyAdmins or emailEnabled turned off) needs a fresh step-up, else 403 with errors[].code step_up_required and nothing written; a change that tells more needs none. An unchanged value is 200 with no write and no event. A change that tells fewer people also mails the other tenant-owners and workflow.admin holders when mail is configured; emailEnabled does not switch that notice off. Audit: workflow.alert_settings.changed (before and after). Needs workflow.admin (control-plane). Session principals only. While approval workflows are off: 404 feature_disabled.",
+        "operationId": "setWorkflowAlertSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetWorkflowAlertSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowAlertSettings"
+                }
+              }
+            },
+            "description": "The settings after the call"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Change the failed-change alert settings",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 1024
+        },
+        "x-activediq-parity": [
+          "ADM-123"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "workflow.admin"
+      }
+    },
+    "/workflow/definitions": {
+      "get": {
+        "description": "One row per definition, whether it is a draft, published or only archived, by order then id, cursor paging, at most 50 rows a page. While approval workflows are off: 404 feature_disabled. Session principals only.",
+        "operationId": "listWorkflowDefinitions",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PageCursor"
+          },
+          {
+            "$ref": "#/components/parameters/RequestPageLimit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowDefinitionPage"
+                }
+              }
+            },
+            "description": "One page of definitions"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "List workflow definitions",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-116"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "workflow.define"
+      },
+      "post": {
+        "description": "Stores a new draft as the Action workflow.definition.create (permission check, diff, audit workflow.definition.created). With definitionId it starts the draft of the next version of that definition (409 when it already has a draft); published versions never change. A draft may be incomplete; publishing checks it. Needs workflow.define (control-plane). While approval workflows are off: 404 feature_disabled. Session principals only.",
+        "operationId": "createWorkflowDefinitionDraft",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WorkflowIdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "managerApproves": {
+                  "summary": "A manager approves new group members",
+                  "value": {
+                    "definition": {
+                      "appliesTo": {
+                        "actions": [
+                          "ad.group.addMember"
+                        ]
+                      },
+                      "expireAfterSeconds": 1209600,
+                      "name": "Manager approves",
+                      "order": 10,
+                      "stages": [
+                        {
+                          "assignees": [
+                            {
+                              "kind": "manager_of_target"
+                            }
+                          ],
+                          "fallback": [
+                            {
+                              "id": "tenant-owner",
+                              "kind": "role"
+                            }
+                          ],
+                          "kind": "approval",
+                          "quorum": "all"
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowDefinitionDraftCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowDefinitionDetail"
+                }
+              }
+            },
+            "description": "The draft",
+            "headers": {
+              "ETag": {
+                "description": "The revision of the draft, or \"0\" when the definition has none.",
+                "required": true,
+                "schema": {
+                  "maxLength": 32,
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "required": true,
+                "schema": {
+                  "maxLength": 256,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReuse"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Create a workflow definition draft",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 65536
+        },
+        "x-activediq-parity": [
+          "ADM-116"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "workflow.define"
+      }
+    },
+    "/workflow/definitions/{definitionId}": {
+      "get": {
+        "description": "The draft, if any, and the published version, if any. The ETag is the draft revision. While approval workflows are off: 404 feature_disabled. Session principals only.",
+        "operationId": "getWorkflowDefinition",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "definitionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowDefinitionDetail"
+                }
+              }
+            },
+            "description": "The definition",
+            "headers": {
+              "ETag": {
+                "description": "The revision of the draft, or \"0\" when the definition has none.",
+                "required": true,
+                "schema": {
+                  "maxLength": 32,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Read a workflow definition",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-116"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "workflow.define"
+      }
+    },
+    "/workflow/definitions/{definitionId}/draft": {
+      "delete": {
+        "description": "Deletes the draft read at the If-Match revision, as the Action workflow.definition.delete (permission check, diff, audit workflow.definition.deleted). Only a draft can be deleted; published and archived versions stay. Needs workflow.define (control-plane). While approval workflows are off: 404 feature_disabled. Session principals only.",
+        "operationId": "deleteWorkflowDefinitionDraft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "definitionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The ETag of the draft being changed. A stale value answers precondition-failed.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "maxLength": 32,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The draft is deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "428": {
+            "$ref": "#/components/responses/PreconditionRequired"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Delete a workflow definition draft",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "write"
+        },
+        "x-activediq-parity": [
+          "ADM-116"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "workflow.define"
+      },
+      "put": {
+        "description": "Replaces the draft read at the If-Match revision, as the Action workflow.definition.update (permission check, before and after diff, audit workflow.definition.updated). Published versions are not touched. Needs workflow.define (control-plane). While approval workflows are off: 404 feature_disabled. Session principals only.",
+        "operationId": "updateWorkflowDefinitionDraft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "definitionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The ETag of the draft being changed. A stale value answers precondition-failed.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "maxLength": 32,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "managerApproves": {
+                  "summary": "A manager approves new group members",
+                  "value": {
+                    "definition": {
+                      "appliesTo": {
+                        "actions": [
+                          "ad.group.addMember"
+                        ]
+                      },
+                      "expireAfterSeconds": 1209600,
+                      "name": "Manager approves",
+                      "order": 10,
+                      "stages": [
+                        {
+                          "assignees": [
+                            {
+                              "kind": "manager_of_target"
+                            }
+                          ],
+                          "fallback": [
+                            {
+                              "id": "tenant-owner",
+                              "kind": "role"
+                            }
+                          ],
+                          "kind": "approval",
+                          "quorum": "all"
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowDefinitionDraftUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowDefinitionDetail"
+                }
+              }
+            },
+            "description": "The definition after the change",
+            "headers": {
+              "ETag": {
+                "description": "The revision of the draft, or \"0\" when the definition has none.",
+                "required": true,
+                "schema": {
+                  "maxLength": 32,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "428": {
+            "$ref": "#/components/responses/PreconditionRequired"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Replace a workflow definition draft",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 65536
+        },
+        "x-activediq-parity": [
+          "ADM-116"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "workflow.define"
+      }
+    },
+    "/workflow/definitions/{definitionId}/publish": {
+      "post": {
+        "description": "Makes the draft read at the If-Match revision the next version and archives the version it supersedes, as the Action workflow.definition.publish (ADR-0005 rule 10): permission check, step-up, before and after diff, audit workflow.definition.published. Needs workflow.define (control-plane) and a fresh authenticator code (403 with errors[].code step_up_required otherwise). Refused with 400 and one errors[].code per finding, nothing published, when the review finds any refusal, including a final stage whose assignees cannot all hold operation.approve (final_stage_cannot_release_kernel_hold). This version checks only account assignees and the tenant-owner role, counts only tenant owners as holders of operation.approve, and refuses definitions that name actions, scopes, requester roles or groups, or manager assignees. While approval workflows are off: 404 feature_disabled. Session principals only.",
+        "operationId": "publishWorkflowDefinition",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "definitionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The revision of the draft that was reviewed. A stale value answers precondition-failed.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "maxLength": 32,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedWorkflowDefinition"
+                }
+              }
+            },
+            "description": "The published version"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "428": {
+            "$ref": "#/components/responses/PreconditionRequired"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Publish a workflow definition draft",
+        "tags": [
+          "workflow"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 1024
+        },
+        "x-activediq-parity": [
+          "ADM-116"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "workflow.define"
+      }
+    },
     "/workflow/settings": {
       "get": {
         "description": "Returns whether approval workflows are on for the tenant, and the last change (direction, who, when, how many open Requests the change drained). The console reads this for the \"Approval workflows are off\" state of /requests and for the 14-day settings-change banner, because every other workflow operation answers 404 feature_disabled while the switch is off; this and setWorkflowEnabled are the only two that always answer. Session principals only. Needs workflow.admin (control-plane: personal to an account, never carried by a group, token or automation policy).",
@@ -26402,9 +27753,6 @@
           },
           "500": {
             "$ref": "#/components/responses/Internal"
-          },
-          "501": {
-            "$ref": "#/components/responses/NotImplemented"
           }
         },
         "security": [

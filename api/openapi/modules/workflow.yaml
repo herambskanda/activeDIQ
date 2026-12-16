@@ -1195,7 +1195,6 @@ components:
           format: uuid
         version:
           type: integer
-          format: int64
           minimum: 1
           maximum: 9007199254740991
     WorkflowDefinitionPublishInput:
@@ -1209,7 +1208,6 @@ components:
           format: uuid
         revision:
           type: integer
-          format: int64
           minimum: 0
           maximum: 9007199254740991
     WorkflowAssignee:
@@ -1218,8 +1216,9 @@ components:
       additionalProperties: false
       properties:
         kind:
+          description: account, role, group, manager_of_target or manager_of_requester.
           type: string
-          enum: [account, role, group, manager_of_target, manager_of_requester]
+          maxLength: 32
         id:
           type: string
           maxLength: 200
@@ -1232,8 +1231,9 @@ components:
       additionalProperties: false
       properties:
         kind:
+          description: review, approval or execute.
           type: string
-          enum: [review, approval, execute]
+          maxLength: 32
         assignees:
           type: array
           maxItems: 50
@@ -1245,16 +1245,18 @@ components:
           items:
             $ref: modules/workflow.yaml#/components/schemas/WorkflowAssignee
         quorum:
+          description: any or all.
           type: string
-          enum: [any, all]
+          maxLength: 32
     WorkflowScope:
       type: object
       required: [kind, connection]
       additionalProperties: false
       properties:
         kind:
+          description: ou, group or connection.
           type: string
-          enum: [ou, group, connection]
+          maxLength: 32
         connection:
           type: string
           maxLength: 200
@@ -1308,7 +1310,6 @@ components:
             maxLength: 200
         minItems:
           type: integer
-          format: int64
           minimum: 0
           maximum: 20000
     WorkflowDefinitionBody:
@@ -1322,7 +1323,6 @@ components:
           minLength: 1
         order:
           type: integer
-          format: int64
           minimum: 0
           maximum: 1000000
         appliesTo:
@@ -1334,7 +1334,6 @@ components:
             $ref: modules/workflow.yaml#/components/schemas/WorkflowStage
         expireAfterSeconds:
           type: integer
-          format: int64
           minimum: 0
           maximum: 9007199254740991
     WorkflowDefinitionDraftCreate:
@@ -1378,7 +1377,6 @@ components:
           format: uuid
         revision:
           type: integer
-          format: int64
           minimum: 0
           maximum: 9007199254740991
         definition:
@@ -1394,7 +1392,6 @@ components:
           format: uuid
         revision:
           type: integer
-          format: int64
           minimum: 0
           maximum: 9007199254740991
     WorkflowDefinitionDraftState:
@@ -1404,7 +1401,6 @@ components:
       properties:
         revision:
           type: integer
-          format: int64
           minimum: 1
           maximum: 9007199254740991
         definition:
@@ -1416,7 +1412,6 @@ components:
       properties:
         version:
           type: integer
-          format: int64
           minimum: 1
           maximum: 9007199254740991
         releasesHolds:
@@ -1448,19 +1443,16 @@ components:
           maxLength: 200
         order:
           type: integer
-          format: int64
           minimum: 0
           maximum: 9007199254740991
         hasDraft:
           type: boolean
         publishedVersion:
           type: integer
-          format: int64
           minimum: 1
           maximum: 9007199254740991
         latestVersion:
           type: integer
-          format: int64
           minimum: 0
           maximum: 9007199254740991
     WorkflowDefinitionPage:

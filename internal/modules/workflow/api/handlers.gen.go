@@ -12,6 +12,74 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
 )
 
+// AcknowledgeRequestAlertInput is the decoded input of acknowledgeRequestAlert: path, query and header parameters, then the body.
+type AcknowledgeRequestAlertInput struct {
+	RequestID      apitypes.UUID // path "requestId"
+	IdempotencyKey *string       // header "Idempotency-Key"
+}
+
+func (in *AcknowledgeRequestAlertInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+	{
+		vs := []string{r.PathValue("requestId")}
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InPath, jsontext.Pointer("requestId"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			if x, err := apitypes.ParseUUID(s); err != nil {
+				errs.Add(apitypes.InPath, jsontext.Pointer("requestId"), apitypes.CodeType, "expected a valid value")
+			} else {
+				in.RequestID = apitypes.UUID(x)
+			}
+		default:
+			errs.Add(apitypes.InPath, jsontext.Pointer("requestId"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+	{
+		vs := r.Header.Values("Idempotency-Key")
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InHeader, jsontext.Pointer("Idempotency-Key"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			var e string
+			e = string(s)
+			in.IdempotencyKey = &e
+		}
+	}
+}
+
+func (in *AcknowledgeRequestAlertInput) BodyTarget() any { return nil }
+
+func (in *AcknowledgeRequestAlertInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+	if in.IdempotencyKey != nil {
+		apitypes.CheckLen(errs, apitypes.InHeader, jsontext.Pointer("Idempotency-Key"), string((*in.IdempotencyKey)), 8, 128)
+		if !pattern1.MatchString(string((*in.IdempotencyKey))) {
+			errs.Add(apitypes.InHeader, jsontext.Pointer("Idempotency-Key"), apitypes.CodePattern, "value does not match the required pattern")
+		}
+	}
+}
+
+func (in *AcknowledgeRequestAlertInput) DestroySecrets() {}
+
+// AcknowledgeRequestAlertOutput is one of the responses acknowledgeRequestAlert declares. Errors are returned as the error value.
+type AcknowledgeRequestAlertOutput interface {
+	apihost.Response
+	isAcknowledgeRequestAlertOutput()
+}
+
+// AcknowledgeRequestAlert200 is the 200 response.
+type AcknowledgeRequestAlert200 struct {
+	Body RequestAlert
+}
+
+func (AcknowledgeRequestAlert200) StatusCode() int                    { return 200 }
+func (o AcknowledgeRequestAlert200) ResponseBody() any                { return o.Body }
+func (AcknowledgeRequestAlert200) ResponseHeaders() map[string]string { return nil }
+func (AcknowledgeRequestAlert200) isAcknowledgeRequestAlertOutput()   {}
+
 // ApproveRequestInput is the decoded input of approveRequest: path, query and header parameters, then the body.
 type ApproveRequestInput struct {
 	RequestID      apitypes.UUID // path "requestId"
@@ -81,6 +149,134 @@ func (ApproveRequest200) StatusCode() int                    { return 200 }
 func (o ApproveRequest200) ResponseBody() any                { return o.Body }
 func (ApproveRequest200) ResponseHeaders() map[string]string { return nil }
 func (ApproveRequest200) isApproveRequestOutput()            {}
+
+// CreateWorkflowDefinitionDraftInput is the decoded input of createWorkflowDefinitionDraft: path, query and header parameters, then the body.
+type CreateWorkflowDefinitionDraftInput struct {
+	IdempotencyKey string // header "Idempotency-Key"
+	Body           WorkflowDefinitionDraftCreate
+}
+
+func (in *CreateWorkflowDefinitionDraftInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+	{
+		vs := r.Header.Values("Idempotency-Key")
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InHeader, jsontext.Pointer("Idempotency-Key"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			in.IdempotencyKey = string(s)
+		default:
+			errs.Add(apitypes.InHeader, jsontext.Pointer("Idempotency-Key"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+}
+
+func (in *CreateWorkflowDefinitionDraftInput) BodyTarget() any { return &in.Body }
+
+func (in *CreateWorkflowDefinitionDraftInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+	{
+		apitypes.CheckLen(errs, apitypes.InHeader, jsontext.Pointer("Idempotency-Key"), string(in.IdempotencyKey), 8, 128)
+		if !pattern1.MatchString(string(in.IdempotencyKey)) {
+			errs.Add(apitypes.InHeader, jsontext.Pointer("Idempotency-Key"), apitypes.CodePattern, "value does not match the required pattern")
+		}
+	}
+	in.Body.Validate(jsontext.Pointer(""), errs)
+}
+
+func (in *CreateWorkflowDefinitionDraftInput) DestroySecrets() {}
+
+// CreateWorkflowDefinitionDraftOutput is one of the responses createWorkflowDefinitionDraft declares. Errors are returned as the error value.
+type CreateWorkflowDefinitionDraftOutput interface {
+	apihost.Response
+	isCreateWorkflowDefinitionDraftOutput()
+}
+
+// CreateWorkflowDefinitionDraft201 is the 201 response.
+type CreateWorkflowDefinitionDraft201 struct {
+	Body     WorkflowDefinitionDetail
+	ETag     string // header ETag
+	Location string // header Location
+}
+
+func (CreateWorkflowDefinitionDraft201) StatusCode() int     { return 201 }
+func (o CreateWorkflowDefinitionDraft201) ResponseBody() any { return o.Body }
+func (o CreateWorkflowDefinitionDraft201) ResponseHeaders() map[string]string {
+	h := map[string]string{}
+	if o.ETag != "" {
+		h["ETag"] = o.ETag
+	}
+	if o.Location != "" {
+		h["Location"] = o.Location
+	}
+	return h
+}
+func (CreateWorkflowDefinitionDraft201) isCreateWorkflowDefinitionDraftOutput() {}
+
+// DeleteWorkflowDefinitionDraftInput is the decoded input of deleteWorkflowDefinitionDraft: path, query and header parameters, then the body.
+type DeleteWorkflowDefinitionDraftInput struct {
+	DefinitionID apitypes.UUID // path "definitionId"
+	IfMatch      string        // header "If-Match"
+}
+
+func (in *DeleteWorkflowDefinitionDraftInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+	{
+		vs := []string{r.PathValue("definitionId")}
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InPath, jsontext.Pointer("definitionId"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			if x, err := apitypes.ParseUUID(s); err != nil {
+				errs.Add(apitypes.InPath, jsontext.Pointer("definitionId"), apitypes.CodeType, "expected a valid value")
+			} else {
+				in.DefinitionID = apitypes.UUID(x)
+			}
+		default:
+			errs.Add(apitypes.InPath, jsontext.Pointer("definitionId"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+	{
+		vs := r.Header.Values("If-Match")
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InHeader, jsontext.Pointer("If-Match"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			in.IfMatch = string(s)
+		default:
+			errs.Add(apitypes.InHeader, jsontext.Pointer("If-Match"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+}
+
+func (in *DeleteWorkflowDefinitionDraftInput) BodyTarget() any { return nil }
+
+func (in *DeleteWorkflowDefinitionDraftInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+	{
+		apitypes.CheckLen(errs, apitypes.InHeader, jsontext.Pointer("If-Match"), string(in.IfMatch), 1, 32)
+	}
+}
+
+func (in *DeleteWorkflowDefinitionDraftInput) DestroySecrets() {}
+
+// DeleteWorkflowDefinitionDraftOutput is one of the responses deleteWorkflowDefinitionDraft declares. Errors are returned as the error value.
+type DeleteWorkflowDefinitionDraftOutput interface {
+	apihost.Response
+	isDeleteWorkflowDefinitionDraftOutput()
+}
+
+// DeleteWorkflowDefinitionDraft204 is the 204 response.
+type DeleteWorkflowDefinitionDraft204 struct {
+}
+
+func (DeleteWorkflowDefinitionDraft204) StatusCode() int                        { return 204 }
+func (DeleteWorkflowDefinitionDraft204) ResponseBody() any                      { return nil }
+func (DeleteWorkflowDefinitionDraft204) ResponseHeaders() map[string]string     { return nil }
+func (DeleteWorkflowDefinitionDraft204) isDeleteWorkflowDefinitionDraftOutput() {}
 
 // GetRequestInput is the decoded input of getRequest: path, query and header parameters, then the body.
 type GetRequestInput struct {
@@ -162,6 +358,94 @@ func (GetRequestCounts200) StatusCode() int                    { return 200 }
 func (o GetRequestCounts200) ResponseBody() any                { return o.Body }
 func (GetRequestCounts200) ResponseHeaders() map[string]string { return nil }
 func (GetRequestCounts200) isGetRequestCountsOutput()          {}
+
+// GetWorkflowAlertSettingsInput is the decoded input of getWorkflowAlertSettings: path, query and header parameters, then the body.
+type GetWorkflowAlertSettingsInput struct {
+}
+
+func (in *GetWorkflowAlertSettingsInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+}
+
+func (in *GetWorkflowAlertSettingsInput) BodyTarget() any { return nil }
+
+func (in *GetWorkflowAlertSettingsInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+}
+
+func (in *GetWorkflowAlertSettingsInput) DestroySecrets() {}
+
+// GetWorkflowAlertSettingsOutput is one of the responses getWorkflowAlertSettings declares. Errors are returned as the error value.
+type GetWorkflowAlertSettingsOutput interface {
+	apihost.Response
+	isGetWorkflowAlertSettingsOutput()
+}
+
+// GetWorkflowAlertSettings200 is the 200 response.
+type GetWorkflowAlertSettings200 struct {
+	Body WorkflowAlertSettings
+}
+
+func (GetWorkflowAlertSettings200) StatusCode() int                    { return 200 }
+func (o GetWorkflowAlertSettings200) ResponseBody() any                { return o.Body }
+func (GetWorkflowAlertSettings200) ResponseHeaders() map[string]string { return nil }
+func (GetWorkflowAlertSettings200) isGetWorkflowAlertSettingsOutput()  {}
+
+// GetWorkflowDefinitionInput is the decoded input of getWorkflowDefinition: path, query and header parameters, then the body.
+type GetWorkflowDefinitionInput struct {
+	DefinitionID apitypes.UUID // path "definitionId"
+}
+
+func (in *GetWorkflowDefinitionInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+	{
+		vs := []string{r.PathValue("definitionId")}
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InPath, jsontext.Pointer("definitionId"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			if x, err := apitypes.ParseUUID(s); err != nil {
+				errs.Add(apitypes.InPath, jsontext.Pointer("definitionId"), apitypes.CodeType, "expected a valid value")
+			} else {
+				in.DefinitionID = apitypes.UUID(x)
+			}
+		default:
+			errs.Add(apitypes.InPath, jsontext.Pointer("definitionId"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+}
+
+func (in *GetWorkflowDefinitionInput) BodyTarget() any { return nil }
+
+func (in *GetWorkflowDefinitionInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+}
+
+func (in *GetWorkflowDefinitionInput) DestroySecrets() {}
+
+// GetWorkflowDefinitionOutput is one of the responses getWorkflowDefinition declares. Errors are returned as the error value.
+type GetWorkflowDefinitionOutput interface {
+	apihost.Response
+	isGetWorkflowDefinitionOutput()
+}
+
+// GetWorkflowDefinition200 is the 200 response.
+type GetWorkflowDefinition200 struct {
+	Body WorkflowDefinitionDetail
+	ETag string // header ETag
+}
+
+func (GetWorkflowDefinition200) StatusCode() int     { return 200 }
+func (o GetWorkflowDefinition200) ResponseBody() any { return o.Body }
+func (o GetWorkflowDefinition200) ResponseHeaders() map[string]string {
+	h := map[string]string{}
+	if o.ETag != "" {
+		h["ETag"] = o.ETag
+	}
+	return h
+}
+func (GetWorkflowDefinition200) isGetWorkflowDefinitionOutput() {}
 
 // GetWorkflowSettingsInput is the decoded input of getWorkflowSettings: path, query and header parameters, then the body.
 type GetWorkflowSettingsInput struct {
@@ -474,6 +758,139 @@ func (o ListRequests200) ResponseBody() any                { return o.Body }
 func (ListRequests200) ResponseHeaders() map[string]string { return nil }
 func (ListRequests200) isListRequestsOutput()              {}
 
+// ListWorkflowDefinitionsInput is the decoded input of listWorkflowDefinitions: path, query and header parameters, then the body.
+type ListWorkflowDefinitionsInput struct {
+	Cursor *apitypes.Cursor // query "cursor"
+	Limit  *int64           // query "limit"
+}
+
+func (in *ListWorkflowDefinitionsInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+	{
+		vs := r.Query["cursor"]
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InQuery, jsontext.Pointer("cursor"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			var e apitypes.Cursor
+			e = apitypes.Cursor(s)
+			in.Cursor = &e
+		}
+	}
+	{
+		vs := r.Query["limit"]
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InQuery, jsontext.Pointer("limit"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			var e int64
+			if x, err := apitypes.ParseInt(s); err != nil {
+				errs.Add(apitypes.InQuery, jsontext.Pointer("limit"), apitypes.CodeType, "expected a valid value")
+			} else {
+				e = int64(x)
+			}
+			in.Limit = &e
+		}
+	}
+}
+
+func (in *ListWorkflowDefinitionsInput) BodyTarget() any { return nil }
+
+func (in *ListWorkflowDefinitionsInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+	if in.Cursor != nil {
+		apitypes.CheckLen(errs, apitypes.InQuery, jsontext.Pointer("cursor"), string((*in.Cursor)), 1, 1024)
+	}
+	if in.Limit != nil {
+		apitypes.CheckInt(errs, apitypes.InQuery, jsontext.Pointer("limit"), int64((*in.Limit)), 1, 50)
+	}
+}
+
+func (in *ListWorkflowDefinitionsInput) DestroySecrets() {}
+
+// ListWorkflowDefinitionsOutput is one of the responses listWorkflowDefinitions declares. Errors are returned as the error value.
+type ListWorkflowDefinitionsOutput interface {
+	apihost.Response
+	isListWorkflowDefinitionsOutput()
+}
+
+// ListWorkflowDefinitions200 is the 200 response.
+type ListWorkflowDefinitions200 struct {
+	Body WorkflowDefinitionPage
+}
+
+func (ListWorkflowDefinitions200) StatusCode() int                    { return 200 }
+func (o ListWorkflowDefinitions200) ResponseBody() any                { return o.Body }
+func (ListWorkflowDefinitions200) ResponseHeaders() map[string]string { return nil }
+func (ListWorkflowDefinitions200) isListWorkflowDefinitionsOutput()   {}
+
+// PublishWorkflowDefinitionInput is the decoded input of publishWorkflowDefinition: path, query and header parameters, then the body.
+type PublishWorkflowDefinitionInput struct {
+	DefinitionID apitypes.UUID // path "definitionId"
+	IfMatch      string        // header "If-Match"
+}
+
+func (in *PublishWorkflowDefinitionInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+	{
+		vs := []string{r.PathValue("definitionId")}
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InPath, jsontext.Pointer("definitionId"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			if x, err := apitypes.ParseUUID(s); err != nil {
+				errs.Add(apitypes.InPath, jsontext.Pointer("definitionId"), apitypes.CodeType, "expected a valid value")
+			} else {
+				in.DefinitionID = apitypes.UUID(x)
+			}
+		default:
+			errs.Add(apitypes.InPath, jsontext.Pointer("definitionId"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+	{
+		vs := r.Header.Values("If-Match")
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InHeader, jsontext.Pointer("If-Match"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			in.IfMatch = string(s)
+		default:
+			errs.Add(apitypes.InHeader, jsontext.Pointer("If-Match"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+}
+
+func (in *PublishWorkflowDefinitionInput) BodyTarget() any { return nil }
+
+func (in *PublishWorkflowDefinitionInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+	{
+		apitypes.CheckLen(errs, apitypes.InHeader, jsontext.Pointer("If-Match"), string(in.IfMatch), 1, 32)
+	}
+}
+
+func (in *PublishWorkflowDefinitionInput) DestroySecrets() {}
+
+// PublishWorkflowDefinitionOutput is one of the responses publishWorkflowDefinition declares. Errors are returned as the error value.
+type PublishWorkflowDefinitionOutput interface {
+	apihost.Response
+	isPublishWorkflowDefinitionOutput()
+}
+
+// PublishWorkflowDefinition200 is the 200 response.
+type PublishWorkflowDefinition200 struct {
+	Body PublishedWorkflowDefinition
+}
+
+func (PublishWorkflowDefinition200) StatusCode() int                    { return 200 }
+func (o PublishWorkflowDefinition200) ResponseBody() any                { return o.Body }
+func (PublishWorkflowDefinition200) ResponseHeaders() map[string]string { return nil }
+func (PublishWorkflowDefinition200) isPublishWorkflowDefinitionOutput() {}
+
 // RejectRequestInput is the decoded input of rejectRequest: path, query and header parameters, then the body.
 type RejectRequestInput struct {
 	RequestID      apitypes.UUID // path "requestId"
@@ -694,6 +1111,40 @@ func (o RetryRequestFailedItems202) ResponseHeaders() map[string]string {
 }
 func (RetryRequestFailedItems202) isRetryRequestFailedItemsOutput() {}
 
+// SetWorkflowAlertSettingsInput is the decoded input of setWorkflowAlertSettings: path, query and header parameters, then the body.
+type SetWorkflowAlertSettingsInput struct {
+	Body SetWorkflowAlertSettingsRequest
+}
+
+func (in *SetWorkflowAlertSettingsInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+}
+
+func (in *SetWorkflowAlertSettingsInput) BodyTarget() any { return &in.Body }
+
+func (in *SetWorkflowAlertSettingsInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+	in.Body.Validate(jsontext.Pointer(""), errs)
+}
+
+func (in *SetWorkflowAlertSettingsInput) DestroySecrets() {}
+
+// SetWorkflowAlertSettingsOutput is one of the responses setWorkflowAlertSettings declares. Errors are returned as the error value.
+type SetWorkflowAlertSettingsOutput interface {
+	apihost.Response
+	isSetWorkflowAlertSettingsOutput()
+}
+
+// SetWorkflowAlertSettings200 is the 200 response.
+type SetWorkflowAlertSettings200 struct {
+	Body WorkflowAlertSettings
+}
+
+func (SetWorkflowAlertSettings200) StatusCode() int                    { return 200 }
+func (o SetWorkflowAlertSettings200) ResponseBody() any                { return o.Body }
+func (SetWorkflowAlertSettings200) ResponseHeaders() map[string]string { return nil }
+func (SetWorkflowAlertSettings200) isSetWorkflowAlertSettingsOutput()  {}
+
 // SetWorkflowEnabledInput is the decoded input of setWorkflowEnabled: path, query and header parameters, then the body.
 type SetWorkflowEnabledInput struct {
 	Body SetWorkflowEnabledRequest
@@ -727,6 +1178,80 @@ func (SetWorkflowEnabled200) StatusCode() int                    { return 200 }
 func (o SetWorkflowEnabled200) ResponseBody() any                { return o.Body }
 func (SetWorkflowEnabled200) ResponseHeaders() map[string]string { return nil }
 func (SetWorkflowEnabled200) isSetWorkflowEnabledOutput()        {}
+
+// UpdateWorkflowDefinitionDraftInput is the decoded input of updateWorkflowDefinitionDraft: path, query and header parameters, then the body.
+type UpdateWorkflowDefinitionDraftInput struct {
+	DefinitionID apitypes.UUID // path "definitionId"
+	IfMatch      string        // header "If-Match"
+	Body         WorkflowDefinitionDraftUpdate
+}
+
+func (in *UpdateWorkflowDefinitionDraftInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+	{
+		vs := []string{r.PathValue("definitionId")}
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InPath, jsontext.Pointer("definitionId"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			if x, err := apitypes.ParseUUID(s); err != nil {
+				errs.Add(apitypes.InPath, jsontext.Pointer("definitionId"), apitypes.CodeType, "expected a valid value")
+			} else {
+				in.DefinitionID = apitypes.UUID(x)
+			}
+		default:
+			errs.Add(apitypes.InPath, jsontext.Pointer("definitionId"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+	{
+		vs := r.Header.Values("If-Match")
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InHeader, jsontext.Pointer("If-Match"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			in.IfMatch = string(s)
+		default:
+			errs.Add(apitypes.InHeader, jsontext.Pointer("If-Match"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+}
+
+func (in *UpdateWorkflowDefinitionDraftInput) BodyTarget() any { return &in.Body }
+
+func (in *UpdateWorkflowDefinitionDraftInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+	{
+		apitypes.CheckLen(errs, apitypes.InHeader, jsontext.Pointer("If-Match"), string(in.IfMatch), 1, 32)
+	}
+	in.Body.Validate(jsontext.Pointer(""), errs)
+}
+
+func (in *UpdateWorkflowDefinitionDraftInput) DestroySecrets() {}
+
+// UpdateWorkflowDefinitionDraftOutput is one of the responses updateWorkflowDefinitionDraft declares. Errors are returned as the error value.
+type UpdateWorkflowDefinitionDraftOutput interface {
+	apihost.Response
+	isUpdateWorkflowDefinitionDraftOutput()
+}
+
+// UpdateWorkflowDefinitionDraft200 is the 200 response.
+type UpdateWorkflowDefinitionDraft200 struct {
+	Body WorkflowDefinitionDetail
+	ETag string // header ETag
+}
+
+func (UpdateWorkflowDefinitionDraft200) StatusCode() int     { return 200 }
+func (o UpdateWorkflowDefinitionDraft200) ResponseBody() any { return o.Body }
+func (o UpdateWorkflowDefinitionDraft200) ResponseHeaders() map[string]string {
+	h := map[string]string{}
+	if o.ETag != "" {
+		h["ETag"] = o.ETag
+	}
+	return h
+}
+func (UpdateWorkflowDefinitionDraft200) isUpdateWorkflowDefinitionDraftOutput() {}
 
 // WithdrawRequestInput is the decoded input of withdrawRequest: path, query and header parameters, then the body.
 type WithdrawRequestInput struct {
@@ -803,16 +1328,25 @@ func (WithdrawRequest200) isWithdrawRequestOutput()           {}
 // Handlers is the tag's handler interface: one method per operation. A handler never sees
 // *http.Request, http.ResponseWriter or the raw body (ADR-0004 rule 5).
 type Handlers interface {
+	AcknowledgeRequestAlert(ctx context.Context, in AcknowledgeRequestAlertInput) (AcknowledgeRequestAlertOutput, error)
 	ApproveRequest(ctx context.Context, in ApproveRequestInput) (ApproveRequestOutput, error)
+	CreateWorkflowDefinitionDraft(ctx context.Context, in CreateWorkflowDefinitionDraftInput) (CreateWorkflowDefinitionDraftOutput, error)
+	DeleteWorkflowDefinitionDraft(ctx context.Context, in DeleteWorkflowDefinitionDraftInput) (DeleteWorkflowDefinitionDraftOutput, error)
 	GetRequest(ctx context.Context, in GetRequestInput) (GetRequestOutput, error)
 	GetRequestCounts(ctx context.Context, in GetRequestCountsInput) (GetRequestCountsOutput, error)
+	GetWorkflowAlertSettings(ctx context.Context, in GetWorkflowAlertSettingsInput) (GetWorkflowAlertSettingsOutput, error)
+	GetWorkflowDefinition(ctx context.Context, in GetWorkflowDefinitionInput) (GetWorkflowDefinitionOutput, error)
 	GetWorkflowSettings(ctx context.Context, in GetWorkflowSettingsInput) (GetWorkflowSettingsOutput, error)
 	ListRequestItems(ctx context.Context, in ListRequestItemsInput) (ListRequestItemsOutput, error)
 	ListRequests(ctx context.Context, in ListRequestsInput) (ListRequestsOutput, error)
+	ListWorkflowDefinitions(ctx context.Context, in ListWorkflowDefinitionsInput) (ListWorkflowDefinitionsOutput, error)
+	PublishWorkflowDefinition(ctx context.Context, in PublishWorkflowDefinitionInput) (PublishWorkflowDefinitionOutput, error)
 	RejectRequest(ctx context.Context, in RejectRequestInput) (RejectRequestOutput, error)
 	ResubmitRequest(ctx context.Context, in ResubmitRequestInput) (ResubmitRequestOutput, error)
 	RetryRequestFailedItems(ctx context.Context, in RetryRequestFailedItemsInput) (RetryRequestFailedItemsOutput, error)
+	SetWorkflowAlertSettings(ctx context.Context, in SetWorkflowAlertSettingsInput) (SetWorkflowAlertSettingsOutput, error)
 	SetWorkflowEnabled(ctx context.Context, in SetWorkflowEnabledInput) (SetWorkflowEnabledOutput, error)
+	UpdateWorkflowDefinitionDraft(ctx context.Context, in UpdateWorkflowDefinitionDraftInput) (UpdateWorkflowDefinitionDraftOutput, error)
 	WithdrawRequest(ctx context.Context, in WithdrawRequestInput) (WithdrawRequestOutput, error)
 }
 
@@ -820,6 +1354,23 @@ type Handlers interface {
 // route constructors.
 func Bind(h Handlers) apihost.TagHandlers {
 	return apihost.NewTagHandlers("workflow",
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "acknowledgeRequestAlert", Tag: "workflow", Method: "POST", Path: "/requests/{requestId}/alert/acknowledge",
+			Permission: "authenticated", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "write", MaxBody: 0, Body: apihost.BodyNone, MediaType: "", Secret: false,
+			Headers: []string{"Idempotency-Key"},
+		},
+			func() apihost.Input { return new(AcknowledgeRequestAlertInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.AcknowledgeRequestAlert(ctx, *in.(*AcknowledgeRequestAlertInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("AcknowledgeRequestAlert returned no output and no error")
+				}
+				return out, nil
+			}),
 		apihost.NewRoute(apihost.RouteMeta{
 			OperationID: "approveRequest", Tag: "workflow", Method: "POST", Path: "/requests/{requestId}/approve",
 			Permission: "authenticated", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
@@ -834,6 +1385,40 @@ func Bind(h Handlers) apihost.TagHandlers {
 				}
 				if out == nil {
 					return nil, fmt.Errorf("ApproveRequest returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "createWorkflowDefinitionDraft", Tag: "workflow", Method: "POST", Path: "/workflow/definitions",
+			Permission: "workflow.define", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "write", MaxBody: 65536, Body: apihost.BodyJSON, MediaType: "application/json", Secret: false,
+			Headers: []string{"Idempotency-Key"},
+		},
+			func() apihost.Input { return new(CreateWorkflowDefinitionDraftInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.CreateWorkflowDefinitionDraft(ctx, *in.(*CreateWorkflowDefinitionDraftInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("CreateWorkflowDefinitionDraft returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "deleteWorkflowDefinitionDraft", Tag: "workflow", Method: "DELETE", Path: "/workflow/definitions/{definitionId}/draft",
+			Permission: "workflow.define", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "write", MaxBody: 0, Body: apihost.BodyNone, MediaType: "", Secret: false,
+			Headers: []string{"If-Match"},
+		},
+			func() apihost.Input { return new(DeleteWorkflowDefinitionDraftInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.DeleteWorkflowDefinitionDraft(ctx, *in.(*DeleteWorkflowDefinitionDraftInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("DeleteWorkflowDefinitionDraft returned no output and no error")
 				}
 				return out, nil
 			}),
@@ -866,6 +1451,38 @@ func Bind(h Handlers) apihost.TagHandlers {
 				}
 				if out == nil {
 					return nil, fmt.Errorf("GetRequestCounts returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "getWorkflowAlertSettings", Tag: "workflow", Method: "GET", Path: "/workflow/alert-settings",
+			Permission: "workflow.admin", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "read", MaxBody: 0, Body: apihost.BodyNone, MediaType: "", Secret: false,
+		},
+			func() apihost.Input { return new(GetWorkflowAlertSettingsInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.GetWorkflowAlertSettings(ctx, *in.(*GetWorkflowAlertSettingsInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("GetWorkflowAlertSettings returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "getWorkflowDefinition", Tag: "workflow", Method: "GET", Path: "/workflow/definitions/{definitionId}",
+			Permission: "workflow.define", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "read", MaxBody: 0, Body: apihost.BodyNone, MediaType: "", Secret: false,
+		},
+			func() apihost.Input { return new(GetWorkflowDefinitionInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.GetWorkflowDefinition(ctx, *in.(*GetWorkflowDefinitionInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("GetWorkflowDefinition returned no output and no error")
 				}
 				return out, nil
 			}),
@@ -914,6 +1531,39 @@ func Bind(h Handlers) apihost.TagHandlers {
 				}
 				if out == nil {
 					return nil, fmt.Errorf("ListRequests returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "listWorkflowDefinitions", Tag: "workflow", Method: "GET", Path: "/workflow/definitions",
+			Permission: "workflow.define", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "read", MaxBody: 0, Body: apihost.BodyNone, MediaType: "", Secret: false,
+		},
+			func() apihost.Input { return new(ListWorkflowDefinitionsInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.ListWorkflowDefinitions(ctx, *in.(*ListWorkflowDefinitionsInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("ListWorkflowDefinitions returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "publishWorkflowDefinition", Tag: "workflow", Method: "POST", Path: "/workflow/definitions/{definitionId}/publish",
+			Permission: "workflow.define", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "write", MaxBody: 0, Body: apihost.BodyNone, MediaType: "", Secret: false,
+			Headers: []string{"If-Match"},
+		},
+			func() apihost.Input { return new(PublishWorkflowDefinitionInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.PublishWorkflowDefinition(ctx, *in.(*PublishWorkflowDefinitionInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("PublishWorkflowDefinition returned no output and no error")
 				}
 				return out, nil
 			}),
@@ -969,6 +1619,22 @@ func Bind(h Handlers) apihost.TagHandlers {
 				return out, nil
 			}),
 		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "setWorkflowAlertSettings", Tag: "workflow", Method: "PUT", Path: "/workflow/alert-settings",
+			Permission: "workflow.admin", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "write", MaxBody: 1024, Body: apihost.BodyJSON, MediaType: "application/json", Secret: false,
+		},
+			func() apihost.Input { return new(SetWorkflowAlertSettingsInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.SetWorkflowAlertSettings(ctx, *in.(*SetWorkflowAlertSettingsInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("SetWorkflowAlertSettings returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
 			OperationID: "setWorkflowEnabled", Tag: "workflow", Method: "PUT", Path: "/workflow/settings",
 			Permission: "workflow.admin", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
 			Class: "write", MaxBody: 1024, Body: apihost.BodyJSON, MediaType: "application/json", Secret: false,
@@ -981,6 +1647,23 @@ func Bind(h Handlers) apihost.TagHandlers {
 				}
 				if out == nil {
 					return nil, fmt.Errorf("SetWorkflowEnabled returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "updateWorkflowDefinitionDraft", Tag: "workflow", Method: "PUT", Path: "/workflow/definitions/{definitionId}/draft",
+			Permission: "workflow.define", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "write", MaxBody: 65536, Body: apihost.BodyJSON, MediaType: "application/json", Secret: false,
+			Headers: []string{"If-Match"},
+		},
+			func() apihost.Input { return new(UpdateWorkflowDefinitionDraftInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.UpdateWorkflowDefinitionDraft(ctx, *in.(*UpdateWorkflowDefinitionDraftInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("UpdateWorkflowDefinitionDraft returned no output and no error")
 				}
 				return out, nil
 			}),

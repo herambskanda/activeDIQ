@@ -3268,6 +3268,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/requests/{requestId}/alert/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acknowledge your own failed-change alert
+         * @description Marks the caller's own alert of the Request as seen. The account is the session's; no account or alert id is accepted. It changes no other person's alert, the Request or the Operation. A caller who is not a party gets the 404 of a missing id; a party with no alert gets 404. Acknowledging twice is 200 with no write and no second event. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
+         */
+        post: operations["acknowledgeRequestAlert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/requests/{requestId}/approve": {
         parameters: {
             query?: never;
@@ -3279,7 +3299,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a Request
-         * @description Records the caller's approval of the current stage, bound to the plan hash the caller saw (planHash in the body). The handler resolves the caller as a party first (a non-party gets the 404 of a missing id), calls the kernel's side-effect-free approver check for an early refusal, and then reaches the kernel only through the Request entry point, which re-runs the approver rules, the assignee basis and the coverage of the decision set. A party who fails a check gets 403 with errors[].code not_approver, self_approval, step_up_required or assignee_changed; step-up is the authenticator code, never a password. workflow.admin is never a basis to decide. 409 for a concurrent decision and 409 with errors[].code plan_changed when the plan changed since the caller read it (the Request page then reloads the new diff). On the final approval the operation is queued; the answer is the Request as it stands, and its state follows the operation within ten seconds. Idempotency-Key is required. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
+         * @description Records the caller's approval of the current stage, bound to the plan hash the caller saw (planHash in the body). The handler resolves the caller as a party first (a non-party gets the 404 of a missing id), calls the kernel's side-effect-free approver check for an early refusal, and then reaches the kernel only through the Request entry point, which re-runs the approver rules, the assignee basis and the coverage of the decision set. A party who fails a check gets 403 with errors[].code not_approver, self_approval, step_up_required or assignee_changed; step-up is the authenticator code, never a password. workflow.admin is never a basis to decide. 409 for a concurrent decision and 409 with errors[].code plan_changed when the plan changed since the caller read it (the Request page then reloads the new diff). On the final approval the operation is queued; the answer is the Request as it stands, and its state follows the operation within ten seconds. On a review stage the decision is recorded as a pass. The decision is recorded before the operation is released: if the release is refused the answer is that refusal, the Request stays in approval, and the same call retries the release. The release needs operation.approve over every item and counts only approvers whose account is active; with quorum all, every current assignee. 501 for a definition with an execute stage, which cannot be run yet. Idempotency-Key is required. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
          */
         post: operations["approveRequest"];
         delete?: never;
@@ -3319,7 +3339,7 @@ export interface paths {
         put?: never;
         /**
          * Reject a Request
-         * @description Rejects the Request at the current stage with a reason of 1 to 1,000 characters, shown to the requester. The operation ends rejected and nothing is applied. Same party guard, kernel checks and refusals as approveRequest (404 for a non-party, 403 not_approver, self_approval, step_up_required or assignee_changed, 409 on a concurrent decision, 409 plan_changed when the hash is stale). Idempotency-Key is required. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
+         * @description Rejects the Request at the current stage with a reason of 1 to 1,000 characters, shown to the requester. The operation ends rejected and nothing is applied. The kernel rejects the operation first and needs operation.approve over every item; no step-up. Same party guard and refusals as approveRequest (404 for a non-party, 403 not_approver, self_approval or assignee_changed, 409 on a concurrent decision or when the caller already decided this stage, 409 plan_changed when the hash is stale). Idempotency-Key is required. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
          */
         post: operations["rejectRequest"];
         delete?: never;
@@ -3462,6 +3482,118 @@ export interface paths {
          * @description The first-run setup gate (TM-TB16-T7). A fresh install writes a one-time setup secret where only the installing administrator can read it (`activediq-server setup show`). Presenting it here claims setup: in one step the secret is consumed and the first tenant-owner account is created and granted the tenant-owner role (a failure creating the owner leaves the secret unconsumed). The secret never works again. The new account has no credential yet and cannot sign in until one is enrolled. Success answers 204 and no body. A second claim is refused like any other failure. Every failure has one shape, 401 /problems/setup-refused: wrong secret, expired secret, already-used secret, and an install that is not in first-run state are indistinguishable. The source-IP limiter may answer 429. No default account exists before or after.
          */
         post: operations["claimFirstRunSetup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflow/alert-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the failed-change alert settings
+         * @description Who is told when an approved change does not fully land. Needs workflow.admin (control-plane). Session principals only. While approval workflows are off: 404 feature_disabled.
+         */
+        get: operations["getWorkflowAlertSettings"];
+        /**
+         * Change the failed-change alert settings
+         * @description A direct audited settings write. A change that tells fewer people (alertsEnabled, notifyAdmins or emailEnabled turned off) needs a fresh step-up, else 403 with errors[].code step_up_required and nothing written; a change that tells more needs none. An unchanged value is 200 with no write and no event. A change that tells fewer people also mails the other tenant-owners and workflow.admin holders when mail is configured; emailEnabled does not switch that notice off. Audit: workflow.alert_settings.changed (before and after). Needs workflow.admin (control-plane). Session principals only. While approval workflows are off: 404 feature_disabled.
+         */
+        put: operations["setWorkflowAlertSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflow/definitions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List workflow definitions
+         * @description One row per definition, whether it is a draft, published or only archived, by order then id, cursor paging, at most 50 rows a page. While approval workflows are off: 404 feature_disabled. Session principals only.
+         */
+        get: operations["listWorkflowDefinitions"];
+        put?: never;
+        /**
+         * Create a workflow definition draft
+         * @description Stores a new draft as the Action workflow.definition.create (permission check, diff, audit workflow.definition.created). With definitionId it starts the draft of the next version of that definition (409 when it already has a draft); published versions never change. A draft may be incomplete; publishing checks it. Needs workflow.define (control-plane). While approval workflows are off: 404 feature_disabled. Session principals only.
+         */
+        post: operations["createWorkflowDefinitionDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflow/definitions/{definitionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a workflow definition
+         * @description The draft, if any, and the published version, if any. The ETag is the draft revision. While approval workflows are off: 404 feature_disabled. Session principals only.
+         */
+        get: operations["getWorkflowDefinition"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflow/definitions/{definitionId}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace a workflow definition draft
+         * @description Replaces the draft read at the If-Match revision, as the Action workflow.definition.update (permission check, before and after diff, audit workflow.definition.updated). Published versions are not touched. Needs workflow.define (control-plane). While approval workflows are off: 404 feature_disabled. Session principals only.
+         */
+        put: operations["updateWorkflowDefinitionDraft"];
+        post?: never;
+        /**
+         * Delete a workflow definition draft
+         * @description Deletes the draft read at the If-Match revision, as the Action workflow.definition.delete (permission check, diff, audit workflow.definition.deleted). Only a draft can be deleted; published and archived versions stay. Needs workflow.define (control-plane). While approval workflows are off: 404 feature_disabled. Session principals only.
+         */
+        delete: operations["deleteWorkflowDefinitionDraft"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflow/definitions/{definitionId}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish a workflow definition draft
+         * @description Makes the draft read at the If-Match revision the next version and archives the version it supersedes, as the Action workflow.definition.publish (ADR-0005 rule 10): permission check, step-up, before and after diff, audit workflow.definition.published. Needs workflow.define (control-plane) and a fresh authenticator code (403 with errors[].code step_up_required otherwise). Refused with 400 and one errors[].code per finding, nothing published, when the review finds any refusal, including a final stage whose assignees cannot all hold operation.approve (final_stage_cannot_release_kernel_hold). This version checks only account assignees and the tenant-owner role, counts only tenant owners as holders of operation.approve, and refuses definitions that name actions, scopes, requester roles or groups, or manager assignees. While approval workflows are off: 404 feature_disabled. Session principals only.
+         */
+        post: operations["publishWorkflowDefinition"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4682,6 +4814,11 @@ export interface components {
          * @enum {string}
          */
         ProblemErrorIn: "body" | "path" | "query" | "header" | (string & {});
+        PublishedWorkflowDefinition: {
+            /** Format: uuid */
+            definitionId: string;
+            version: number;
+        };
         /** @description One relative distinguished name component, unescaped, for breadcrumbs. */
         Rdn: {
             type: string;
@@ -5960,11 +6097,27 @@ export interface components {
         };
         /** @enum {string} */
         ReportWidgetView: "count" | "table" | "trend" | (string & {});
+        /** @description The caller's own failed-change alert. It carries a class, times and item counts, never a name or a value. counts is omitted unless the caller may read the whole directory (tenant-wide directory.read), because a count of items the caller may not read is detail. */
+        RequestAlert: {
+            acknowledged: boolean;
+            class: components["schemas"]["RequestAlertClass"];
+            counts?: components["schemas"]["RequestAlertCounts"];
+            /** Format: date-time */
+            raisedAt: string;
+        };
         /** @enum {string} */
-        RequestBox: "to-approve" | "mine" | "all";
+        RequestAlertClass: "item_failed" | "run_failed" | "not_executed" | "run_cancelled" | (string & {});
+        RequestAlertCounts: {
+            failed: number;
+            total: number;
+        };
+        /** @enum {string} */
+        RequestBox: "to-approve" | "mine" | "all" | "attention";
         RequestCounts: {
             /** @description Present only for a workflow.admin holder. */
             all?: number;
+            /** @description Requests with a failed-change alert the caller has not acknowledged. */
+            attention?: number;
             mine: number;
             toApprove: number;
         };
@@ -5983,6 +6136,7 @@ export interface components {
         RequestDecisionKind: "approve" | "reject" | "pass" | (string & {});
         /** @description The Request page. request is the same row listRequests returns; the rest is what only the page needs. */
         RequestDetail: {
+            alert?: components["schemas"]["RequestAlert"];
             blockedCount: number;
             decisions: components["schemas"]["RequestDecision"][];
             definitionName: string | null;
@@ -6192,6 +6346,11 @@ export interface components {
             displayName: string;
             email: string;
         };
+        SetWorkflowAlertSettingsRequest: {
+            alertsEnabled: boolean;
+            emailEnabled: boolean;
+            notifyAdmins: boolean;
+        };
         SetWorkflowEnabledRequest: {
             enabled: boolean;
         };
@@ -6393,7 +6552,114 @@ export interface components {
             /** @description Shown to the requester when a tenant-owner or workflow.admin holder withdraws someone else's Request. */
             reason?: string;
         };
+        WorkflowAlertSettings: {
+            alertsEnabled: boolean;
+            emailEnabled: boolean;
+            lastChange?: components["schemas"]["WorkflowAlertSettingsChange"];
+            notifyAdmins: boolean;
+        };
+        /** @description Who last changed the alert settings and when. Absent while they were never changed. */
+        WorkflowAlertSettingsChange: {
+            /** Format: uuid */
+            actorAccountId: string;
+            actorDisplayName: string;
+            /** Format: date-time */
+            at: string;
+        };
+        /** @description An empty or absent criterion means any. */
+        WorkflowAppliesTo: {
+            actions?: string[];
+            holdReasons?: string[];
+            minItems?: number;
+            origins?: string[];
+            requesterGroups?: string[];
+            requesterRoles?: string[];
+            scopes?: components["schemas"]["WorkflowScope"][];
+        };
+        WorkflowAssignee: {
+            connection?: string;
+            id?: string;
+            /** @description account, role, group, manager_of_target or manager_of_requester. */
+            kind: string;
+        };
+        WorkflowDefinitionBody: {
+            appliesTo: components["schemas"]["WorkflowAppliesTo"];
+            expireAfterSeconds: number;
+            name: string;
+            order: number;
+            stages: components["schemas"]["WorkflowStage"][];
+        };
+        /** @description The input of the Action workflow.definition.create. */
+        WorkflowDefinitionCreateInput: {
+            definition: components["schemas"]["WorkflowDefinitionBody"];
+            /** Format: uuid */
+            definitionId: string;
+            nextVersion: boolean;
+        };
+        /** @description The input of the Action workflow.definition.delete. */
+        WorkflowDefinitionDeleteInput: {
+            /** Format: uuid */
+            definitionId: string;
+            revision: number;
+        };
+        WorkflowDefinitionDetail: {
+            /** Format: uuid */
+            definitionId: string;
+            draft?: components["schemas"]["WorkflowDefinitionDraftState"];
+            published?: components["schemas"]["WorkflowDefinitionVersionState"];
+        };
+        WorkflowDefinitionDraftCreate: {
+            definition: components["schemas"]["WorkflowDefinitionBody"];
+            /** Format: uuid */
+            definitionId?: string;
+        };
+        WorkflowDefinitionDraftState: {
+            definition: components["schemas"]["WorkflowDefinitionBody"];
+            revision: number;
+        };
+        WorkflowDefinitionDraftUpdate: {
+            definition: components["schemas"]["WorkflowDefinitionBody"];
+        };
+        WorkflowDefinitionPage: {
+            items: components["schemas"]["WorkflowDefinitionSummary"][];
+            nextCursor: string | null;
+        };
+        /** @description The input of the Action workflow.definition.publish. */
+        WorkflowDefinitionPublishInput: {
+            /** Format: uuid */
+            definitionId: string;
+            revision: number;
+        };
+        WorkflowDefinitionSummary: {
+            /** Format: uuid */
+            definitionId: string;
+            hasDraft: boolean;
+            latestVersion: number;
+            name: string;
+            order: number;
+            publishedVersion?: number;
+        };
+        /** @description The input of the Action workflow.definition.update. */
+        WorkflowDefinitionUpdateInput: {
+            definition: components["schemas"]["WorkflowDefinitionBody"];
+            /** Format: uuid */
+            definitionId: string;
+            revision: number;
+        };
+        WorkflowDefinitionVersionState: {
+            definition: components["schemas"]["WorkflowDefinitionBody"];
+            releasesHolds: boolean;
+            version: number;
+        };
+        WorkflowScope: {
+            connection: string;
+            /** @description ou, group or connection. */
+            kind: string;
+            object?: string;
+        };
         WorkflowSettings: {
+            /** @description Requests with a failed-change alert the caller has not acknowledged, answered whatever the switch says. A number only. */
+            attention?: number;
             enabled: boolean;
             lastChange?: components["schemas"]["WorkflowSettingsChange"];
         };
@@ -6407,6 +6673,14 @@ export interface components {
             direction: components["schemas"]["WorkflowSwitchDirection"];
             /** @description How many open Requests the change expired (0 when switching on). */
             drainedCount: number;
+        };
+        WorkflowStage: {
+            assignees: components["schemas"]["WorkflowAssignee"][];
+            fallback?: components["schemas"]["WorkflowAssignee"][];
+            /** @description review, approval or execute. */
+            kind: string;
+            /** @description any or all. */
+            quorum: string;
         };
         /** @enum {string} */
         WorkflowSwitchDirection: "on" | "off" | (string & {});
@@ -14432,6 +14706,39 @@ export interface operations {
             500: components["responses"]["Internal"];
         };
     };
+    acknowledgeRequestAlert: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a mutating bulk call safe to retry. The same key with a different body is refused. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The Request. A caller who is not a party gets the same 404 as for an id that does not exist. */
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's alert after the call */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestAlert"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["IdempotencyKeyReuse"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
     approveRequest: {
         parameters: {
             query?: never;
@@ -14503,56 +14810,6 @@ export interface operations {
             };
             400: components["responses"]["Validation"];
             401: components["responses"]["Unauthenticated"];
-            404: components["responses"]["NotFound"];
-            429: components["responses"]["RateLimited"];
-            500: components["responses"]["Internal"];
-        };
-    };
-    listSecurityAlerts: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The unacknowledged alerts */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SecurityAlertList"];
-                };
-            };
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
-            429: components["responses"]["RateLimited"];
-            500: components["responses"]["Internal"];
-        };
-    };
-    acknowledgeSecurityAlert: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The alert. */
-                alertId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The alert is acknowledged for the caller */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
@@ -14738,6 +14995,56 @@ export interface operations {
             500: components["responses"]["Internal"];
         };
     };
+    listSecurityAlerts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The unacknowledged alerts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityAlertList"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    acknowledgeSecurityAlert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The alert. */
+                alertId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alert is acknowledged for the caller */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
     claimFirstRunSetup: {
         parameters: {
             query?: never;
@@ -14762,6 +15069,271 @@ export interface operations {
             401: components["responses"]["SetupRefused"];
             413: components["responses"]["PayloadTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    getWorkflowAlertSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowAlertSettings"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    setWorkflowAlertSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetWorkflowAlertSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description The settings after the call */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowAlertSettings"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    listWorkflowDefinitions: {
+        parameters: {
+            query?: {
+                /** @description The nextCursor of the previous page. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description The page size. Default 50, at most 50. */
+                limit?: components["parameters"]["RequestPageLimit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of definitions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDefinitionPage"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    createWorkflowDefinitionDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Makes a retry safe. Honoured for 24 hours per principal and operation; the same key with a different body is refused 422. */
+                "Idempotency-Key": components["parameters"]["WorkflowIdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowDefinitionDraftCreate"];
+            };
+        };
+        responses: {
+            /** @description The draft */
+            201: {
+                headers: {
+                    /** @description The revision of the draft, or "0" when the definition has none. */
+                    ETag: string;
+                    Location: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDefinitionDetail"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["IdempotencyKeyReuse"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    getWorkflowDefinition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                definitionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The definition */
+            200: {
+                headers: {
+                    /** @description The revision of the draft, or "0" when the definition has none. */
+                    ETag: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDefinitionDetail"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    updateWorkflowDefinitionDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The ETag of the draft being changed. A stale value answers precondition-failed. */
+                "If-Match": string;
+            };
+            path: {
+                definitionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowDefinitionDraftUpdate"];
+            };
+        };
+        responses: {
+            /** @description The definition after the change */
+            200: {
+                headers: {
+                    /** @description The revision of the draft, or "0" when the definition has none. */
+                    ETag: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDefinitionDetail"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            428: components["responses"]["PreconditionRequired"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    deleteWorkflowDefinitionDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The ETag of the draft being changed. A stale value answers precondition-failed. */
+                "If-Match": string;
+            };
+            path: {
+                definitionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The draft is deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            428: components["responses"]["PreconditionRequired"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    publishWorkflowDefinition: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The revision of the draft that was reviewed. A stale value answers precondition-failed. */
+                "If-Match": string;
+            };
+            path: {
+                definitionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The published version */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishedWorkflowDefinition"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            413: components["responses"]["PayloadTooLarge"];
+            428: components["responses"]["PreconditionRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
         };
@@ -14819,7 +15391,6 @@ export interface operations {
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
-            501: components["responses"]["NotImplemented"];
         };
     };
 }

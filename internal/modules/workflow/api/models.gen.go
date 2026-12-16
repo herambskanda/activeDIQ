@@ -251,6 +251,87 @@ func (v *PlanCount) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 	}
 }
 
+// PublishedWorkflowDefinition is the PublishedWorkflowDefinition schema.
+type PublishedWorkflowDefinition struct {
+	DefinitionID apitypes.UUID `json:"definitionId"`
+	Version      int64         `json:"version"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *PublishedWorkflowDefinition) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = PublishedWorkflowDefinition{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "definitionId":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.DefinitionID); err != nil {
+				return err
+			}
+		case "version":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Version); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *PublishedWorkflowDefinition) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// definitionId
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "definitionId")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "definitionId")
+		}
+	}
+	// version
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "version")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "version")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("version"), int64(v.Version), 1, 9007199254740991)
+	}
+}
+
 // RejectRequestBody is the RejectRequestBody schema.
 type RejectRequestBody struct {
 	PlanHash string `json:"planHash"`
@@ -336,6 +417,230 @@ func (v *RejectRequestBody) Validate(at jsontext.Pointer, errs *apitypes.Errors)
 	}
 }
 
+// RequestAlert: The caller's own failed-change alert. It carries a class, times and item counts, never a name or a value. counts is omitted unless the caller may read the whole directory (tenant-wide directory.read), because a count of items the caller may not read is detail.
+type RequestAlert struct {
+	Acknowledged bool                `json:"acknowledged"`
+	Class        RequestAlertClass   `json:"class"`
+	Counts       *RequestAlertCounts `json:"counts,omitzero"`
+	RaisedAt     apitypes.Timestamp  `json:"raisedAt"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *RequestAlert) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = RequestAlert{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "acknowledged":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Acknowledged); err != nil {
+				return err
+			}
+		case "class":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Class); err != nil {
+				return err
+			}
+		case "counts":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Counts); err != nil {
+				return err
+			}
+		case "raisedAt":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.RaisedAt); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *RequestAlert) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// acknowledged
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "acknowledged")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "acknowledged")
+		}
+	}
+	// class
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "class")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "class")
+		}
+	}
+	// counts
+	if v.p.Decoded() && v.p.IsNull(2) {
+		errs.NullNotAllowed(at, "counts")
+	}
+	if v.Counts != nil {
+		(*v.Counts).Validate(at.AppendToken("counts"), errs)
+	}
+	// raisedAt
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "raisedAt")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "raisedAt")
+		}
+	}
+}
+
+// RequestAlertClass is the RequestAlertClass schema.
+type RequestAlertClass string
+
+const (
+	RequestAlertClassItemFailed   RequestAlertClass = "item_failed"
+	RequestAlertClassRunFailed    RequestAlertClass = "run_failed"
+	RequestAlertClassNotExecuted  RequestAlertClass = "not_executed"
+	RequestAlertClassRunCancelled RequestAlertClass = "run_cancelled"
+)
+
+// Valid reports whether v is a value this build knows. Clients and responses may carry others
+// (the enum is open), so no generated code rejects an unknown value.
+func (v RequestAlertClass) Valid() bool {
+	switch v {
+	case RequestAlertClassItemFailed, RequestAlertClassRunFailed, RequestAlertClassNotExecuted, RequestAlertClassRunCancelled:
+		return true
+	}
+	return false
+}
+
+// RequestAlertCounts is the RequestAlertCounts schema.
+type RequestAlertCounts struct {
+	Failed int64 `json:"failed"`
+	Total  int64 `json:"total"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *RequestAlertCounts) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = RequestAlertCounts{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "failed":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Failed); err != nil {
+				return err
+			}
+		case "total":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Total); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *RequestAlertCounts) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// failed
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "failed")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "failed")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("failed"), int64(v.Failed), 0, 9007199254740991)
+	}
+	// total
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "total")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "total")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("total"), int64(v.Total), 0, 9007199254740991)
+	}
+}
+
 // RequestBox is the RequestBox schema.
 type RequestBox string
 
@@ -343,12 +648,13 @@ const (
 	RequestBoxToApprove RequestBox = "to-approve"
 	RequestBoxMine      RequestBox = "mine"
 	RequestBoxAll       RequestBox = "all"
+	RequestBoxAttention RequestBox = "attention"
 )
 
 // Valid reports whether v is one of the closed set of values.
 func (v RequestBox) Valid() bool {
 	switch v {
-	case RequestBoxToApprove, RequestBoxMine, RequestBoxAll:
+	case RequestBoxToApprove, RequestBoxMine, RequestBoxAll, RequestBoxAttention:
 		return true
 	}
 	return false
@@ -364,7 +670,9 @@ func (v RequestBox) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 // RequestCounts is the RequestCounts schema.
 type RequestCounts struct {
 	// Present only for a workflow.admin holder.
-	All       *int64 `json:"all,omitzero"`
+	All *int64 `json:"all,omitzero"`
+	// Requests with a failed-change alert the caller has not acknowledged.
+	Attention *int64 `json:"attention,omitzero"`
 	Mine      int64  `json:"mine"`
 	ToApprove int64  `json:"toApprove"`
 
@@ -400,12 +708,24 @@ func (v *RequestCounts) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err := json.UnmarshalDecode(d, &v.All); err != nil {
 				return err
 			}
-		case "mine":
+		case "attention":
 			null, err := apitypes.TakeNull(d)
 			if err != nil {
 				return err
 			}
 			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Attention); err != nil {
+				return err
+			}
+		case "mine":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
 			if null {
 				continue
 			}
@@ -417,7 +737,7 @@ func (v *RequestCounts) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(2, null)
+			v.p.Mark(3, null)
 			if null {
 				continue
 			}
@@ -440,28 +760,35 @@ func (v *RequestCounts) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 	if v.All != nil {
 		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("all"), int64((*v.All)), 0, 9007199254740991)
 	}
+	// attention
+	if v.p.Decoded() && v.p.IsNull(1) {
+		errs.NullNotAllowed(at, "attention")
+	}
+	if v.Attention != nil {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("attention"), int64((*v.Attention)), 0, 9007199254740991)
+	}
 	// mine
 	if v.p.Decoded() {
-		if !v.p.Has(1) {
+		if !v.p.Has(2) {
 			errs.Required(at, "mine")
 		}
-		if v.p.IsNull(1) {
+		if v.p.IsNull(2) {
 			errs.NullNotAllowed(at, "mine")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
 		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("mine"), int64(v.Mine), 0, 9007199254740991)
 	}
 	// toApprove
 	if v.p.Decoded() {
-		if !v.p.Has(2) {
+		if !v.p.Has(3) {
 			errs.Required(at, "toApprove")
 		}
-		if v.p.IsNull(2) {
+		if v.p.IsNull(3) {
 			errs.NullNotAllowed(at, "toApprove")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
+	if !v.p.Decoded() || (v.p.Has(3) && !v.p.IsNull(3)) {
 		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("toApprove"), int64(v.ToApprove), 0, 9007199254740991)
 	}
 }
@@ -654,6 +981,7 @@ func (v RequestDecisionKind) Valid() bool {
 
 // RequestDetail: The Request page. request is the same row listRequests returns; the rest is what only the page needs.
 type RequestDetail struct {
+	Alert             *RequestAlert     `json:"alert,omitzero"`
 	BlockedCount      int64             `json:"blockedCount"`
 	Decisions         []RequestDecision `json:"decisions"`
 	DefinitionName    *string           `json:"definitionName"`
@@ -689,12 +1017,24 @@ func (v *RequestDetail) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			return nil
 		}
 		switch name {
-		case "blockedCount":
+		case "alert":
 			null, err := apitypes.TakeNull(d)
 			if err != nil {
 				return err
 			}
 			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Alert); err != nil {
+				return err
+			}
+		case "blockedCount":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
 			if null {
 				continue
 			}
@@ -706,7 +1046,7 @@ func (v *RequestDetail) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(1, null)
+			v.p.Mark(2, null)
 			if null {
 				continue
 			}
@@ -714,17 +1054,17 @@ func (v *RequestDetail) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 				return err
 			}
 		case "definitionName":
-			v.p.Mark(2, false)
+			v.p.Mark(3, false)
 			if err := json.UnmarshalDecode(d, &v.DefinitionName); err != nil {
 				return err
 			}
 		case "definitionVersion":
-			v.p.Mark(3, false)
+			v.p.Mark(4, false)
 			if err := json.UnmarshalDecode(d, &v.DefinitionVersion); err != nil {
 				return err
 			}
 		case "externalTicket":
-			v.p.Mark(4, false)
+			v.p.Mark(5, false)
 			if err := json.UnmarshalDecode(d, &v.ExternalTicket); err != nil {
 				return err
 			}
@@ -733,7 +1073,7 @@ func (v *RequestDetail) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(5, null)
+			v.p.Mark(6, null)
 			if null {
 				continue
 			}
@@ -745,7 +1085,7 @@ func (v *RequestDetail) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(6, null)
+			v.p.Mark(7, null)
 			if null {
 				continue
 			}
@@ -757,7 +1097,7 @@ func (v *RequestDetail) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(7, null)
+			v.p.Mark(8, null)
 			if null {
 				continue
 			}
@@ -769,7 +1109,7 @@ func (v *RequestDetail) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(8, null)
+			v.p.Mark(9, null)
 			if null {
 				continue
 			}
@@ -777,7 +1117,7 @@ func (v *RequestDetail) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 				return err
 			}
 		case "previousRequestId":
-			v.p.Mark(9, false)
+			v.p.Mark(10, false)
 			if err := json.UnmarshalDecode(d, &v.PreviousRequestID); err != nil {
 				return err
 			}
@@ -786,7 +1126,7 @@ func (v *RequestDetail) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(10, null)
+			v.p.Mark(11, null)
 			if null {
 				continue
 			}
@@ -802,49 +1142,56 @@ func (v *RequestDetail) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 // Validate records every violation of the object's schema under at: missing required members,
 // null on a non-nullable member, bounds, patterns and closed enums.
 func (v *RequestDetail) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// alert
+	if v.p.Decoded() && v.p.IsNull(0) {
+		errs.NullNotAllowed(at, "alert")
+	}
+	if v.Alert != nil {
+		(*v.Alert).Validate(at.AppendToken("alert"), errs)
+	}
 	// blockedCount
 	if v.p.Decoded() {
-		if !v.p.Has(0) {
+		if !v.p.Has(1) {
 			errs.Required(at, "blockedCount")
 		}
-		if v.p.IsNull(0) {
+		if v.p.IsNull(1) {
 			errs.NullNotAllowed(at, "blockedCount")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
 		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("blockedCount"), int64(v.BlockedCount), 0, 9007199254740991)
 	}
 	// decisions
 	if v.p.Decoded() {
-		if !v.p.Has(1) {
+		if !v.p.Has(2) {
 			errs.Required(at, "decisions")
 		}
-		if v.p.IsNull(1) {
+		if v.p.IsNull(2) {
 			errs.NullNotAllowed(at, "decisions")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
 		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("decisions"), len(v.Decisions), 0, 200, apitypes.CodeMaxItems)
 		for i := range v.Decisions {
 			v.Decisions[i].Validate(apitypes.Index(at.AppendToken("decisions"), i), errs)
 		}
 	}
 	// definitionName
-	if v.p.Decoded() && !v.p.Has(2) {
+	if v.p.Decoded() && !v.p.Has(3) {
 		errs.Required(at, "definitionName")
 	}
 	if v.DefinitionName != nil {
 		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("definitionName"), string((*v.DefinitionName)), 0, 256)
 	}
 	// definitionVersion
-	if v.p.Decoded() && !v.p.Has(3) {
+	if v.p.Decoded() && !v.p.Has(4) {
 		errs.Required(at, "definitionVersion")
 	}
 	if v.DefinitionVersion != nil {
 		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("definitionVersion"), int64((*v.DefinitionVersion)), 1, 2147483647)
 	}
 	// externalTicket
-	if v.p.Decoded() && !v.p.Has(4) {
+	if v.p.Decoded() && !v.p.Has(5) {
 		errs.Required(at, "externalTicket")
 	}
 	if v.ExternalTicket != nil {
@@ -852,30 +1199,30 @@ func (v *RequestDetail) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 	}
 	// irreversibleCount
 	if v.p.Decoded() {
-		if !v.p.Has(5) {
+		if !v.p.Has(6) {
 			errs.Required(at, "irreversibleCount")
 		}
-		if v.p.IsNull(5) {
+		if v.p.IsNull(6) {
 			errs.NullNotAllowed(at, "irreversibleCount")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(5) && !v.p.IsNull(5)) {
+	if !v.p.Decoded() || (v.p.Has(6) && !v.p.IsNull(6)) {
 		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("irreversibleCount"), int64(v.IrreversibleCount), 0, 9007199254740991)
 	}
 	// outcome
-	if v.p.Decoded() && v.p.IsNull(6) {
+	if v.p.Decoded() && v.p.IsNull(7) {
 		errs.NullNotAllowed(at, "outcome")
 	}
 	// planCounts
 	if v.p.Decoded() {
-		if !v.p.Has(7) {
+		if !v.p.Has(8) {
 			errs.Required(at, "planCounts")
 		}
-		if v.p.IsNull(7) {
+		if v.p.IsNull(8) {
 			errs.NullNotAllowed(at, "planCounts")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(7) && !v.p.IsNull(7)) {
+	if !v.p.Decoded() || (v.p.Has(8) && !v.p.IsNull(8)) {
 		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("planCounts"), len(v.PlanCounts), 0, 16, apitypes.CodeMaxItems)
 		for i := range v.PlanCounts {
 			v.PlanCounts[i].Validate(apitypes.Index(at.AppendToken("planCounts"), i), errs)
@@ -883,30 +1230,30 @@ func (v *RequestDetail) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 	}
 	// planHash
 	if v.p.Decoded() {
-		if !v.p.Has(8) {
+		if !v.p.Has(9) {
 			errs.Required(at, "planHash")
 		}
-		if v.p.IsNull(8) {
+		if v.p.IsNull(9) {
 			errs.NullNotAllowed(at, "planHash")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(8) && !v.p.IsNull(8)) {
+	if !v.p.Decoded() || (v.p.Has(9) && !v.p.IsNull(9)) {
 		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("planHash"), string(v.PlanHash), 0, 128)
 	}
 	// previousRequestId
-	if v.p.Decoded() && !v.p.Has(9) {
+	if v.p.Decoded() && !v.p.Has(10) {
 		errs.Required(at, "previousRequestId")
 	}
 	// request
 	if v.p.Decoded() {
-		if !v.p.Has(10) {
+		if !v.p.Has(11) {
 			errs.Required(at, "request")
 		}
-		if v.p.IsNull(10) {
+		if v.p.IsNull(11) {
 			errs.NullNotAllowed(at, "request")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(10) && !v.p.IsNull(10)) {
+	if !v.p.Decoded() || (v.p.Has(11) && !v.p.IsNull(11)) {
 		v.Request.Validate(at.AppendToken("request"), errs)
 	}
 }
@@ -2177,6 +2524,106 @@ func (v *RequestSummary) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 	}
 }
 
+// SetWorkflowAlertSettingsRequest is the SetWorkflowAlertSettingsRequest schema.
+type SetWorkflowAlertSettingsRequest struct {
+	AlertsEnabled bool `json:"alertsEnabled"`
+	EmailEnabled  bool `json:"emailEnabled"`
+	NotifyAdmins  bool `json:"notifyAdmins"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *SetWorkflowAlertSettingsRequest) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = SetWorkflowAlertSettingsRequest{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "alertsEnabled":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.AlertsEnabled); err != nil {
+				return err
+			}
+		case "emailEnabled":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.EmailEnabled); err != nil {
+				return err
+			}
+		case "notifyAdmins":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.NotifyAdmins); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *SetWorkflowAlertSettingsRequest) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// alertsEnabled
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "alertsEnabled")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "alertsEnabled")
+		}
+	}
+	// emailEnabled
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "emailEnabled")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "emailEnabled")
+		}
+	}
+	// notifyAdmins
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "notifyAdmins")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "notifyAdmins")
+		}
+	}
+}
+
 // SetWorkflowEnabledRequest is the SetWorkflowEnabledRequest schema.
 type SetWorkflowEnabledRequest struct {
 	Enabled bool `json:"enabled"`
@@ -2288,8 +2735,1832 @@ func (v *WithdrawRequestBody) Validate(at jsontext.Pointer, errs *apitypes.Error
 	}
 }
 
+// WorkflowAlertSettings is the WorkflowAlertSettings schema.
+type WorkflowAlertSettings struct {
+	AlertsEnabled bool                         `json:"alertsEnabled"`
+	EmailEnabled  bool                         `json:"emailEnabled"`
+	LastChange    *WorkflowAlertSettingsChange `json:"lastChange,omitzero"`
+	NotifyAdmins  bool                         `json:"notifyAdmins"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *WorkflowAlertSettings) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = WorkflowAlertSettings{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "alertsEnabled":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.AlertsEnabled); err != nil {
+				return err
+			}
+		case "emailEnabled":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.EmailEnabled); err != nil {
+				return err
+			}
+		case "lastChange":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.LastChange); err != nil {
+				return err
+			}
+		case "notifyAdmins":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.NotifyAdmins); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *WorkflowAlertSettings) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// alertsEnabled
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "alertsEnabled")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "alertsEnabled")
+		}
+	}
+	// emailEnabled
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "emailEnabled")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "emailEnabled")
+		}
+	}
+	// lastChange
+	if v.p.Decoded() && v.p.IsNull(2) {
+		errs.NullNotAllowed(at, "lastChange")
+	}
+	if v.LastChange != nil {
+		(*v.LastChange).Validate(at.AppendToken("lastChange"), errs)
+	}
+	// notifyAdmins
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "notifyAdmins")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "notifyAdmins")
+		}
+	}
+}
+
+// WorkflowAlertSettingsChange: Who last changed the alert settings and when. Absent while they were never changed.
+type WorkflowAlertSettingsChange struct {
+	ActorAccountID   apitypes.UUID      `json:"actorAccountId"`
+	ActorDisplayName string             `json:"actorDisplayName"`
+	At               apitypes.Timestamp `json:"at"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *WorkflowAlertSettingsChange) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = WorkflowAlertSettingsChange{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "actorAccountId":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ActorAccountID); err != nil {
+				return err
+			}
+		case "actorDisplayName":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ActorDisplayName); err != nil {
+				return err
+			}
+		case "at":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.At); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *WorkflowAlertSettingsChange) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// actorAccountId
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "actorAccountId")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "actorAccountId")
+		}
+	}
+	// actorDisplayName
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "actorDisplayName")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "actorDisplayName")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("actorDisplayName"), string(v.ActorDisplayName), 0, 256)
+	}
+	// at
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "at")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "at")
+		}
+	}
+}
+
+// WorkflowAppliesTo: An empty or absent criterion means any.
+type WorkflowAppliesTo struct {
+	Actions         []string        `json:"actions,omitzero"`
+	HoldReasons     []string        `json:"holdReasons,omitzero"`
+	MinItems        *int64          `json:"minItems,omitzero"`
+	Origins         []string        `json:"origins,omitzero"`
+	RequesterGroups []string        `json:"requesterGroups,omitzero"`
+	RequesterRoles  []string        `json:"requesterRoles,omitzero"`
+	Scopes          []WorkflowScope `json:"scopes,omitzero"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *WorkflowAppliesTo) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = WorkflowAppliesTo{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "actions":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.Actions); err != nil {
+				return err
+			}
+		case "holdReasons":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.HoldReasons); err != nil {
+				return err
+			}
+		case "minItems":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.MinItems); err != nil {
+				return err
+			}
+		case "origins":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.Origins); err != nil {
+				return err
+			}
+		case "requesterGroups":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(4, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.RequesterGroups); err != nil {
+				return err
+			}
+		case "requesterRoles":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(5, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.RequesterRoles); err != nil {
+				return err
+			}
+		case "scopes":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(6, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.Scopes); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *WorkflowAppliesTo) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// actions
+	if v.p.Decoded() && v.p.IsNull(0) {
+		errs.NullNotAllowed(at, "actions")
+	}
+	if v.Actions != nil {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("actions"), len(v.Actions), 0, 50, apitypes.CodeMaxItems)
+		for i := range v.Actions {
+			apitypes.CheckLen(errs, apitypes.InBody, apitypes.Index(at.AppendToken("actions"), i), string(v.Actions[i]), 1, 200)
+		}
+	}
+	// holdReasons
+	if v.p.Decoded() && v.p.IsNull(1) {
+		errs.NullNotAllowed(at, "holdReasons")
+	}
+	if v.HoldReasons != nil {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("holdReasons"), len(v.HoldReasons), 0, 50, apitypes.CodeMaxItems)
+		for i := range v.HoldReasons {
+			apitypes.CheckLen(errs, apitypes.InBody, apitypes.Index(at.AppendToken("holdReasons"), i), string(v.HoldReasons[i]), 1, 200)
+		}
+	}
+	// minItems
+	if v.p.Decoded() && v.p.IsNull(2) {
+		errs.NullNotAllowed(at, "minItems")
+	}
+	if v.MinItems != nil {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("minItems"), int64((*v.MinItems)), 0, 20000)
+	}
+	// origins
+	if v.p.Decoded() && v.p.IsNull(3) {
+		errs.NullNotAllowed(at, "origins")
+	}
+	if v.Origins != nil {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("origins"), len(v.Origins), 0, 50, apitypes.CodeMaxItems)
+		for i := range v.Origins {
+			apitypes.CheckLen(errs, apitypes.InBody, apitypes.Index(at.AppendToken("origins"), i), string(v.Origins[i]), 1, 200)
+		}
+	}
+	// requesterGroups
+	if v.p.Decoded() && v.p.IsNull(4) {
+		errs.NullNotAllowed(at, "requesterGroups")
+	}
+	if v.RequesterGroups != nil {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("requesterGroups"), len(v.RequesterGroups), 0, 50, apitypes.CodeMaxItems)
+		for i := range v.RequesterGroups {
+			apitypes.CheckLen(errs, apitypes.InBody, apitypes.Index(at.AppendToken("requesterGroups"), i), string(v.RequesterGroups[i]), 1, 200)
+		}
+	}
+	// requesterRoles
+	if v.p.Decoded() && v.p.IsNull(5) {
+		errs.NullNotAllowed(at, "requesterRoles")
+	}
+	if v.RequesterRoles != nil {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("requesterRoles"), len(v.RequesterRoles), 0, 50, apitypes.CodeMaxItems)
+		for i := range v.RequesterRoles {
+			apitypes.CheckLen(errs, apitypes.InBody, apitypes.Index(at.AppendToken("requesterRoles"), i), string(v.RequesterRoles[i]), 1, 200)
+		}
+	}
+	// scopes
+	if v.p.Decoded() && v.p.IsNull(6) {
+		errs.NullNotAllowed(at, "scopes")
+	}
+	if v.Scopes != nil {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("scopes"), len(v.Scopes), 0, 50, apitypes.CodeMaxItems)
+		for i := range v.Scopes {
+			v.Scopes[i].Validate(apitypes.Index(at.AppendToken("scopes"), i), errs)
+		}
+	}
+}
+
+// WorkflowAssignee is the WorkflowAssignee schema.
+type WorkflowAssignee struct {
+	Connection *string `json:"connection,omitzero"`
+	ID         *string `json:"id,omitzero"`
+	// account, role, group, manager_of_target or manager_of_requester.
+	Kind string `json:"kind"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *WorkflowAssignee) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = WorkflowAssignee{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "connection":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Connection); err != nil {
+				return err
+			}
+		case "id":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ID); err != nil {
+				return err
+			}
+		case "kind":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Kind); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *WorkflowAssignee) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// connection
+	if v.p.Decoded() && v.p.IsNull(0) {
+		errs.NullNotAllowed(at, "connection")
+	}
+	if v.Connection != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("connection"), string((*v.Connection)), 0, 200)
+	}
+	// id
+	if v.p.Decoded() && v.p.IsNull(1) {
+		errs.NullNotAllowed(at, "id")
+	}
+	if v.ID != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("id"), string((*v.ID)), 0, 200)
+	}
+	// kind
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "kind")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "kind")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("kind"), string(v.Kind), 0, 32)
+	}
+}
+
+// WorkflowDefinitionBody is the WorkflowDefinitionBody schema.
+type WorkflowDefinitionBody struct {
+	AppliesTo          WorkflowAppliesTo `json:"appliesTo"`
+	ExpireAfterSeconds int64             `json:"expireAfterSeconds"`
+	Name               string            `json:"name"`
+	Order              int64             `json:"order"`
+	Stages             []WorkflowStage   `json:"stages"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *WorkflowDefinitionBody) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = WorkflowDefinitionBody{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "appliesTo":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.AppliesTo); err != nil {
+				return err
+			}
+		case "expireAfterSeconds":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ExpireAfterSeconds); err != nil {
+				return err
+			}
+		case "name":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Name); err != nil {
+				return err
+			}
+		case "order":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Order); err != nil {
+				return err
+			}
+		case "stages":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(4, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.Stages); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *WorkflowDefinitionBody) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// appliesTo
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "appliesTo")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "appliesTo")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		v.AppliesTo.Validate(at.AppendToken("appliesTo"), errs)
+	}
+	// expireAfterSeconds
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "expireAfterSeconds")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "expireAfterSeconds")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("expireAfterSeconds"), int64(v.ExpireAfterSeconds), 0, 9007199254740991)
+	}
+	// name
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "name")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "name")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("name"), string(v.Name), 1, 200)
+	}
+	// order
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "order")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "order")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(3) && !v.p.IsNull(3)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("order"), int64(v.Order), 0, 1000000)
+	}
+	// stages
+	if v.p.Decoded() {
+		if !v.p.Has(4) {
+			errs.Required(at, "stages")
+		}
+		if v.p.IsNull(4) {
+			errs.NullNotAllowed(at, "stages")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(4) && !v.p.IsNull(4)) {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("stages"), len(v.Stages), 0, 11, apitypes.CodeMaxItems)
+		for i := range v.Stages {
+			v.Stages[i].Validate(apitypes.Index(at.AppendToken("stages"), i), errs)
+		}
+	}
+}
+
+// WorkflowDefinitionCreateInput: The input of the Action workflow.definition.create.
+type WorkflowDefinitionCreateInput struct {
+	Definition   WorkflowDefinitionBody `json:"definition"`
+	DefinitionID apitypes.UUID          `json:"definitionId"`
+	NextVersion  bool                   `json:"nextVersion"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *WorkflowDefinitionCreateInput) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = WorkflowDefinitionCreateInput{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "definition":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Definition); err != nil {
+				return err
+			}
+		case "definitionId":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.DefinitionID); err != nil {
+				return err
+			}
+		case "nextVersion":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.NextVersion); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *WorkflowDefinitionCreateInput) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// definition
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "definition")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "definition")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		v.Definition.Validate(at.AppendToken("definition"), errs)
+	}
+	// definitionId
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "definitionId")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "definitionId")
+		}
+	}
+	// nextVersion
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "nextVersion")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "nextVersion")
+		}
+	}
+}
+
+// WorkflowDefinitionDeleteInput: The input of the Action workflow.definition.delete.
+type WorkflowDefinitionDeleteInput struct {
+	DefinitionID apitypes.UUID `json:"definitionId"`
+	Revision     int64         `json:"revision"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *WorkflowDefinitionDeleteInput) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = WorkflowDefinitionDeleteInput{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "definitionId":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.DefinitionID); err != nil {
+				return err
+			}
+		case "revision":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Revision); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *WorkflowDefinitionDeleteInput) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// definitionId
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "definitionId")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "definitionId")
+		}
+	}
+	// revision
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "revision")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "revision")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("revision"), int64(v.Revision), 0, 9007199254740991)
+	}
+}
+
+// WorkflowDefinitionDetail is the WorkflowDefinitionDetail schema.
+type WorkflowDefinitionDetail struct {
+	DefinitionID apitypes.UUID                   `json:"definitionId"`
+	Draft        *WorkflowDefinitionDraftState   `json:"draft,omitzero"`
+	Published    *WorkflowDefinitionVersionState `json:"published,omitzero"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *WorkflowDefinitionDetail) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = WorkflowDefinitionDetail{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "definitionId":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.DefinitionID); err != nil {
+				return err
+			}
+		case "draft":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Draft); err != nil {
+				return err
+			}
+		case "published":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Published); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *WorkflowDefinitionDetail) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// definitionId
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "definitionId")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "definitionId")
+		}
+	}
+	// draft
+	if v.p.Decoded() && v.p.IsNull(1) {
+		errs.NullNotAllowed(at, "draft")
+	}
+	if v.Draft != nil {
+		(*v.Draft).Validate(at.AppendToken("draft"), errs)
+	}
+	// published
+	if v.p.Decoded() && v.p.IsNull(2) {
+		errs.NullNotAllowed(at, "published")
+	}
+	if v.Published != nil {
+		(*v.Published).Validate(at.AppendToken("published"), errs)
+	}
+}
+
+// WorkflowDefinitionDraftCreate is the WorkflowDefinitionDraftCreate schema.
+type WorkflowDefinitionDraftCreate struct {
+	Definition   WorkflowDefinitionBody `json:"definition"`
+	DefinitionID *apitypes.UUID         `json:"definitionId,omitzero"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *WorkflowDefinitionDraftCreate) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = WorkflowDefinitionDraftCreate{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "definition":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Definition); err != nil {
+				return err
+			}
+		case "definitionId":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.DefinitionID); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *WorkflowDefinitionDraftCreate) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// definition
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "definition")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "definition")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		v.Definition.Validate(at.AppendToken("definition"), errs)
+	}
+	// definitionId
+	if v.p.Decoded() && v.p.IsNull(1) {
+		errs.NullNotAllowed(at, "definitionId")
+	}
+}
+
+// WorkflowDefinitionDraftState is the WorkflowDefinitionDraftState schema.
+type WorkflowDefinitionDraftState struct {
+	Definition WorkflowDefinitionBody `json:"definition"`
+	Revision   int64                  `json:"revision"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *WorkflowDefinitionDraftState) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = WorkflowDefinitionDraftState{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "definition":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Definition); err != nil {
+				return err
+			}
+		case "revision":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Revision); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *WorkflowDefinitionDraftState) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// definition
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "definition")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "definition")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		v.Definition.Validate(at.AppendToken("definition"), errs)
+	}
+	// revision
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "revision")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "revision")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("revision"), int64(v.Revision), 1, 9007199254740991)
+	}
+}
+
+// WorkflowDefinitionDraftUpdate is the WorkflowDefinitionDraftUpdate schema.
+type WorkflowDefinitionDraftUpdate struct {
+	Definition WorkflowDefinitionBody `json:"definition"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *WorkflowDefinitionDraftUpdate) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = WorkflowDefinitionDraftUpdate{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "definition":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Definition); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *WorkflowDefinitionDraftUpdate) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// definition
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "definition")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "definition")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		v.Definition.Validate(at.AppendToken("definition"), errs)
+	}
+}
+
+// WorkflowDefinitionPage is the WorkflowDefinitionPage schema.
+type WorkflowDefinitionPage struct {
+	Items      []WorkflowDefinitionSummary `json:"items"`
+	NextCursor *string                     `json:"nextCursor"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *WorkflowDefinitionPage) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = WorkflowDefinitionPage{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "items":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.Items); err != nil {
+				return err
+			}
+		case "nextCursor":
+			v.p.Mark(1, false)
+			if err := json.UnmarshalDecode(d, &v.NextCursor); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *WorkflowDefinitionPage) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// items
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "items")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "items")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("items"), len(v.Items), 0, 50, apitypes.CodeMaxItems)
+		for i := range v.Items {
+			v.Items[i].Validate(apitypes.Index(at.AppendToken("items"), i), errs)
+		}
+	}
+	// nextCursor
+	if v.p.Decoded() && !v.p.Has(1) {
+		errs.Required(at, "nextCursor")
+	}
+	if v.NextCursor != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("nextCursor"), string((*v.NextCursor)), 0, 1024)
+	}
+}
+
+// WorkflowDefinitionPublishInput: The input of the Action workflow.definition.publish.
+type WorkflowDefinitionPublishInput struct {
+	DefinitionID apitypes.UUID `json:"definitionId"`
+	Revision     int64         `json:"revision"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *WorkflowDefinitionPublishInput) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = WorkflowDefinitionPublishInput{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "definitionId":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.DefinitionID); err != nil {
+				return err
+			}
+		case "revision":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Revision); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *WorkflowDefinitionPublishInput) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// definitionId
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "definitionId")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "definitionId")
+		}
+	}
+	// revision
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "revision")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "revision")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("revision"), int64(v.Revision), 0, 9007199254740991)
+	}
+}
+
+// WorkflowDefinitionSummary is the WorkflowDefinitionSummary schema.
+type WorkflowDefinitionSummary struct {
+	DefinitionID     apitypes.UUID `json:"definitionId"`
+	HasDraft         bool          `json:"hasDraft"`
+	LatestVersion    int64         `json:"latestVersion"`
+	Name             string        `json:"name"`
+	Order            int64         `json:"order"`
+	PublishedVersion *int64        `json:"publishedVersion,omitzero"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *WorkflowDefinitionSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = WorkflowDefinitionSummary{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "definitionId":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.DefinitionID); err != nil {
+				return err
+			}
+		case "hasDraft":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.HasDraft); err != nil {
+				return err
+			}
+		case "latestVersion":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.LatestVersion); err != nil {
+				return err
+			}
+		case "name":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Name); err != nil {
+				return err
+			}
+		case "order":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(4, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Order); err != nil {
+				return err
+			}
+		case "publishedVersion":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(5, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.PublishedVersion); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *WorkflowDefinitionSummary) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// definitionId
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "definitionId")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "definitionId")
+		}
+	}
+	// hasDraft
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "hasDraft")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "hasDraft")
+		}
+	}
+	// latestVersion
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "latestVersion")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "latestVersion")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("latestVersion"), int64(v.LatestVersion), 0, 9007199254740991)
+	}
+	// name
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "name")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "name")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(3) && !v.p.IsNull(3)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("name"), string(v.Name), 0, 200)
+	}
+	// order
+	if v.p.Decoded() {
+		if !v.p.Has(4) {
+			errs.Required(at, "order")
+		}
+		if v.p.IsNull(4) {
+			errs.NullNotAllowed(at, "order")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(4) && !v.p.IsNull(4)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("order"), int64(v.Order), 0, 9007199254740991)
+	}
+	// publishedVersion
+	if v.p.Decoded() && v.p.IsNull(5) {
+		errs.NullNotAllowed(at, "publishedVersion")
+	}
+	if v.PublishedVersion != nil {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("publishedVersion"), int64((*v.PublishedVersion)), 1, 9007199254740991)
+	}
+}
+
+// WorkflowDefinitionUpdateInput: The input of the Action workflow.definition.update.
+type WorkflowDefinitionUpdateInput struct {
+	Definition   WorkflowDefinitionBody `json:"definition"`
+	DefinitionID apitypes.UUID          `json:"definitionId"`
+	Revision     int64                  `json:"revision"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *WorkflowDefinitionUpdateInput) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = WorkflowDefinitionUpdateInput{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "definition":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Definition); err != nil {
+				return err
+			}
+		case "definitionId":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.DefinitionID); err != nil {
+				return err
+			}
+		case "revision":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Revision); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *WorkflowDefinitionUpdateInput) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// definition
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "definition")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "definition")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		v.Definition.Validate(at.AppendToken("definition"), errs)
+	}
+	// definitionId
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "definitionId")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "definitionId")
+		}
+	}
+	// revision
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "revision")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "revision")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("revision"), int64(v.Revision), 0, 9007199254740991)
+	}
+}
+
+// WorkflowDefinitionVersionState is the WorkflowDefinitionVersionState schema.
+type WorkflowDefinitionVersionState struct {
+	Definition    WorkflowDefinitionBody `json:"definition"`
+	ReleasesHolds bool                   `json:"releasesHolds"`
+	Version       int64                  `json:"version"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *WorkflowDefinitionVersionState) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = WorkflowDefinitionVersionState{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "definition":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Definition); err != nil {
+				return err
+			}
+		case "releasesHolds":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ReleasesHolds); err != nil {
+				return err
+			}
+		case "version":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Version); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *WorkflowDefinitionVersionState) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// definition
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "definition")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "definition")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		v.Definition.Validate(at.AppendToken("definition"), errs)
+	}
+	// releasesHolds
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "releasesHolds")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "releasesHolds")
+		}
+	}
+	// version
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "version")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "version")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("version"), int64(v.Version), 1, 9007199254740991)
+	}
+}
+
+// WorkflowScope is the WorkflowScope schema.
+type WorkflowScope struct {
+	Connection string `json:"connection"`
+	// ou, group or connection.
+	Kind   string  `json:"kind"`
+	Object *string `json:"object,omitzero"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *WorkflowScope) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = WorkflowScope{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "connection":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Connection); err != nil {
+				return err
+			}
+		case "kind":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Kind); err != nil {
+				return err
+			}
+		case "object":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Object); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *WorkflowScope) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// connection
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "connection")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "connection")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("connection"), string(v.Connection), 0, 200)
+	}
+	// kind
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "kind")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "kind")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("kind"), string(v.Kind), 0, 32)
+	}
+	// object
+	if v.p.Decoded() && v.p.IsNull(2) {
+		errs.NullNotAllowed(at, "object")
+	}
+	if v.Object != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("object"), string((*v.Object)), 0, 200)
+	}
+}
+
 // WorkflowSettings is the WorkflowSettings schema.
 type WorkflowSettings struct {
+	// Requests with a failed-change alert the caller has not acknowledged, answered whatever the switch says. A number only.
+	Attention  *int64                  `json:"attention,omitzero"`
 	Enabled    bool                    `json:"enabled"`
 	LastChange *WorkflowSettingsChange `json:"lastChange,omitzero"`
 
@@ -2313,12 +4584,24 @@ func (v *WorkflowSettings) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			return nil
 		}
 		switch name {
-		case "enabled":
+		case "attention":
 			null, err := apitypes.TakeNull(d)
 			if err != nil {
 				return err
 			}
 			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Attention); err != nil {
+				return err
+			}
+		case "enabled":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
 			if null {
 				continue
 			}
@@ -2330,7 +4613,7 @@ func (v *WorkflowSettings) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(1, null)
+			v.p.Mark(2, null)
 			if null {
 				continue
 			}
@@ -2346,17 +4629,24 @@ func (v *WorkflowSettings) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 // Validate records every violation of the object's schema under at: missing required members,
 // null on a non-nullable member, bounds, patterns and closed enums.
 func (v *WorkflowSettings) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// attention
+	if v.p.Decoded() && v.p.IsNull(0) {
+		errs.NullNotAllowed(at, "attention")
+	}
+	if v.Attention != nil {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("attention"), int64((*v.Attention)), 0, 9007199254740991)
+	}
 	// enabled
 	if v.p.Decoded() {
-		if !v.p.Has(0) {
+		if !v.p.Has(1) {
 			errs.Required(at, "enabled")
 		}
-		if v.p.IsNull(0) {
+		if v.p.IsNull(1) {
 			errs.NullNotAllowed(at, "enabled")
 		}
 	}
 	// lastChange
-	if v.p.Decoded() && v.p.IsNull(1) {
+	if v.p.Decoded() && v.p.IsNull(2) {
 		errs.NullNotAllowed(at, "lastChange")
 	}
 	if v.LastChange != nil {
@@ -2512,6 +4802,143 @@ func (v *WorkflowSettingsChange) Validate(at jsontext.Pointer, errs *apitypes.Er
 	}
 	if !v.p.Decoded() || (v.p.Has(4) && !v.p.IsNull(4)) {
 		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("drainedCount"), int64(v.DrainedCount), 0, 9007199254740991)
+	}
+}
+
+// WorkflowStage is the WorkflowStage schema.
+type WorkflowStage struct {
+	Assignees []WorkflowAssignee `json:"assignees"`
+	Fallback  []WorkflowAssignee `json:"fallback,omitzero"`
+	// review, approval or execute.
+	Kind string `json:"kind"`
+	// any or all.
+	Quorum string `json:"quorum"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *WorkflowStage) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = WorkflowStage{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "assignees":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.Assignees); err != nil {
+				return err
+			}
+		case "fallback":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.Fallback); err != nil {
+				return err
+			}
+		case "kind":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Kind); err != nil {
+				return err
+			}
+		case "quorum":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Quorum); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *WorkflowStage) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// assignees
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "assignees")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "assignees")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("assignees"), len(v.Assignees), 0, 50, apitypes.CodeMaxItems)
+		for i := range v.Assignees {
+			v.Assignees[i].Validate(apitypes.Index(at.AppendToken("assignees"), i), errs)
+		}
+	}
+	// fallback
+	if v.p.Decoded() && v.p.IsNull(1) {
+		errs.NullNotAllowed(at, "fallback")
+	}
+	if v.Fallback != nil {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("fallback"), len(v.Fallback), 0, 50, apitypes.CodeMaxItems)
+		for i := range v.Fallback {
+			v.Fallback[i].Validate(apitypes.Index(at.AppendToken("fallback"), i), errs)
+		}
+	}
+	// kind
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "kind")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "kind")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("kind"), string(v.Kind), 0, 32)
+	}
+	// quorum
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "quorum")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "quorum")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(3) && !v.p.IsNull(3)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("quorum"), string(v.Quorum), 0, 32)
 	}
 }
 
