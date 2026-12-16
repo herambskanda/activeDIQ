@@ -25,6 +25,12 @@ Source: `/home/khushi/AD/workflow/trackers/M2a.md` (entries named in brackets) a
 | First-sync speed is measured, not improved: the database part of a 5k first sync is about 2 min (about 40/s); the lab first sync took 6 min 15 s (13/s); no small fix found, S4 not built [`factory/demos/evidence/T-2627/first-sync-profile.md`, tracker 15 Dec] | A big first read is slow | follow-up ticket: split the upsert time out of the unattributed 70%, check the directory read and per-user reads; milestone ? (director to name) |
 | Sync lease x20 stress test unproven [tracker 14 Dec 06:40] | Possible flaky test | ? (director to name) |
 
+## Directory search (F2)
+| What | Impact | Target |
+|---|---|---|
+| A one-character search failed once on the live app with "Search is unavailable" (16 Dec). Not reproduced on a PostgreSQL 16 copy of 20,754 objects (letters and digits, admin and scoped, worst first run 176 ms). Cold cache, a running sync and real role rules were not covered; no root cause | A search may fail again; cause unknown | open |
+| A failed search logs no trace id, elapsed time or failing step, and a cancelled request is labelled "timed out" | A repeat of the failure above is hard to diagnose | M3 wave 1 |
+
 ## Mail and reports (F5)
 | What | Impact | Target |
 |---|---|---|
