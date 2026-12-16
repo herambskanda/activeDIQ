@@ -214,3 +214,17 @@ func (b *bridge) end(with error) error {
 	b.finish <- with
 	return <-b.result
 }
+
+// Enabled reads the tenant's switch without a lock, for the reads that answer only while it is on. No row
+// means off.
+func Enabled(ctx context.Context, tx dbstore.Tx, tenantID string) (bool, error) {
+	const q = `SELECT workflow_enabled FROM public.workflow_settings WHERE tenant_id = $1::uuid`
+	var on bool
+	if err := tx.QueryRow(ctx, q, tenantID).Scan(&on); err != nil {
+		if dbstore.IsNoRows(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("workflow store: read switch: %w", err)
+	}
+	return on, nil
+}
