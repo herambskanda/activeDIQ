@@ -9,23 +9,13 @@ import (
 
 var _ api.Handlers = (*Handlers)(nil)
 
-// noEngine is the answer of every write until the approval engine exists. It reads and changes nothing.
+// noEngine is the answer of every write that is not built. It reads and changes nothing.
 func noEngine() error {
 	return apitypes.NotImplemented("approval workflows cannot be changed by this version")
 }
 
 // SetWorkflowEnabled implements api.Handlers.
 func (h *Handlers) SetWorkflowEnabled(context.Context, api.SetWorkflowEnabledInput) (api.SetWorkflowEnabledOutput, error) {
-	return nil, noEngine()
-}
-
-// ApproveRequest implements api.Handlers.
-func (h *Handlers) ApproveRequest(context.Context, api.ApproveRequestInput) (api.ApproveRequestOutput, error) {
-	return nil, noEngine()
-}
-
-// RejectRequest implements api.Handlers.
-func (h *Handlers) RejectRequest(context.Context, api.RejectRequestInput) (api.RejectRequestOutput, error) {
 	return nil, noEngine()
 }
 

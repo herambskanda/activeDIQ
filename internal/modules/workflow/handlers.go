@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/skenzeriq/activediq/internal/modules/workflow/api"
+	"github.com/skenzeriq/activediq/internal/modules/workflow/approvers"
+	"github.com/skenzeriq/activediq/internal/modules/workflow/definitions"
 	"github.com/skenzeriq/activediq/internal/modules/workflow/requests"
 	"github.com/skenzeriq/activediq/internal/modules/workflow/store"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
@@ -27,18 +29,26 @@ import (
 // pageSize is the contract's default and largest page.
 const pageSize = 50
 
-// Handlers implements the generated Handlers of the workflow tag: the read side. Who may see a Request is
+// Handlers implements the generated Handlers of the workflow tag. Who may see a Request is
 // the store's party predicate; these handlers only say who the viewer is, ask the store and encode.
 //
-// The write operations answer 501 until the approval engine exists (writes.go), and every Request says
-// canDecide, canWithdraw, canResubmit and canRetryFailedItems false for as long, so the console offers
-// no control that cannot work.
+// Approve and reject are in decide.go. The other writes answer 501 until they are built (writes.go), and
+// every Request says canWithdraw, canResubmit and canRetryFailedItems false for as long, so the console
+// offers no control that cannot work.
 type Handlers struct {
 	DB    *dbstore.DB          // nil refuses every call
 	Authz operation.Authorizer // nil refuses every call
 	Log   *slog.Logger         // nil: slog.Default()
 	// Scopes yields the viewer's directory read scope for the container of a create; nil names no container.
 	Scopes rbac.ReadScopeProducer
+	// Kernel is the operation runner; nil answers every decision 501.
+	Kernel Kernel
+	// Status says whether an approver's account is active; nil refuses every approval.
+	Status approvers.AccountStatus
+	// FreshStepUp answers whether the session is inside the step-up window (nil: never).
+	FreshStepUp func(ctx context.Context, t tenant.ID, sessionID string) (bool, error)
+	// Pinned reads a Request's definition version; nil is defstore.Pinned.
+	Pinned func(ctx context.Context, tx dbstore.Tx, tenant, id string, version int) (definitions.Published, error)
 }
 
 func (h *Handlers) fail(what string, err error) error {
@@ -157,6 +167,7 @@ func (h *Handlers) ListRequests(ctx context.Context, in api.ListRequestsInput) (
 		return nil, err
 	}
 	out := api.RequestPage{Items: []api.RequestSummary{}, Kinds: []api.RequestKind{}}
+	var listed []store.Request
 	err = h.read(ctx, tid, "list requests", func(ctx context.Context, tx dbstore.Tx) error {
 		page, err := store.List(ctx, tx, v, o)
 		switch {
@@ -167,6 +178,7 @@ func (h *Handlers) ListRequests(ctx context.Context, in api.ListRequestsInput) (
 		case err != nil:
 			return err
 		}
+		listed = page.Items
 		if out.Items, err = summaries(ctx, tx, tid, v, page.Items); err != nil {
 			return err
 		}
@@ -184,6 +196,9 @@ func (h *Handlers) ListRequests(ctx context.Context, in api.ListRequestsInput) (
 		return nil
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := h.markDecidable(ctx, tid, v, listed, out.Items); err != nil {
 		return nil, err
 	}
 	return api.ListRequests200{Body: out}, nil
@@ -273,19 +288,33 @@ func (h *Handlers) GetRequest(ctx context.Context, in api.GetRequestInput) (api.
 	if err != nil {
 		return nil, err
 	}
-	var out api.RequestDetail
-	err = h.read(ctx, tid, "read request", func(ctx context.Context, tx dbstore.Tx) error {
-		r, err := party(ctx, tx, v, in.RequestID)
-		if err != nil {
-			return err
-		}
-		out, err = detail(ctx, tx, tid, v, r)
-		return err
-	})
+	out, err := h.requestDetail(ctx, tid, v, in.RequestID)
 	if err != nil {
 		return nil, err
 	}
 	return api.GetRequest200{Body: out}, nil
+}
+
+// requestDetail is the Request page as the viewer may see it now.
+func (h *Handlers) requestDetail(ctx context.Context, tid tenant.ID, v requests.Viewer, id apitypes.UUID) (api.RequestDetail, error) {
+	var out api.RequestDetail
+	var req store.Request
+	err := h.read(ctx, tid, "read request", func(ctx context.Context, tx dbstore.Tx) (err error) {
+		if req, err = party(ctx, tx, v, id); err != nil {
+			return err
+		}
+		out, err = detail(ctx, tx, tid, v, req)
+		return err
+	})
+	if err != nil {
+		return out, err
+	}
+	rows := []api.RequestSummary{out.Request}
+	if err := h.markDecidable(ctx, tid, v, []store.Request{req}, rows); err != nil {
+		return out, err
+	}
+	out.Request = rows[0]
+	return out, nil
 }
 
 func detail(ctx context.Context, tx dbstore.Tx, tid tenant.ID, v requests.Viewer, r store.Request) (api.RequestDetail, error) {

@@ -145,6 +145,12 @@ func stageDecisions(ctx context.Context, tx dbstore.Tx, tenant, request string, 
 	return collectDecisions(rows, err)
 }
 
+// StageDecisions returns the decisions of one stage and plan hash at the current plan revision. It takes
+// no viewer: the caller has already read the Request as a party.
+func StageDecisions(ctx context.Context, tx dbstore.Tx, tenant, request string, stage int, planHash string) ([]Decision, error) {
+	return stageDecisions(ctx, tx, tenant, request, stage, planHash)
+}
+
 // maxDecisions bounds one Request's timeline read: far above any stage, quorum and reassignment count.
 const maxDecisions = 10000
 
