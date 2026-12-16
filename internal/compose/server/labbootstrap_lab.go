@@ -70,6 +70,7 @@ const (
 	winLabRealm  = "WIN.ACTIVEDIQ.TEST"
 	winLabTLS    = "dc1.win.activediq.test"
 	sambaLabBind = "svc-activediq@lab.activediq.test"
+	sambaLabDC   = "dc1.lab.activediq.test"
 )
 
 // errLabConfig names a missing variable only, never a value.
@@ -253,6 +254,7 @@ func (b *labBuild) serve(ctx context.Context) (*service.Redialer, func(), error)
 type labBuild struct {
 	cfg      ad.Config
 	bindName string
+	samba    bool
 	gate     *write.GateBook
 	epoch    *rights.EpochState
 	pins     *labPinStore
@@ -280,7 +282,7 @@ func newLabBuild(sp labSpec) (*labBuild, error) {
 	if err != nil {
 		return nil, errors.New("lab write gate")
 	}
-	return &labBuild{cfg: cfg, bindName: sp.BindName, gate: gate,
+	return &labBuild{cfg: cfg, bindName: sp.BindName, samba: sp.Kerberos == nil, gate: gate,
 		epoch: rights.NewEpochState(&labMemBaseline{}, labMemSink{}, nil), pins: &labPinStore{}}, nil
 }
 
@@ -327,7 +329,7 @@ func (b *labBuild) open(ctx context.Context) (service.Backend, error) {
 	// As in the shipping connector (compose/connector): one short-lived session per named DC with the lab's
 	// identity. Without it ReadPerDC answers CAPABILITY_UNSUPPORTED and USR-04 and PWD-03 fail (T-2553).
 	prov.OpenDC = func(ctx context.Context, host string) (*ad.Session, error) {
-		return ad.Open(ctx, b.cfg.ForDC(host))
+		return ad.Open(ctx, b.dcConfig(host))
 	}
 	svc, err := service.New(prov, service.Deps{Gate: b.gate, Epoch: b.epoch, Self: self})
 	if err != nil {
@@ -335,6 +337,17 @@ func (b *labBuild) open(ctx context.Context) (service.Backend, error) {
 	}
 	ok = true
 	return service.Backend{Server: svc.Server(), Dead: sess.Dead, Close: func() { sess.Close() }, Identity: ident, Self: self}, nil
+}
+
+// dcConfig is the session config for one named DC. The Samba lab's only DC publishes a name the host does not
+// resolve, behind a mapped port: it is reached at the configured address, verified against its own name.
+func (b *labBuild) dcConfig(host string) ad.Config {
+	if b.samba && strings.EqualFold(host, sambaLabDC) {
+		cfg := b.cfg
+		cfg.ServerName = sambaLabDC
+		return cfg
+	}
+	return b.cfg.ForDC(host)
 }
 
 // labMemBaseline is the in-memory rights.BaselineStore of a lab connector.
