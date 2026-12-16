@@ -365,3 +365,28 @@ func TestChildCountOfMissingObjectIsAnError(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A Plan context's read reaches the connector on the pinned DSA with pin_required set; a Plan context with
+// no pin is refused before the connector is reached; an Apply-side ctx sets no marker (R-CONN-PIN).
+func TestConnectorReadHonoursPinnedDsa(t *testing.T) {
+	f := &fakeConnector{parents: map[string]string{tUser: ""}}
+	r := setup(t, f)
+	plan := authority.WithPinRequired(ctxFor(tTenant, authority.DSAPins{tNC: tDSA}))
+	if _, err := r.Object(plan, authority.Pins{tNC: "dc1"}, tgt, tUser, false); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := parseUUID(tDSA)
+	if got := f.got[0]; !got.GetPinRequired() || string(got.GetDc().GetPinnedDsaGuid().GetValue()) != string(want) {
+		t.Fatalf("plan read: pin_required=%v dc=%v", got.GetPinRequired(), got.GetDc())
+	}
+	if _, err := r.Object(ctxFor(tTenant, authority.DSAPins{tNC: tDSA}), authority.Pins{tNC: "dc1"}, tgt, tUser, false); err != nil {
+		t.Fatal(err)
+	}
+	if f.got[1].GetPinRequired() {
+		t.Error("a read off the Plan ctx must not set pin_required")
+	}
+	n := len(f.got)
+	if _, err := r.Object(authority.WithPinRequired(ctxFor(tTenant, nil)), nil, tgt, tUser, false); !errors.Is(err, ErrReadPin) || len(f.got) != n {
+		t.Fatalf("an unpinned Plan read: err=%v, reached the connector=%v", err, len(f.got) != n)
+	}
+}

@@ -52,6 +52,8 @@ func (v Violation) String() string {
 		return fmt.Sprintf("%s: %s [pipeline behaviour] %s", v.Pos, v.Check, v.Msg)
 	case "I2":
 		return fmt.Sprintf("%s: %s [ADM-134 invariant I-2] %s", v.Pos, v.Check, v.Msg)
+	case checkCreateVerify, checkVerdict:
+		return fmt.Sprintf("%s: %s [ADR-0005 amendment M2b-F4K] %s", v.Pos, v.Check, v.Msg)
 	}
 	return fmt.Sprintf("%s: %s [rule 13] %s", v.Pos, v.Check, v.Msg)
 }

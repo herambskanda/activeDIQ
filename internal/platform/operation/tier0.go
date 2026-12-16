@@ -3,14 +3,12 @@ package operation
 import (
 	"context"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
-	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 // The two sources of a tier0_after_write finding (ADR-0005 rule 7), and the Action's own Verify.
@@ -45,8 +43,9 @@ type tier0Report struct {
 // unclassified is the audit/alert text of a finding with no basis.
 const unclassified = "unclassified"
 
-// render gives "guid:C2,C5" or "guid:unclassified" per finding.
+// render gives "guid:C2,C5" or "guid:unclassified" per finding, cleaned and capped.
 func render(fs []step.Tier0Finding) []string {
+	fs = CleanFindings(fs)
 	out := make([]string, len(fs))
 	for i, f := range fs {
 		b := unclassified
@@ -58,20 +57,38 @@ func render(fs []step.Tier0Finding) []string {
 	return out
 }
 
-// details are the audit details of the verify_failed event. Details are sorted by key.
+// reportFor completes a finding: an Action that named nothing means the target, unclassified.
+func (c *claimed) reportFor(rep *tier0Report) tier0Report {
+	out := tier0Report{source: Tier0SourceAction, dc: c.op.Pins[c.plan.Target.NC]}
+	if rep != nil {
+		out = *rep
+	}
+	if len(out.findings) == 0 {
+		out.findings = []step.Tier0Finding{{Object: c.plan.Target.GUID}}
+	}
+	return out
+}
+
+// details are the audit details of a finding. Details are sorted by key. An event may name a dc only
+// beside the step's credential_id (requireCredentialDetail), so a step without one says finding_dc.
 func (t *tier0Report) details(c *claimed) []audit.Detail {
 	if t == nil {
 		return nil
 	}
-	findings := t.findings
-	if len(findings) == 0 { // the Action reported none: the target is the finding, unclassified
-		findings = []step.Tier0Finding{{Object: c.plan.Target.GUID}}
+	rep := c.reportFor(t)
+	dc := BoundText(rep.dc, maxDCName)
+	kv := []any{"finding_dc", dc}
+	if c.credentialID != "" && !c.unresolved {
+		kv = []any{"credential_id", c.credentialID, "dc", dc}
 	}
-	kv := []any{"dc", t.dc, "objects", strings.Join(render(findings), ";")}
-	if t.also != "" {
-		kv = append(kv, "other_reason", t.also)
+	kv = append(kv, "objects", strings.Join(render(rep.findings), ";"))
+	if n := len(rep.findings) - MaxFindings; n > 0 {
+		kv = append(kv, "objects_omitted", n)
 	}
-	kv = append(kv, "source", t.source)
+	if rep.also != "" {
+		kv = append(kv, "other_reason", rep.also)
+	}
+	kv = append(kv, "source", rep.source)
 	return detail(kv...)
 }
 
@@ -86,20 +103,6 @@ func otherReason(merr, verr error, v Verdict) string {
 		return v.Reason
 	}
 	return ""
-}
-
-// tier0Alert raises the critical alert after the recording transaction committed. It names the
-// objects, their bases or unclassified, the source, the DC, the step and the initiator chain.
-func (r *Runner) tier0Alert(ctx context.Context, c *claimed, rep *tier0Report) {
-	a := Alert{Severity: "critical", Reason: ReasonTier0AfterWrite, Operation: string(c.key.Operation),
-		Step: c.key, Initiator: c.op.Chain, Source: Tier0SourceAction, DC: c.op.Pins[c.plan.Target.NC]}
-	if rep != nil {
-		a.Objects, a.Source, a.DC = rep.findings, rep.source, rep.dc
-	}
-	if len(a.Objects) == 0 {
-		a.Objects = []step.Tier0Finding{{Object: c.plan.Target.GUID}}
-	}
-	r.alert(ctx, a)
 }
 
 // rereadTier0 is the server's own guard (source 2): it reads, live, the Tier-0 fact of the target and
@@ -132,12 +135,14 @@ func (r *Runner) rereadTier0(ctx context.Context, c *claimed) *tier0Report {
 	return rep
 }
 
-// readTier0 reports whether tg counts as tier0 and the DC the deciding read was made on.
+// readTier0 reports whether tg counts as tier0 and the DC the deciding read was made on. The read goes
+// through the operation's Pinned handle; the one other-DC fallback is Pinned.withOther.
 func (r *Runner) readTier0(ctx context.Context, c *claimed, tg authority.TargetRef) (bool, string) {
 	q := authority.FactsQuery{Target: tg, Tier0: true}
 	pin := c.op.Pins[tg.NC]
+	pinned := r.pinnedOf(Descriptor{Target: TargetAD}, c.op.Tenant, c.op.Pins, c.op.DSAs, c.op.PinExact)
 	for try := 1; ; try++ {
-		f, err := r.cfg.Facts.Facts(rereadCtx(ctx, c.op.Tenant, c.op.DSAs), c.op.Pins, q)
+		f, err := r.cfg.Facts.Facts(pinned.StepCtx(ctx), pinned.Pins(), q)
 		if err == nil {
 			return f.Tier0, pin
 		}
@@ -151,24 +156,11 @@ func (r *Runner) readTier0(ctx context.Context, c *claimed, tg authority.TargetR
 		pctx := authority.WithTenant(ctx, c.op.Tenant.String())
 		if p, err := fp.PinOther(pctx, tg.Connection, tg.NC, DCPin{Host: pin, DSAGUID: c.op.DSAs[tg.NC]}); err == nil &&
 			p.Host != "" && validDSAGUID(p.DSAGUID) && !strings.EqualFold(p.Host, pin) && !strings.EqualFold(p.DSAGUID, c.op.DSAs[tg.NC]) {
-			pins := cloneMap(c.op.Pins)
-			pins[tg.NC] = p.Host
-			dsas := maps.Clone(c.op.DSAs)
-			if dsas == nil {
-				dsas = authority.DSAPins{}
-			}
-			dsas[tg.NC] = p.DSAGUID
-			if f, err := r.cfg.Facts.Facts(rereadCtx(ctx, c.op.Tenant, dsas), pins, q); err == nil {
+			other := pinned.withOther(tg.NC, p)
+			if f, err := r.cfg.Facts.Facts(other.StepCtx(ctx), other.Pins(), q); err == nil {
 				return f.Tier0, p.Host
 			}
 		}
 	}
 	return true, pin // still unknown on every DC tried: counts as tier0
 }
-
-// rereadCtx carries what every live read needs: the tenant and the DSA GUID pins (as liveFacts does).
-func rereadCtx(ctx context.Context, tn tenant.ID, dsas authority.DSAPins) context.Context {
-	return authority.WithDSAPins(authority.WithTenant(ctx, tn.String()), maps.Clone(dsas))
-}
-
-func cloneMap(m authority.Pins) authority.Pins { return maps.Clone(m) }

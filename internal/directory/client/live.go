@@ -15,6 +15,9 @@ import (
 var (
 	// ErrRefreshConnection: the connection is not a live connection of the tenant.
 	ErrRefreshConnection = errors.New("client: live refresh: connection not found for this tenant")
+	// ErrRefreshPin: the refresh was not given the one naming context and DC the write is pinned to; it is
+	// never read on a DC the connector picks (ADR-0005 amendment M2b-F4K P4c, 20a).
+	ErrRefreshPin = errors.New("client: live refresh: needs exactly one naming context pinned by the write")
 	// ErrRefreshGone: the live read found no such object, so no fact about it is advanced.
 	ErrRefreshGone = errors.New("client: live refresh: the object no longer exists")
 )
@@ -53,17 +56,26 @@ func NewInventoryRefresher(conns ConnectionSource, reads Reads, st FactsStore, n
 // the stored as-of can only understate freshness. The connection is resolved under tid first, so a
 // ref of another tenant is refused before any directory is contacted. On any failure, including an
 // object that is gone, nothing is stored and the error is returned.
-func (r *InventoryRefresher) RefreshCorrelations(ctx context.Context, tid tenant.ID, ref inventory.Ref) (time.Time, error) {
+func (r *InventoryRefresher) RefreshCorrelations(ctx context.Context, tid tenant.ID, ref inventory.Ref, pins authority.Pins) (time.Time, error) {
 	if tid.IsZero() || !ref.Valid() {
 		return time.Time{}, ErrInvalidOp
+	}
+	if len(pins) != 1 {
+		return time.Time{}, ErrRefreshPin
+	}
+	var nc authority.NamingContextID
+	for k := range pins {
+		nc = k
 	}
 	conn, err := r.conns.Get(ctx, tid, connection.ID(ref.Connection))
 	if err != nil || string(conn.ID) != string(ref.Connection) || conn.RetiredAt != nil {
 		return time.Time{}, ErrRefreshConnection
 	}
 	at := r.now().UTC()
-	got, err := r.reads.Object(authority.WithTenant(ctx, tid.String()), nil,
-		authority.TargetRef{Connection: string(ref.Connection), GUID: string(ref.Object)}, string(ref.Object), true)
+	// Read on the write's DC (the DSA is in ctx, authority.WithDSAPins). An object outside the write's
+	// naming context is not found there and the refresh fails; it is never read unpinned.
+	got, err := r.reads.Object(authority.WithTenant(ctx, tid.String()), pins,
+		authority.TargetRef{Connection: string(ref.Connection), GUID: string(ref.Object), NC: nc}, string(ref.Object), true)
 	if err != nil {
 		return time.Time{}, err
 	}

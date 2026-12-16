@@ -248,7 +248,8 @@ verify_failed     -> undone             the undo operation's inverse step verifi
   | `operation.apply` | runs one chunk. This includes a held `Store` step once it is approved |
   | `operation.verify` | drives deferred verification of `applied` steps (Entra, or a lost DC) |
   | `operation.reconcile` | per tenant, under a lease: recovers steps whose claim lapsed |
-  | `operation.sweep` | per tenant, under a lease: re-drives stalled operations, detects terminal operations as a backstop, abandons stale plans, deletes expired transient secrets (rule 9) |
+  | `operation.sweep` | per tenant, under a lease: re-drives stalled operations, detects terminal operations as a backstop, abandons stale plans, deletes expired transient secrets (rule 9), fails plans past their planning deadline, purges idempotency fingerprints older than 24 h |
+  | `operation.planexpire` | per operation and plan revision: fails as `plan_failed` an inline plan past its planning deadline; queued by `operation.sweep` |
 
 - **These kinds run with a tenant-bound context and a `TenantTx` runner, not inside one wrapper transaction.**
   - Their body opens short `WithTenantTx` transactions itself, through the wrapper-provided runner.
@@ -714,6 +715,8 @@ audit              -> audit/canon, audit/chain, authority, jobs, notify, operati
 authz              -> audit, authority, operation/step, store, tenant
 authn              -> audit, authority, notify, operation/step, store, tenant
 operation          -> audit, audit/canon, authn, authority, authz, jobs, notify, operation/step, personal, store, tenant
+operation/opalert  -> audit, authority, jobs, notify, operation, operation/step, store, tenant
+securityalerts     -> audit, authn, authority, authz, operation, operation/step, store, tenant
 module             -> authz, operation
 authz/actions      -> authz, operation, (anything operation may import)
 authn/actions      -> authn, operation, (anything operation may import)
@@ -1271,3 +1274,20 @@ carry no attribute (the connector refuses one for these kinds), so they were rep
 - A true no-change returns **no step** (the operation ends `no_change`). Plan does this for unlock, enable and disable.
 - An Action whose step has an empty Diff must set the marker; `TestNoUnmarkedEmptyDiffSteps` fails for a registered ad Action that does not.
 - Audit events of these kinds name the kind and the target, with no attribute rows. Digests and the connector contract are unchanged.
+
+## Amendment 2026-12-13 (M2b): Verify alerts reach SIEM sinks through `audit.forward`
+
+Ratified 2026-12-13. It also records the rule 13 entry of `operation/opalert` (in the `dag` block above).
+
+Rule 7's "every EP-9 sink" is met for SIEM sinks by `audit.forward`, with no separate alert sink, provided that:
+
+- (a) every path that raises a Verify alert (inline, deferred read-back, superseded attempt) writes in the deciding transaction an audit event carrying reason, objects with bases or `unclassified`, source, DC, operation, step and initiator chain;
+- (b) the forwarder sends it with the alert's severity, and no destination setting lowers or filters it;
+- (c) delivery is at least once only as far as the transport acknowledges: syslog does not, so a record on a connection that then fails can be lost (accepted residual);
+- (d) a sink that is behind or failing alerts tenant owners (rule 11), an M2-exit item.
+
+As built: the sink is `notify/syslog.Forwarder`; syslog severity is 2 for `alert_severity` `critical`, 3 for `high`, 6 otherwise.
+
+- **What is sent** for an event: chain identifiers (tenant, `seq`, hash, previous hash), event id, kind, time, requester and via principal ids, component, connection, target GUID and class, parent, operation, item, step, outcome, reason, plan hash, the details, and for each change the attribute name, the secret mark and the value counts. **No attribute value leaves in any form:** no clear value, no value reference, no commitment, no display snapshot. Checkpoints are sent whole.
+- **This deviates from rule 11 "Personal values", ratified by the CEO on 2026-12-13 until milestone M3** ("build readable values in M3"). Clear values by default (with erasure honoured), the per-sink `pseudonymous` setting and the settings-page warning about erasure are built in M3. Until then forwarding sends no attribute value in any form, and ADM-198 is not complete.
+- **Size.** No record on the wire exceeds 8192 octets, which a receiver must accept in full. A longer one is sent as `event_part` messages with `part`, `parts`, `seq` and the same severity; their `data` fields, joined in order, are the record. Nothing is cut, and the cursor advances only after every part is written.

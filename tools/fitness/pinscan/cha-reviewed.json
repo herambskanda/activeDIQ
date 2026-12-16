@@ -1,0 +1,32 @@
+[
+  {
+    "site": "internal/directory/client/perdc.go (*directory/client.ConnectorPerDC).readOne PerDCTransport.ReadPerDC",
+    "verdict": "noise",
+    "why": "reporting per-DC replication read; only CHA links it (closure edge), the type-flow graph finds no root; TestPerDCNotReachableFromOperationRoots holds that"
+  },
+  {
+    "site": "internal/directory/sync/engine.go (*directory/sync.Engine).connect Reader.Describe",
+    "verdict": "noise",
+    "why": "sync describe: only CHA links it through the sync job dispatch; TestSyncReadsNotReachableFromOperationRoots holds that no operation phase reaches it"
+  },
+  {
+    "site": "internal/directory/sync/engine.go (*directory/sync.readJob).stream Reader.ScopedSearch",
+    "verdict": "noise",
+    "why": "sync inventory stream: only CHA links it through the sync job dispatch; TestSyncReadsNotReachableFromOperationRoots holds that no operation phase reaches it"
+  },
+  {
+    "site": "internal/directory/sync/engine.go directory/sync.schemaSecrets Reader.DescribeSchema",
+    "verdict": "noise",
+    "why": "sync schema read: only CHA links it through the sync job dispatch; TestSyncReadsNotReachableFromOperationRoots holds that no operation phase reaches it"
+  },
+  {
+    "site": "internal/directory/sync/engine_pwchange.go (*directory/sync.readJob).askPasswordChange Reader.Read",
+    "verdict": "noise",
+    "why": "password-change polling: only CHA links it through the sync job dispatch; TestSyncReadsNotReachableFromOperationRoots holds that no operation phase reaches it"
+  },
+  {
+    "site": "internal/directory/sync/engine_ranged.go (*directory/sync.readJob).completeMembers Reader.Read",
+    "verdict": "noise",
+    "why": "ranged member completion: only CHA links it through the sync job dispatch; TestSyncReadsNotReachableFromOperationRoots holds that no operation phase reaches it"
+  }
+]

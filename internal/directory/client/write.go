@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/skenzeriq/activediq/internal/directory/accountkind"
+	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/directory/writechange"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
@@ -160,8 +161,12 @@ func (r Result) Tier0AfterWrite() []step.Tier0Finding {
 	return out
 }
 
-// basisName is "C2" for TIER0_BASIS_C2_PROTECTED_GROUP_MEMBER.
+// basisName is "C2" for TIER0_BASIS_C2_PROTECTED_GROUP_MEMBER and "designated" for
+// TIER0_BASIS_CUSTOMER_DESIGNATED, the reverse of basisWire.
 func basisName(b connectorv1.Tier0Basis) string {
+	if b == connectorv1.Tier0Basis_TIER0_BASIS_CUSTOMER_DESIGNATED {
+		return string(inventory.BasisDesignated)
+	}
 	n := strings.TrimPrefix(b.String(), "TIER0_BASIS_")
 	if i := strings.IndexByte(n, '_'); i > 0 {
 		return n[:i]
@@ -271,6 +276,9 @@ func (c *Client) Write(ctx context.Context, s step.Step, op WriteOp) (Result, er
 		return Result{}, fmt.Errorf("%w: nil DSA GUID", ErrNoDSAPin)
 	}
 	pins := authority.Pins{nc: host}
+	// The step's own DC: the guard's facts read, the Tier-0 refresh and every later read on this ctx go to
+	// the DSA the write goes to (rule 5; ADR-0005 amendment M2b-F4K P4c).
+	ctx = authority.WithDSAPins(authority.WithPins(ctx, pins), authority.DSAPins{nc: dsa})
 	facts, err := c.facts.Facts(ctx, pins, s.FactsQuery())
 	if err != nil {
 		return Result{}, fmt.Errorf("client: reading live facts: %w", err)

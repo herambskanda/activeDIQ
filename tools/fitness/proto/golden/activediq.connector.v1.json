@@ -2959,6 +2959,12 @@
           "name": "include_password_change",
           "type": "bool",
           "card": "singular"
+        },
+        {
+          "number": 18,
+          "name": "pin_required",
+          "type": "bool",
+          "card": "singular"
         }
       ],
       "reservedRanges": [

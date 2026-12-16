@@ -41,6 +41,9 @@ type FakeDirectory struct {
 	writes  int
 	changes int
 	failErr error // when set, Write counts the call and refuses it with this error
+
+	noting bool     // Plan is running: record the objects read
+	asked  []string // the GUIDs read while noting
 }
 
 // NewFakeDirectory returns an empty fake directory.
@@ -59,7 +62,38 @@ func (d *FakeDirectory) Seed(guid, attribute string, values ...string) {
 func (d *FakeDirectory) Read(guid, attribute string) []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.askedLocked(guid)
 	return slices.Clone(d.objs[guid][attribute])
+}
+
+// Asked records that the Action asked its reader for the object guid. A fake reader calls it with the
+// GUID it was given, before it decides whether it knows the object, so a Plan that reads an object it
+// did not declare is seen (plan-reads-only-addressed). Read records its own GUID.
+func (d *FakeDirectory) Asked(guid string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.askedLocked(guid)
+}
+
+func (d *FakeDirectory) askedLocked(guid string) {
+	if d.noting && guid != "" {
+		d.asked = append(d.asked, guid)
+	}
+}
+
+// noteReads starts recording; takeReads stops it and returns what was read.
+func (d *FakeDirectory) noteReads() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.noting, d.asked = true, nil
+}
+
+func (d *FakeDirectory) takeReads() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := d.asked
+	d.noting, d.asked = false, nil
+	return out
 }
 
 // Write applies m. Like the real write API it needs a live Step: the call is counted first, then a

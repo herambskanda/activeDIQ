@@ -91,22 +91,63 @@ func an8ThrottledKnownEqualsUnknown(t an8T, tg an8Target) {
 
 	// In the delay window every throttled answer equals the untried baseline, so "throttled" is not
 	// observable at all; known, unknown, non-local and disabled are therefore also equal to each other.
-	ip := "198.51.100.2"
-	u := tg.Do(unknown, an8Wrong, ip)
+	// The delay is per (name, source), so each probe comes from the source that throttled its name.
+	knownIP, unknownIP, nonLocalIP, disabledIP := "198.51.100.10", "198.51.100.11", "198.51.100.12", "198.51.100.13"
+	u := tg.Do(unknown, an8Wrong, unknownIP)
 	assertSameAnswer(t, "throttled unknown vs untried baseline", u, base)
-	assertSameAnswer(t, "throttled known (wrong password) vs untried baseline", tg.Do(an8Seeds.Known, an8Wrong, ip), base)
-	assertSameAnswer(t, "throttled known (right password) vs untried baseline", tg.Do(an8Seeds.Known, an8Seeds.Password, ip), base)
-	assertSameAnswer(t, "throttled non-local vs untried baseline", tg.Do(an8Seeds.NonLocal, an8Wrong, ip), base)
-	assertSameAnswer(t, "throttled disabled vs untried baseline", tg.Do(an8Seeds.Disabled, an8Wrong, ip), base)
+	assertSameAnswer(t, "throttled known (wrong password) vs untried baseline", tg.Do(an8Seeds.Known, an8Wrong, knownIP), base)
+	assertSameAnswer(t, "throttled known (right password) vs untried baseline", tg.Do(an8Seeds.Known, an8Seeds.Password, knownIP), base)
+	assertSameAnswer(t, "throttled non-local vs untried baseline", tg.Do(an8Seeds.NonLocal, an8Wrong, nonLocalIP), base)
+	assertSameAnswer(t, "throttled disabled vs untried baseline", tg.Do(an8Seeds.Disabled, an8Wrong, disabledIP), base)
 	if u.Status != 401 {
 		t.Errorf("throttled answer status = %d, want the uniform 401", u.Status)
 	}
 
 	// Past the rule-3 window, the answers are still the same for every name.
 	tg.Advance(an8DelayWindow + time.Second)
-	ip = "198.51.100.3"
-	assertSameAnswer(t, "after the window, known vs untried baseline", tg.Do(an8Seeds.Known, an8Wrong, ip), base)
-	assertSameAnswer(t, "after the window, unknown vs untried baseline", tg.Do(unknown, an8Wrong, ip), base)
+	assertSameAnswer(t, "after the window, known vs untried baseline", tg.Do(an8Seeds.Known, an8Wrong, knownIP), base)
+	assertSameAnswer(t, "after the window, unknown vs untried baseline", tg.Do(unknown, an8Wrong, unknownIP), base)
+}
+
+// FR-36, AC-22: failures from one source never delay the same name from another.
+func an8OtherSourceCannotLockOwner(t an8T, tg an8Target) {
+	t.Helper()
+	const attacker, owner = "198.51.100.40", "203.0.113.40"
+	for i := 0; i < 20; i++ {
+		tg.Do(an8Seeds.Known, an8Wrong, attacker)
+	}
+	for i := 0; i < 30; i++ { // and keeps trying once a minute
+		tg.Advance(time.Minute)
+		tg.Do(an8Seeds.Known, an8Wrong, attacker)
+	}
+	before := tg.Pending()
+	if r := tg.Do(an8Seeds.Known, an8Seeds.Password, owner); r.Status != 204 || tg.Pending() != before+1 {
+		t.Fatalf("the owner from another source answered %d: one source must not delay another", r.Status)
+	}
+}
+
+// FR-36: an attempt refused inside its delay is neither counted nor allowed to extend the delay.
+func an8ThrottledTryNotCounted(t an8T, tg an8Target) {
+	t.Helper()
+	const ip = "198.51.100.41"
+	for i := 0; i < an8BurstFails; i++ { // the fifth failure sets a delay of one second
+		tg.Do(an8Seeds.Known, an8Wrong, ip)
+	}
+	for i := 0; i < 20; i++ {
+		tg.Do(an8Seeds.Known, an8Wrong, ip)
+	}
+	tg.Advance(2 * time.Second)
+	if r := tg.Do(an8Seeds.Known, an8Seeds.Password, ip); r.Status != 204 {
+		t.Fatalf("the right password after the one-second delay answered %d: throttled tries were counted", r.Status)
+	}
+}
+
+func TestThrottleOtherSourceCannotLockOwner(t *testing.T) {
+	an8OtherSourceCannotLockOwner(t, newRealTarget(t))
+}
+
+func TestThrottledTryNotCounted(t *testing.T) {
+	an8ThrottledTryNotCounted(t, newRealTarget(t))
 }
 
 func an8NeverAnswersPerAccount429(t an8T, tg an8Target) {
@@ -175,7 +216,7 @@ func an8ThrottleKeyIgnoresExistence(t an8T, tg an8Target) {
 	// Spelling variants reach the same key (trim, NFC, case-fold).
 	base := len(tg.Keys())
 	for _, v := range []string{"  " + an8Seeds.Known + " ", strings.ToUpper(an8Seeds.Known)} {
-		tg.Do(v, an8Wrong, "198.51.100.21")
+		tg.Do(v, an8Wrong, "198.51.100.20")
 	}
 	if got := len(tg.Keys()); got != base {
 		t.Errorf("trim/case variants of %q created %d new keys, want 0", an8Seeds.Known, got-base)
@@ -205,9 +246,9 @@ func an8TableFullIsNameIndependent(t an8T, tg an8Target) {
 	tg.Do(an8Seeds.Known, an8Wrong, "198.51.100.29") // Known is keyed before the table fills
 	tg.FillTable()
 	ip := "198.51.100.30"
-	keyedBefore := tg.Do(an8Seeds.Known, an8Wrong, ip)     // an existing key
-	newKnown := tg.Do(an8Seeds.Disabled, an8Wrong, ip)     // a new key for a real account
-	newUnknown := tg.Do("never-seen-before", an8Wrong, ip) // a new key for no account
+	keyedBefore := tg.Do(an8Seeds.Known, an8Wrong, "198.51.100.29") // an existing key
+	newKnown := tg.Do(an8Seeds.Disabled, an8Wrong, ip)              // a new key for a real account
+	newUnknown := tg.Do("never-seen-before", an8Wrong, ip)          // a new key for no account
 	assertSameAnswer(t, "table full: new real name vs new unknown name", newKnown, newUnknown)
 	// A new key and an old key must look alike, or "overflow" tells an attacker the name was not tried.
 	assertSameAnswer(t, "table full: new real name vs untried baseline", newKnown, base)

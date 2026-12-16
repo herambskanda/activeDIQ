@@ -33,6 +33,8 @@ type dirFake struct {
 	objs   map[string]client.ObjectState
 	bin    bool
 	writes []client.WriteOp
+	// searched records each ChildByRDN as "attr=rdn under parent".
+	searched []string
 	// children is the child count served for an OU; members holds "group/member" pairs of direct members.
 	children map[string]*client.ChildCount
 	members  map[string]bool
@@ -62,6 +64,17 @@ func (d *dirFake) ObjectWithChildCount(_ context.Context, _ authority.Pins, t au
 	}
 	st.ChildCount = d.children[t.GUID]
 	return st, nil
+}
+
+func (d *dirFake) ChildByRDN(_ context.Context, _ authority.Pins, parent authority.TargetRef, attr, rdn string) ([]client.ObjectState, error) {
+	d.searched = append(d.searched, attr+"="+rdn+" under "+parent.GUID)
+	var out []client.ObjectState
+	for g, st := range d.objs {
+		if !st.Deleted && st.Parent == parent.GUID && strings.EqualFold(st.RDN, rdn) {
+			out = append(out, client.ObjectState{Exists: true, GUID: g})
+		}
+	}
+	return out, nil
 }
 
 func (d *dirFake) DirectMember(_ context.Context, _ authority.Pins, g, m authority.TargetRef) (bool, error) {

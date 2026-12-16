@@ -1,0 +1,76 @@
+[
+  {
+    "site": "internal/directory/client/reads.go (*directory/client.ConnectorReads).read ReadTransport.Read",
+    "rule": "R-XPORT",
+    "carrier": "ConnectorReads.request sets DcSelection and pin_required before this funnel",
+    "phases_allowed": [
+      "apply",
+      "apply/verify(action body)",
+      "approve",
+      "evaluate",
+      "observe/inverse(action body)",
+      "plan(action body)",
+      "plan-chunk",
+      "reconcile",
+      "replan",
+      "submit",
+      "submit/plan",
+      "sweep",
+      "undo",
+      "verify",
+      "jobs",
+      "handler-submit"
+    ],
+    "test": "TestConnectorReadHonoursPinnedDsa",
+    "reviewer": "security-architect 2026-12-14"
+  },
+  {
+    "site": "internal/directory/client/verify.go (*directory/client.Client).VerifyConnection VerifyTransport.VerifyConnection",
+    "rule": "R-CONN",
+    "carrier": "buildVerifyRequest binds one connection and reads rootDSE only",
+    "phases_allowed": [],
+    "test": "TestVerifyConnectionNotReachableFromOperationRoots",
+    "reviewer": "security-architect 2026-12-14"
+  },
+  {
+    "site": "internal/modules/helpdesk/live.go (modules/helpdesk.rbacScope).Holds FactsReader.Facts",
+    "rule": "R-DISPLAY",
+    "carrier": "identity verification only, no write DC is chosen",
+    "phases_allowed": [],
+    "test": "TestDisplayReadNotReachableFromOperationRoots",
+    "reviewer": "security-architect 2026-12-14"
+  },
+  {
+    "site": "internal/modules/helpdesk/live.go (modules/helpdesk.liveAccounts).Account attributeReader.Attributes",
+    "rule": "R-DISPLAY",
+    "carrier": "help-desk destination display and eligibility, no write DC is chosen (H15)",
+    "phases_allowed": [],
+    "test": "TestDisplayReadNotReachableFromOperationRoots",
+    "reviewer": "security-architect 2026-12-14"
+  },
+  {
+    "site": "internal/platform/rbac/backing_live.go (*platform/rbac.liveRoots).Resolve FactsReader.Facts",
+    "rule": "R-ROOT",
+    "carrier": "authority.PinsFrom(ctx) and RootNCs; a root with no pinned NC is read unpinned: an incomplete chain fails closed, a stale complete chain can still grant for one replication window after the root moves (accepted residual)",
+    "phases_allowed": [
+      "apply",
+      "apply/verify(action body)",
+      "approve",
+      "evaluate",
+      "observe/inverse(action body)",
+      "plan(action body)",
+      "plan-chunk",
+      "reconcile",
+      "replan",
+      "submit",
+      "submit/plan",
+      "sweep",
+      "undo",
+      "verify",
+      "jobs",
+      "handler-submit"
+    ],
+    "test": "TestBackingGuardRootOtherNcUnderRRoot",
+    "reviewer": "security-architect 2026-12-14"
+  }
+]

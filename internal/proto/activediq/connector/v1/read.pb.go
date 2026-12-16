@@ -724,8 +724,12 @@ type ReadRequest struct {
 	// and classifies it itself: no descriptor byte ever crosses this contract. The caller asks only for
 	// users; the connector does not decide the class.
 	IncludePasswordChange bool `protobuf:"varint,17,opt,name=include_password_change,json=includePasswordChange,proto3" json:"include_password_change,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// The caller is planning an operation that is pinned to one DC (ADR-0005 rule 5): the connector
+	// refuses the read with INVALID_ARGUMENT when dc.pinned_dsa_guid is unset, and never picks another
+	// DC (R-CONN-PIN). Unset: the connector may choose a DC as for any read.
+	PinRequired   bool `protobuf:"varint,18,opt,name=pin_required,json=pinRequired,proto3" json:"pin_required,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ReadRequest) Reset() {
@@ -817,6 +821,13 @@ func (x *ReadRequest) GetIncludeChildCount() bool {
 func (x *ReadRequest) GetIncludePasswordChange() bool {
 	if x != nil {
 		return x.IncludePasswordChange
+	}
+	return false
+}
+
+func (x *ReadRequest) GetPinRequired() bool {
+	if x != nil {
+		return x.PinRequired
 	}
 	return false
 }
@@ -1779,7 +1790,7 @@ const file_activediq_connector_v1_read_proto_rawDesc = "" +
 	"\x05batch\x18\x01 \x01(\v2#.activediq.connector.v1.SearchBatchH\x00R\x05batch\x12N\n" +
 	"\x0eroot_completed\x18\x02 \x01(\v2%.activediq.connector.v1.RootCompletedH\x00R\rrootCompleted\x12G\n" +
 	"\tcompleted\x18\x03 \x01(\v2'.activediq.connector.v1.SearchCompletedH\x00R\tcompletedB\a\n" +
-	"\x05event\"\xde\x03\n" +
+	"\x05event\"\x81\x04\n" +
 	"\vReadRequest\x12E\n" +
 	"\n" +
 	"connection\x18\x01 \x01(\v2%.activediq.connector.v1.ConnectionRefR\n" +
@@ -1793,7 +1804,8 @@ const file_activediq_connector_v1_read_proto_rawDesc = "" +
 	"\x18max_values_per_attribute\x18\x06 \x01(\rR\x15maxValuesPerAttribute\x12#\n" +
 	"\rinclude_tier0\x18\a \x01(\bR\fincludeTier0\x12.\n" +
 	"\x13include_child_count\x18\x10 \x01(\bR\x11includeChildCount\x126\n" +
-	"\x17include_password_change\x18\x11 \x01(\bR\x15includePasswordChangeJ\x04\b\b\x10\x10\"\xe4\x02\n" +
+	"\x17include_password_change\x18\x11 \x01(\bR\x15includePasswordChange\x12!\n" +
+	"\fpin_required\x18\x12 \x01(\bR\vpinRequiredJ\x04\b\b\x10\x10\"\xe4\x02\n" +
 	"\n" +
 	"ReadHeader\x12<\n" +
 	"\x05entry\x18\x01 \x01(\v2&.activediq.connector.v1.DirectoryEntryR\x05entry\x12?\n" +

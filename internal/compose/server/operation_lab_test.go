@@ -30,6 +30,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 	"github.com/skenzeriq/activediq/internal/testlab"
 )
@@ -136,6 +137,9 @@ func resetAction(t *testing.T, conn, nc string) operation.Action {
 	a, err := operation.Define(operation.Typed[resetIn, resetPayload, resetOut]{
 		Descriptor: operation.Descriptor{ID: "objects.user.reset_password", Version: 1, Permission: "objects.user.reset_password", ScopeClass: authz.ScopeTenant,
 			Input: "#/components/schemas/ResetPassword", Target: operation.TargetAD, Reversibility: operation.Irreversible, AuditKind: "directory.user.password_reset"},
+		Addressed: func(in resetIn) []operation.AddressedRef {
+			return []operation.AddressedRef{{Ref: authority.TargetRef{Connection: conn, GUID: in.GUID, Class: "user", NC: authority.NamingContextID(nc)}}}
+		},
 		Plan: func(_ context.Context, _ operation.PlanContext, in resetIn) ([]operation.TypedStep[resetPayload], error) {
 			return []operation.TypedStep[resetPayload]{{Plan: operation.StepPlan{
 				Target: authority.TargetRef{Connection: conn, GUID: in.GUID, Class: "user", NC: authority.NamingContextID(nc)},
@@ -283,7 +287,7 @@ func newLabRigWith(t *testing.T, s *storetest.Server, actions func(*testing.T, l
 		}
 		jr := jobs.NewRegistry()
 		runner, err := operation.NewRunner(operation.Config{SecretAttr: secretattr.IsStatic, DB: e.db, Audit: ch, Authz: az, Registry: areg, Facts: facts, Jobs: jr, Credentials: connectionCredentials{reg},
-			Keys: fixedKeys{}, Pinner: labPin, Settings: labSettings{}, Component: "lab"})
+			Keys: fixedKeys{}, Pinner: labPin, Settings: labSettings{}, Component: "lab", Scope: labScope{nc: nc}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -464,4 +468,16 @@ type labSiteDCs struct{ dsa, site string }
 
 func (l labSiteDCs) WritableDCs(context.Context, string, authority.NamingContextID) ([]client.WritableDC, error) {
 	return []client.WritableDC{{Host: "localhost", DSAGUID: l.dsa, Site: l.site}}, nil
+}
+
+// labScope is an inventory that knows every object, in the lab's naming context with a complete ancestry:
+// the lab test is about the pin and the write decision, not about the sync.
+type labScope struct{ nc string }
+
+func (l labScope) InventoryFacts(_ context.Context, _ store.Tx, _ tenant.ID, qs []authority.FactsQuery) ([]operation.InventoryFacts, error) {
+	out := make([]operation.InventoryFacts, len(qs))
+	for i := range qs {
+		out[i] = operation.InventoryFacts{Found: true, NC: authority.NamingContextID(l.nc), Facts: authority.Facts{Exists: true, AncestorsComplete: true}}
+	}
+	return out, nil
 }
