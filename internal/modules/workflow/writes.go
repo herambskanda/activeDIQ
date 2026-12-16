@@ -14,10 +14,10 @@ func noEngine() error {
 	return apitypes.NotImplemented("approval workflows cannot be changed by this version")
 }
 
-// WithdrawRequest implements api.Handlers.
-func (h *Handlers) WithdrawRequest(context.Context, api.WithdrawRequestInput) (api.WithdrawRequestOutput, error) {
-	return nil, noEngine()
-}
+// Resubmit and retry-failed-items are not built, and canResubmit and canRetryFailedItems stay false.
+// Both plan a new operation, and neither can be done safely here: the kernel cannot force a hold, so a
+// new plan no published definition matches would run with no approval; and no column records the
+// Request it came from (previousRequestId). Retry also needs a plan over the failed items alone.
 
 // ResubmitRequest implements api.Handlers.
 func (h *Handlers) ResubmitRequest(context.Context, api.ResubmitRequestInput) (api.ResubmitRequestOutput, error) {

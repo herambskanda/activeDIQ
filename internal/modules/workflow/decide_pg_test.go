@@ -36,6 +36,22 @@ type fakeKernel struct {
 	stepUp, fresh          bool   // the operation needs a step-up; the session has one
 	kinds                  []operation.DeciderKind
 	onReject               func() // runs after the kernel rejected, before the caller records it
+	cancelled              int
+	expired                []operation.Expiry
+	expire                 error
+	log                    syncLog
+}
+
+func (k *fakeKernel) Cancel(context.Context, tenant.ID, authority.Chain, string) (operation.OperationState, error) {
+	k.cancelled++
+	return operation.OpCancelled, nil
+}
+
+func (k *fakeKernel) ExpireRequestTx(_ context.Context, _ dbstore.Tx, _ tenant.ID, e operation.Expiry) error {
+	if k.expire == nil {
+		k.expired = append(k.expired, e)
+	}
+	return k.expire
 }
 
 // CheckDecider asks a fresh step-up of an approval only, as the kernel does.
@@ -119,7 +135,7 @@ func stagedRig(t *testing.T, s *storetest.Server, k *fakeKernel, inactive active
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &Handlers{DB: r.db, Authz: fakeAuthz{}, Kernel: k, Status: inactive,
+	h := &Handlers{DB: r.db, Authz: fakeAuthz{}, Kernel: k, Status: inactive, Audit: &k.log,
 		FreshStepUp: func(context.Context, tenant.ID, string) (bool, error) { return k.fresh, nil },
 		Pinned: func(context.Context, dbstore.Tx, string, string, int) (definitions.Published, error) {
 			var def definitions.Published

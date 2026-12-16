@@ -34,9 +34,9 @@ const pageSize = 50
 // Handlers implements the generated Handlers of the workflow tag. Who may see a Request is
 // the store's party predicate; these handlers only say who the viewer is, ask the store and encode.
 //
-// Approve and reject are in decide.go. The other writes answer 501 until they are built (writes.go), and
-// every Request says canWithdraw, canResubmit and canRetryFailedItems false for as long, so the console
-// offers no control that cannot work.
+// Approve and reject are in decide.go, withdraw in withdraw.go. Resubmit and retry answer 501
+// (writes.go), and every Request says canResubmit and canRetryFailedItems false for as long, so the
+// console offers no control that cannot work.
 type Handlers struct {
 	DB    *dbstore.DB          // nil refuses every call
 	Authz operation.Authorizer // nil refuses every call
@@ -48,7 +48,7 @@ type Handlers struct {
 	AlertNotice alerts.Notice
 	// Runner runs the definition Actions and the switch-off drain; nil refuses both.
 	Runner *operation.Runner
-	// Kernel is the operation runner as the decisions see it; nil answers every decision 501.
+	// Kernel is the operation runner as the decisions and withdraw see it; nil answers them 501.
 	Kernel Kernel
 	// Status says whether an approver's account is active; nil refuses every approval.
 	Status approvers.AccountStatus

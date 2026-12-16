@@ -39,6 +39,8 @@ type Kernel interface {
 	ResumeRequest(ctx context.Context, t tenant.ID, opID, planHash, requestRef string) (operation.Submission, error)
 	RejectRequest(ctx context.Context, t tenant.ID, opID, planHash, requestRef string, ap operation.Approval) error
 	StatusOf(ctx context.Context, t tenant.ID, opID string) (operation.Status, error)
+	Cancel(ctx context.Context, t tenant.ID, actor authority.Chain, opID string) (operation.OperationState, error)
+	ExpireRequestTx(ctx context.Context, tx dbstore.Tx, t tenant.ID, e operation.Expiry) error
 }
 
 var _ Kernel = (*operation.Runner)(nil)
@@ -410,7 +412,7 @@ func (h *Handlers) reject(ctx context.Context, d decider, r store.Request, planH
 	return h.Kernel.CheckDecision(ctx, d.tid, r.OperationID, ap, operation.DeciderReject)
 }
 
-// markDecidable sets canDecide from the Request and the kernel's quiet approver check. A step-up is
+// markDecidable sets canWithdraw, and canDecide from the Request and the kernel's quiet approver check. A step-up is
 // asked for when deciding, so it does not hide the control here.
 func (h *Handlers) markDecidable(ctx context.Context, tid tenant.ID, v requests.Viewer, rs []store.Request, out []api.RequestSummary) error {
 	if h.Kernel == nil {
@@ -418,6 +420,7 @@ func (h *Handlers) markDecidable(ctx context.Context, tid tenant.ID, v requests.
 	}
 	d := decider{tid: tid, v: v}
 	for i, r := range rs {
+		out[i].CanWithdraw = h.Audit != nil && withdrawable(v, r)
 		if r.State == requests.StateAwaitingRun || mayDecide(d, r) != nil {
 			continue
 		}

@@ -521,7 +521,7 @@ func TestSwitchedOffReadsAre404(t *testing.T) {
 	})
 }
 
-// Every write answers 501 and changes nothing.
+// Every unbuilt or unwired write answers 501 and changes nothing.
 func TestWritesAnswer501(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		r := newRig(t, s)
