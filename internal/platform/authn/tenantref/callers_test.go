@@ -44,7 +44,7 @@ var permitted = map[string]string{
 	"internal/modules/workflow/publish.go":           "app.tenant_id of the runner transaction (parseTenant is only fed current_setting('app.tenant_id') in Plan; never request input)",
 	"internal/modules/workflow/alerts/mail.go":       "app.tenant_id of the delivery renderer transaction, never the Delivery's own tenant; unparseable fails closed with errRender",
 	"internal/modules/workflow/alerts/settings.go":   "tenantID handed in by SetWorkflowAlertSettings from the session tid (viewer(), same tx WithTenant); unparseable fails closed before any holder lookup",
-	"internal/modules/reports/handlers.go":          "p.Tenant (authenticated session principal from apihost.PrincipalFrom, in caller(); token principals refused first, every refusal returns the zero tenant; all 10 handlers resolve the tenant only via caller())",
+	"internal/modules/reports/handlers.go":           "p.Tenant (authenticated session principal from apihost.PrincipalFrom, in caller(); token principals refused first, every refusal returns the zero tenant; all 10 handlers resolve the tenant only via caller())",
 	"internal/modules/reports/schedule/render.go":    "app.tenant_id of the delivery renderer transaction (tenant-scoped tx setting)",
 	"internal/platform/audit/read/handlers.go":       "p.Tenant (authenticated principal from apihost.PrincipalFrom; audit-read permission enforced before search)",
 	"internal/platform/fleet/fleetsql/enrollment.go": "p.Tenant (authenticated principal) compared to the tid argument",
