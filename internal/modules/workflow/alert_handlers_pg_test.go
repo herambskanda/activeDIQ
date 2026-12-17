@@ -279,10 +279,16 @@ func TestAlertBadgeAfterAdminRevoked(t *testing.T) {
 			if got := idsOf(r.list(admin, "box=attention")); !slices.Equal(got, box) {
 				t.Errorf("%s: attention box %v, want %v", when, got, box)
 			}
-			for _, path := range []string{"/requests/counts", "/workflow/settings"} {
-				if n := r.attention(admin, path); n != count {
-					t.Errorf("%s: %s attention %d, want %d", when, path, n, count)
+			if n := r.attention(admin, "/requests/counts"); n != count {
+				t.Errorf("%s: /requests/counts attention %d, want %d", when, n, count)
+			}
+			// The settings need workflow.admin: a revoked admin is refused, and so sees no count there.
+			if !r.revoked {
+				if n := r.attention(admin, "/workflow/settings"); n != count {
+					t.Errorf("%s: /workflow/settings attention %d, want %d", when, n, count)
 				}
+			} else if w := r.get(admin, "/workflow/settings"); w.Code != 403 {
+				t.Errorf("%s: /workflow/settings %d %s", when, w.Code, w.Body)
 			}
 		}
 		check("admin", 200, 1, []string{r.hidden})

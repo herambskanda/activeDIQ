@@ -22,17 +22,17 @@ func ApproveRoles(ctx context.Context, tx store.Tx, t tenant.ID, edited []string
 	if edited == nil {
 		edited = []string{}
 	}
-	return provenanceStrings(ctx, tx, `SELECT r.id::text FROM public.authz_roles r
+	return provenanceStrings(tx.Query(ctx, `SELECT r.id::text FROM public.authz_roles r
 WHERE r.tenant_id = $1::uuid AND ((r.built_in AND r.role_name = $2) OR r.id::text = ANY($3::text[])
   OR EXISTS (SELECT 1 FROM public.authz_role_permissions p WHERE p.tenant_id = r.tenant_id AND p.role_id = r.id AND p.permission = $4))`,
-		t.String(), TenantOwnerRole, edited, approvePermission)
+		t.String(), TenantOwnerRole, edited, approvePermission))
 }
 
 // GrantedRole reports whether granter assigned one of roles to account itself since `since`.
 func GrantedRole(ctx context.Context, tx store.Tx, t tenant.ID, granter, account string, since time.Time, roles []string) (bool, error) {
-	return provenanceExists(ctx, tx, `SELECT EXISTS (SELECT 1 FROM public.authz_assignments
+	return provenanceExists(tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.authz_assignments
 WHERE tenant_id = $1::uuid AND subject_kind = 'account' AND account_id = $2::uuid AND granted_by = $3 AND created_at >= $4 AND role_id::text = ANY($5::text[]))`,
-		t.String(), account, granter, since, roles)
+		t.String(), account, granter, since, roles))
 }
 
 // HoldsRole reports whether account was ever assigned one of roles itself.
@@ -40,17 +40,17 @@ func HoldsRole(ctx context.Context, tx store.Tx, t tenant.ID, account string, ro
 	if len(roles) == 0 {
 		return false, nil
 	}
-	return provenanceExists(ctx, tx, `SELECT EXISTS (SELECT 1 FROM public.authz_assignments
+	return provenanceExists(tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.authz_assignments
 WHERE tenant_id = $1::uuid AND subject_kind = 'account' AND account_id = $2::uuid AND role_id::text = ANY($3::text[]))`,
-		t.String(), account, roles)
+		t.String(), account, roles))
 }
 
 // EverTenantOwner reports whether account was ever assigned the built-in tenant-owner role.
 func EverTenantOwner(ctx context.Context, tx store.Tx, t tenant.ID, account string) (bool, error) {
-	return provenanceExists(ctx, tx, `SELECT EXISTS (SELECT 1 FROM public.authz_assignments a
+	return provenanceExists(tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.authz_assignments a
 JOIN public.authz_roles r ON r.tenant_id = a.tenant_id AND r.id = a.role_id
 WHERE a.tenant_id = $1::uuid AND a.account_id = $2::uuid AND r.role_name = $3 AND r.built_in)`,
-		t.String(), account, TenantOwnerRole)
+		t.String(), account, TenantOwnerRole))
 }
 
 // GroupGrant is a directory group assigned a role.
@@ -78,16 +78,15 @@ WHERE tenant_id = $1::uuid AND subject_kind = 'group' AND role_id::text = ANY($2
 	return out, nil
 }
 
-func provenanceExists(ctx context.Context, tx store.Tx, sql string, args ...any) (bool, error) {
+func provenanceExists(row store.Row) (bool, error) {
 	var ok bool
-	if err := tx.QueryRow(ctx, sql, args...).Scan(&ok); err != nil {
+	if err := row.Scan(&ok); err != nil {
 		return false, fmt.Errorf("rbac: provenance: %w", err)
 	}
 	return ok, nil
 }
 
-func provenanceStrings(ctx context.Context, tx store.Tx, sql string, args ...any) ([]string, error) {
-	rows, err := tx.Query(ctx, sql, args...)
+func provenanceStrings(rows store.Rows, err error) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("rbac: provenance: %w", err)
 	}

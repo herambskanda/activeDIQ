@@ -22,8 +22,9 @@ import (
 // update or create edit (see historyAttr). A new write kind that sets a credential, mail, UPN or a
 // group member under another name must be added here (fitness-operation).
 var (
-	// HistoryCredentialAttrs set or reset a password.
-	HistoryCredentialAttrs = []string{"unicodepwd", "userpassword", "passwordprofile", "~secret"}
+	// HistoryCredentialAttrs set or reset a password. The AD password attribute is not listed: its name
+	// belongs to the directory layer, which passes it to WriteHistory.
+	HistoryCredentialAttrs = []string{"userpassword", "passwordprofile", "~secret"}
 	// HistoryBindingAttrs are the sign-in binding attributes.
 	HistoryBindingAttrs = []string{"userprincipalname", "mail", "altsecurityidentities"}
 	// HistoryMemberAttrs name a group member.
@@ -63,9 +64,6 @@ const (
 	kindMemberRemove = "ad.group.removeMember"
 	// kindRoleUpdate is delegation's role edit Action.
 	kindRoleUpdate = "delegation.role.update"
-
-	// sqlWriteHappened is a step whose write may have happened.
-	sqlWriteHappened = `(s.state IN ('applying', 'applied', 'verified', 'verify_failed', 'failed', 'undone') OR (s.state = 'planned' AND s.attempt > 0))`
 )
 
 // HistoryWrite is one directory step that set a credential or a sign-in binding, or added members.
@@ -121,11 +119,25 @@ type historyRow struct {
 	at         time.Time
 }
 
-func historyRows(ctx context.Context, tx store.Tx, where string, args ...any) ([]historyRow, error) {
-	rows, err := tx.Query(ctx, `SELECT o.requester_id, o.via::text, s.operation_id::text, s.item_no, s.step_no, s.credential, s.plan::text, s.updated_at
+// Both queries keep only the steps whose write may have happened.
+const (
+	sqlWriteHistory = `SELECT o.requester_id, o.via::text, s.operation_id::text, s.item_no, s.step_no, s.credential, s.plan::text, s.updated_at
 FROM public.operation_steps s
 JOIN public.operations o ON o.tenant_id = s.tenant_id AND o.id = s.operation_id
-WHERE s.tenant_id = $1::uuid AND `+sqlWriteHappened+` AND `+where, args...)
+WHERE s.tenant_id = $1::uuid AND (s.state IN ('applying', 'applied', 'verified', 'verify_failed', 'failed', 'undone') OR (s.state = 'planned' AND s.attempt > 0))
+AND s.updated_at >= $2 AND (s.credential OR (s.plan->>'FromSubject') IS NOT NULL OR EXISTS (
+  SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.plan->'Diff') = 'array' THEN s.plan->'Diff' ELSE '[]'::jsonb END) d
+  WHERE regexp_replace(lower(d->>'Attribute'), $4, '') = ANY($3::text[]) OR d->>'Secret' = 'true'))`
+
+	sqlRoleEdits = `SELECT o.requester_id, o.via::text, s.operation_id::text, s.item_no, s.step_no, s.credential, s.plan::text, s.updated_at
+FROM public.operation_steps s
+JOIN public.operations o ON o.tenant_id = s.tenant_id AND o.id = s.operation_id
+WHERE s.tenant_id = $1::uuid AND (s.state IN ('applying', 'applied', 'verified', 'verify_failed', 'failed', 'undone') OR (s.state = 'planned' AND s.attempt > 0))
+AND s.plan->>'Kind' = $2`
+)
+
+// historyRows reads the rows of one of the two history queries and closes them.
+func historyRows(rows store.Rows, err error) ([]historyRow, error) {
 	if err != nil {
 		return nil, fmt.Errorf("operation: reading write history: %w", err)
 	}
@@ -158,15 +170,18 @@ WHERE s.tenant_id = $1::uuid AND `+sqlWriteHappened+` AND `+where, args...)
 }
 
 // WriteHistory returns every step since `since` that may have set a credential or a sign-in binding,
-// or added a group member. tx must be a tenant transaction of t.
-func WriteHistory(ctx context.Context, tx store.Tx, t tenant.ID, since time.Time) ([]HistoryWrite, error) {
+// or added a group member. passwordAttr is the directory's password attribute, a credential like
+// HistoryCredentialAttrs; it is required. tx must be a tenant transaction of t.
+func WriteHistory(ctx context.Context, tx store.Tx, t tenant.ID, since time.Time, passwordAttr string) ([]HistoryWrite, error) {
 	if t.IsZero() {
 		return nil, fmt.Errorf("operation: write history: no tenant")
 	}
-	names := slices.Concat(HistoryCredentialAttrs, HistoryBindingAttrs, HistoryMemberAttrs)
-	rows, err := historyRows(ctx, tx, `s.updated_at >= $2 AND (s.credential OR (s.plan->>'FromSubject') IS NOT NULL OR EXISTS (
-  SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.plan->'Diff') = 'array' THEN s.plan->'Diff' ELSE '[]'::jsonb END) d
-  WHERE regexp_replace(lower(d->>'Attribute'), $4, '') = ANY($3::text[]) OR d->>'Secret' = 'true'))`, t.String(), since, names, historyOps)
+	if passwordAttr == "" {
+		return nil, fmt.Errorf("operation: write history: no password attribute")
+	}
+	credentials := append([]string{strings.ToLower(passwordAttr)}, HistoryCredentialAttrs...)
+	names := slices.Concat(credentials, HistoryBindingAttrs, HistoryMemberAttrs)
+	rows, err := historyRows(tx.Query(ctx, sqlWriteHistory, t.String(), since, names, historyOps))
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +219,7 @@ func WriteHistory(ctx context.Context, tx store.Tx, t tenant.ID, since time.Time
 						w.Unresolved = w.Unresolved || !ok
 					}
 				}
-			case c.Secret || slices.Contains(HistoryCredentialAttrs, name):
+			case c.Secret || slices.Contains(credentials, name):
 				w.Credential = true
 			}
 		}
@@ -264,7 +279,7 @@ func RoleEdits(ctx context.Context, tx store.Tx, t tenant.ID) ([]RoleEdit, error
 	if t.IsZero() {
 		return nil, fmt.Errorf("operation: role edits: no tenant")
 	}
-	rows, err := historyRows(ctx, tx, `s.plan->>'Kind' = $2`, t.String(), kindRoleUpdate)
+	rows, err := historyRows(tx.Query(ctx, sqlRoleEdits, t.String(), kindRoleUpdate))
 	if err != nil {
 		return nil, err
 	}

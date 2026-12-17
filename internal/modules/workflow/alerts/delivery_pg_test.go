@@ -58,7 +58,7 @@ func alertMail(t *testing.T, server *storetest.Server) {
 	id := func() string { return tenanttest.NewID(t).String() }
 	actor, admin, owner := id(), id(), id()
 	must(func(ctx context.Context, tx dbstore.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO public.authn_accounts (tenant_id, id, kind, display_name) VALUES ($1::uuid, $2::uuid, 'local', 'x')`, a.String(), actor); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO public.authn_accounts (tenant_id, id, kind, display_name, created_by) VALUES ($1::uuid, $2::uuid, 'local', 'x', 'system')`, a.String(), actor); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO public.workflow_settings (tenant_id, workflow_enabled) VALUES ($1::uuid, true)`, a.String())

@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/skenzeriq/activediq/internal/directory/attr/unicodepwd"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/platform/authn"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -16,6 +18,9 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
+
+// accountIDShape matches an account id, a UUID; a token or policy principal may be named otherwise.
+var accountIDShape = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // Every error below refuses the approval (ADR-0005 rule 8): missing data is never "not tied".
 var (
@@ -46,7 +51,7 @@ type provAccount struct {
 
 // account reads a principal's account. Only an API token or an automation policy may have none.
 func (p provenance) account(ctx context.Context, tx store.Tx, t tenant.ID, who authority.Principal) (provAccount, error) {
-	if _, err := tenant.Parse(string(who.ID)); err == nil { // account IDs are UUIDs
+	if accountIDShape.MatchString(string(who.ID)) {
 		a, found, err := authn.LookupAccount(ctx, tx, t, strings.ToLower(string(who.ID)))
 		if err != nil || found {
 			return provAccount{a, found}, err
@@ -220,7 +225,7 @@ func grantedOrWritten(ctx context.Context, tx store.Tx, t tenant.ID, actor autho
 	if len(objects) == 0 {
 		return false, nil // no directory object: nothing to put in a group, no directory password
 	}
-	writes, err := operation.WriteHistory(ctx, tx, t, since)
+	writes, err := operation.WriteHistory(ctx, tx, t, since, unicodepwd.Attribute)
 	if err != nil {
 		return false, err
 	}
@@ -305,7 +310,7 @@ func (p provenance) Unexplained(ctx context.Context, t tenant.ID, approver autho
 		if err != nil || len(groups) == 0 {
 			return err
 		}
-		writes, err := operation.WriteHistory(ctx, tx, t, since)
+		writes, err := operation.WriteHistory(ctx, tx, t, since, unicodepwd.Attribute)
 		if err != nil {
 			return err
 		}

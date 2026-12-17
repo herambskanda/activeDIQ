@@ -22,6 +22,8 @@ import (
 // audit export and retention, break-glass use, authority
 // factor approval) are not listed, and each of those tickets adds its row and sets Descriptor.StepUp (or StepUpWhen when the row applies only to some inputs).
 var stepUpTable = map[operation.ActionID]string{
+	// Publishing decides who may approve later changes; the handler and the runner refuse a stale session.
+	"workflow.definition.publish":            "Publishing an approval workflow definition (spec e2-8 FR-07)",
 	"connections.tier0_override.acknowledge": "The Tier-0 override acknowledgement (TM-D1)",
 	// createConnection binds a directory credential; activate is a route, held by the connections.manage step-up row.
 	"connections.connection.create": "Directory credential and connection changes: creating a connection",

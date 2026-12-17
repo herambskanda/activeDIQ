@@ -18,16 +18,16 @@ type MemberEdge struct{ Group, Member string }
 // LinkParents returns the groups that directly contain any of members, over member and primary-group
 // links. More than MaxGroups edges is ErrTooMany, never a truncated answer.
 func LinkParents(ctx context.Context, tx store.Tx, t tenant.ID, connection string, members []string) ([]MemberEdge, error) {
-	return memberEdges(ctx, tx, `SELECT source_guid::text, target_guid::text FROM public.links
+	return memberEdges(tx.Query(ctx, `SELECT source_guid::text, target_guid::text FROM public.links
 WHERE tenant_id = $1::uuid AND connection_id = $2::uuid AND link_attr IN ('member', 'primary_group') AND state = 'active'
-AND target_guid = ANY($3::uuid[]) LIMIT $4`, t.String(), connection, members, MaxGroups+1)
+AND target_guid = ANY($3::uuid[]) LIMIT $4`, t.String(), connection, members, MaxGroups+1))
 }
 
 // MemberAddsSince returns the adds of any of members that inventory history (DM-18) observed since `since`.
 func MemberAddsSince(ctx context.Context, tx store.Tx, t tenant.ID, connection string, members []string, since time.Time) ([]MemberEdge, error) {
-	return memberEdges(ctx, tx, `SELECT group_guid::text, member_guid::text FROM public.directory_object_member_changes
+	return memberEdges(tx.Query(ctx, `SELECT group_guid::text, member_guid::text FROM public.directory_object_member_changes
 WHERE tenant_id = $1::uuid AND connection_id = $2::uuid AND action = 'add' AND member_guid = ANY($3::uuid[]) AND observed_at >= $5 LIMIT $4`,
-		t.String(), connection, members, MaxGroups+1, since)
+		t.String(), connection, members, MaxGroups+1, since))
 }
 
 // ObjectKnown reports whether the inventory holds the object, so that its memberships are known.
@@ -41,8 +41,7 @@ WHERE tenant_id = $1::uuid AND connection_id = $2::uuid AND object_guid = $3::uu
 	return ok, nil
 }
 
-func memberEdges(ctx context.Context, tx store.Tx, sql string, args ...any) ([]MemberEdge, error) {
-	rows, err := tx.Query(ctx, sql, args...)
+func memberEdges(rows store.Rows, err error) ([]MemberEdge, error) {
 	if err != nil {
 		return nil, fmt.Errorf("inventory: provenance: %w", err)
 	}
