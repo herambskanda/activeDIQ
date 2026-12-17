@@ -9,7 +9,10 @@ const MARKS = [
   "approver_signin_to_decision",
   "decision_to_queued",
 ];
-const clock = (...ts) => () => ts.shift();
+const clock =
+  (...ts) =>
+  () =>
+    ts.shift();
 const dns = (n) => Array.from({ length: n }, (_, i) => `CN=u${i},OU=Poc1,DC=t`);
 
 function run(spans) {

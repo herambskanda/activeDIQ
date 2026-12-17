@@ -68,8 +68,7 @@ export class PhaseRecorder {
   stop(found: readonly string[], expected: number): boolean {
     if (this.t0 === undefined || this.stopped !== undefined)
       throw new Error("poc1: stop outside a running run");
-    if (expected <= 0 || new Set(found.map((d) => d.toLowerCase())).size < expected)
-      return false;
+    if (expected <= 0 || new Set(found.map((d) => d.toLowerCase())).size < expected) return false;
     if (this.spans.size !== PHASES.length - 1)
       throw new Error("poc1: stop before the earlier phases were marked");
     this.mark("queued_to_last_object");
@@ -80,9 +79,10 @@ export class PhaseRecorder {
   record(): RunRecord {
     if (this.t0 === undefined || this.stopped === undefined)
       throw new Error("poc1: the run has not stopped");
-    const p = Object.fromEntries(
-      PHASES.map((k) => [k, this.spans.get(k) ?? 0]),
-    ) as Record<Phase, number>;
+    const p = Object.fromEntries(PHASES.map((k) => [k, this.spans.get(k) ?? 0])) as Record<
+      Phase,
+      number
+    >;
     return {
       phasesMs: p,
       reportedMs: {
