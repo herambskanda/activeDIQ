@@ -79,6 +79,11 @@ func (r *Runner) ResubmitDirectory(ctx context.Context, t tenant.ID, actor autho
 	if err != nil {
 		return Submission{}, err
 	}
+	// linkRef must be the Request the gate opened for srcOp: same tenant (srcOp was loaded under t) and
+	// same requester (checked by resubmitSource). A Request of another operation is never a source.
+	if src.RequestRef != linkRef {
+		return Submission{}, fmt.Errorf("%w: the request is not the one opened for the source operation", ErrInvalid)
+	}
 	req := Request{Tenant: t, Actor: actor, Action: src.Action, Input: Input(src.Input), Origin: src.Origin,
 		FreshStepUp: freshStepUp, LinkRef: linkRef}
 	if clientKey != "" {

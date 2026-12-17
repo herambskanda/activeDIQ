@@ -23,6 +23,8 @@ type HeldOperation struct {
 	Chain     authority.Chain
 	// LinkRef is the Request this operation resubmits, or empty.
 	LinkRef string
+	// Items is the number of items in the plan held.
+	Items int
 }
 
 // HoldObserver is the optional half of a Gate that keeps Requests. OnHeld is called in the hold

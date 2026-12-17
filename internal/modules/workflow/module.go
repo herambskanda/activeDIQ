@@ -92,7 +92,7 @@ func (m *Module) Register(r *module.Registrar) error {
 		return err
 	}
 	if m.deps.DB != nil {
-		if err := r.ApprovalGate(NewGate(m.deps.DB)); err != nil {
+		if err := r.ApprovalGate(NewGate(m.deps.DB, m.deps.Audit)); err != nil {
 			return err
 		}
 	}

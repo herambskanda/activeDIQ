@@ -780,7 +780,7 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, string(reason),
 				return err
 			}
 			if err := r.onHeld(ctx, tx, HeldOperation{Tenant: t, Operation: opID, Action: cur.Action, PlanHash: cur.PlanHash,
-				Hold: reason, Origin: cur.Origin, Chain: cur.Chain, LinkRef: cur.LinkRef}, route.Ref); err != nil {
+				Hold: reason, Origin: cur.Origin, Chain: cur.Chain, LinkRef: cur.LinkRef, Items: sum.Items}, route.Ref); err != nil {
 				return err
 			}
 			if err := r.onSpent(ctx, tx, t, opID, route.Ref, cur.Revision); err != nil {

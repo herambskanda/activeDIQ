@@ -1301,3 +1301,18 @@ Accepted by security-architect (M2d provenance review). Every point only adds re
 - **(d), (e).** They read activeDIQ's step history from the step's own time, over the account's `directory_ref` and its matched peers, with nesting over the inventory links authorisation walks. A step counts once its write may have happened.
 - **Missing data refuses:** a principal other than an API token or automation policy with no account, a directory object the inventory does not hold, or a write by the initiator whose object was never recorded.
 - **Residual:** a non-owner with host access who runs the CLI is not tied by (a); approving still needs a grant, which (b) catches when that person makes it.
+
+## Amendment 2026-12-17 (M2d resubmit and retry-failed-items): a resubmission is always held
+
+Status: amends ADR-0005 rule 8 and K3, K7; `ratified` text above is unchanged. Review by security-architect is required before the ADR's `updated` date moves (tag `security-sensitive`). It becomes `accepted` when fitness O22 runs green in `make ci`.
+
+A rejected or expired Request is submitted again by its requester (spec e2-8 FR-14, AC-23). The new operation must never run unapproved, whatever the gate answers.
+
+- **New hold reason `linked_request`** (`operation.HoldLinkedRequest`). `kernelHold` returns it when `Request.LinkRef` is set and no other kernel rule matched, so a gate `Allow` still holds. It is recorded as `gate` when a definition routes the plan (`recordedHold`), so workflow approval works, and it is excluded from `outgrewBasis`. The `operations_hold_reason_check` CHECK lists it (migration 0143).
+- **`operations.link_ref` is write-once.** It holds the source Request id, is set at insert, and a trigger (`operations_link_ref_once`, enabled always) refuses any later change, so the hold cannot be removed by an UPDATE. `PlanSummary` and `HeldOperation` carry it; the held and planned audit details record it.
+- **Gate deny.** The workflow gate answers `Deny` (`no_workflow_covers`) for a plan with `LinkRef` when no published definition governs it or workflows are off. It never answers `Allow` for one. The handler answers 409 `no_workflow_covers`, or 404 `feature_disabled` for the switch, and records the refusal as `Denied`.
+- **Ownership precondition.** `ResubmitDirectory` runs only for the requester of the source operation (`ErrDenied` otherwise) and only when the Request id is the `request_ref` of that operation (`ErrInvalid` otherwise), in the caller's tenant. The actor's current scope and permission are re-checked on every target by the normal submit. Origins other than console and API, secret-input and composite actions, and plans over one chunk are refused (`ErrResubmitRefused`, `ErrLinkedTooLarge`).
+- **Audit is part of the hold.** The gate writes `workflow.request.resubmitted` in the same transaction that creates the Request (`OnHeld`). If the write fails, the hold rolls back and no approvable Request exists. An operation left planned by a failed call is cancelled.
+- **One live child per source Request:** `workflow_requests.previous_request_id` with a unique index over states other than `withdrawn` and `cancelled`.
+
+**Fitness O22** (`migrations.TestHoldReasonCheckMatchesKernel`, run by `make ci`): the last migration that sets `operations_hold_reason_check` lists exactly `operation.HoldReasons`. Behaviour is enforced by `TestGateDeniesUncoveredResubmission` and `TestGateAuditsResubmissionInHoldTransaction` (`internal/modules/workflow`), and `TestOperationLinkRefAndResubmissionIndex` (`migrations`). Gap, to be closed before `accepted`: a kernel test that a gate `Allow` with `LinkRef` still holds, and that a `linkRef` of another operation is refused.

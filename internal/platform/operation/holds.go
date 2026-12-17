@@ -31,6 +31,10 @@ const (
 	HoldLinkedRequest HoldReason = "linked_request"
 )
 
+// HoldReasons lists every recorded hold reason. The operations_hold_reason_check constraint must list
+// exactly these (migrations.TestHoldReasonCheckMatchesKernel).
+var HoldReasons = []HoldReason{HoldBlastRadius, HoldIrreversible, HoldStepUp, HoldUndoNeededAppr, HoldGate, HoldITSMOrigin, HoldLinkedRequest}
+
 // PermApprove is the permission the kernel's single approval requires over every item (rule 8).
 const PermApprove authz.Permission = "operation.approve"
 

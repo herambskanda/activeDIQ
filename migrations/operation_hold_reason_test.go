@@ -2,9 +2,13 @@ package migrations_test
 
 import (
 	"context"
+	"io/fs"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/migrations"
 )
@@ -66,4 +70,39 @@ func TestOperationLinkRefAndResubmissionIndex(t *testing.T) {
 			t.Fatalf("link_ref was changed or failed another way: %v", err)
 		}
 	})
+}
+
+// The hold reasons the database accepts are exactly the ones the kernel records: the last migration that
+// sets operations_hold_reason_check lists operation.HoldReasons, no more and no fewer (ADR-0005 amendment
+// 2026-12-17, fitness O22).
+func TestHoldReasonCheckMatchesKernel(t *testing.T) {
+	names, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(names)
+	add := regexp.MustCompile(`(?s)ADD CONSTRAINT operations_hold_reason_check CHECK \(hold_reason IN\s*\((.*?)\)\)`)
+	quoted := regexp.MustCompile(`'([a-z_]+)'`)
+	var got []string
+	for _, n := range names {
+		raw, err := fs.ReadFile(migrations.FS, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m := add.FindSubmatch(raw); m != nil {
+			got = got[:0]
+			for _, q := range quoted.FindAllSubmatch(m[1], -1) {
+				got = append(got, string(q[1]))
+			}
+		}
+	}
+	var want []string
+	for _, h := range operation.HoldReasons {
+		want = append(want, string(h))
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("operations_hold_reason_check lists %v; the kernel records %v", got, want)
+	}
 }

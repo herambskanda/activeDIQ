@@ -17,6 +17,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/modules/workflow/defstore"
 	"github.com/skenzeriq/activediq/internal/modules/workflow/requests"
 	"github.com/skenzeriq/activediq/internal/modules/workflow/store"
+	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	dbstore "github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -25,6 +26,7 @@ import (
 var (
 	errGateUnsupported = errors.New("workflow gate: the governing definition uses a criterion or assignee that is not supported yet")
 	errGateNoRoute     = errors.New("workflow gate: no routed definition for this request")
+	errGateNoAudit     = errors.New("workflow gate: no audit sink to record a resubmission")
 	errGateStoreHold   = errors.New("workflow gate: a definition governs this store operation, and a request cannot release one")
 )
 
@@ -51,6 +53,9 @@ type Gate struct {
 	routed map[string]routedDef // by tenant + ref
 	swept  time.Time
 	now    func() time.Time // nil is time.Now
+	// audit records a resubmission in the hold transaction, so a Request that cannot be audited is never
+	// queued. nil refuses to hold a resubmission.
+	audit audit.Sink
 }
 
 func (g *Gate) clock() time.Time {
@@ -96,8 +101,8 @@ var (
 )
 
 // NewGate builds the gate over the module's database.
-func NewGate(db *dbstore.DB) *Gate {
-	return &Gate{published: func(ctx context.Context, t tenant.ID) (on bool, defs []definitions.Published, err error) {
+func NewGate(db *dbstore.DB, sink audit.Sink) *Gate {
+	return &Gate{audit: sink, published: func(ctx context.Context, t tenant.ID) (on bool, defs []definitions.Published, err error) {
 		err = db.WithTenant(ctx, t, func(ctx context.Context, tx dbstore.Tx) error {
 			if on, err = store.Enabled(ctx, tx, t.String()); err != nil || !on {
 				return err
@@ -264,6 +269,14 @@ func (g *Gate) OnHeld(ctx context.Context, tx dbstore.Tx, op operation.HeldOpera
 		RequesterID: requester, DefinitionID: def.ID, DefinitionVersion: def.Version, PlanHash: op.PlanHash, DueAt: due,
 		CurrentAssignees: who, AssigneeReasons: reasons, PreviousRequestID: op.LinkRef}); err != nil {
 		return err
+	}
+	if op.LinkRef != "" {
+		if g.audit == nil {
+			return errGateNoAudit
+		}
+		if err := g.audit.Append(ctx, tx, resubmitEvent(op.Chain, op.LinkRef, ref, op.Operation, op.Items, audit.Success, "")); err != nil {
+			return fmt.Errorf("workflow gate: audit resubmission: %w", err)
+		}
 	}
 	return store.MoveTo(ctx, tx, tid, store.Move{ID: ref, Version: 1, To: state, Stage: firstStage})
 }

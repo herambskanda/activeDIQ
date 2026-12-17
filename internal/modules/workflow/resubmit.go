@@ -108,6 +108,11 @@ func (h *Handlers) ResubmitRequest(ctx context.Context, in api.ResubmitRequestIn
 	chainOf := humanChain(d.v.Principal)
 	sub, err := h.Runner.ResubmitDirectory(ctx, d.tid, chainOf, src.OperationID, src.ID, in.IdempotencyKey, fresh, admit)
 	if err != nil {
+		// An operation the kernel planned before the call failed (the Request could not be opened, the audit
+		// could not be written) is cancelled so nothing of it can run.
+		if sub.Operation != "" && sub.State != operation.OpRejected && sub.State != operation.OpNoChange {
+			h.dropOperation(ctx, d, sub.Operation)
+		}
 		return nil, h.resubmitError(ctx, d, src, err)
 	}
 	var newID string
@@ -125,13 +130,24 @@ func (h *Handlers) ResubmitRequest(ctx context.Context, in api.ResubmitRequestIn
 		}
 		return nil, h.refuseResubmit(ctx, d, src, noRequestReason(sub.State), noRequestProblem(sub.State))
 	}
-	if !sub.Duplicate {
-		if err := h.DB.WithTenant(ctx, d.tid, func(ctx context.Context, tx dbstore.Tx) error {
-			return h.auditResubmit(ctx, tx, d, src.ID, newID, string(sub.Operation), sub.Items, audit.Success, "")
-		}); err != nil {
-			// Fail closed: a resubmission that cannot be audited is withdrawn, not left waiting for approval.
-			h.abandon(ctx, d, newID, string(sub.Operation))
-			return nil, h.fail("audit resubmission", err)
+	if sub.Duplicate {
+		// A repeat answers with the Request it made, unless that Request was since cancelled: then it is
+		// not a live resubmission and the caller must try again with a new key.
+		var cancelled bool
+		err := h.DB.WithTenant(ctx, d.tid, func(ctx context.Context, tx dbstore.Tx) error {
+			id, perr := parseUUID(newID)
+			if perr != nil {
+				return perr
+			}
+			cur, perr := party(ctx, tx, d.v, id)
+			cancelled = perr == nil && cur.State == requests.StateCancelled
+			return perr
+		})
+		if err != nil {
+			return nil, h.fail("read repeated resubmission", err)
+		}
+		if cancelled {
+			return nil, h.refuseResubmit(ctx, d, src, reasonAlreadyResubmit, apitypes.Conflict("the earlier resubmission was cancelled; resubmit again with a new Idempotency-Key"))
 		}
 	}
 	nid, err := parseUUID(newID)
@@ -163,7 +179,7 @@ func noRequestProblem(s operation.OperationState) *apitypes.Problem {
 func (h *Handlers) resubmitError(ctx context.Context, d decider, src store.Request, err error) error {
 	switch {
 	case errors.Is(err, store.ErrDisabled):
-		return coded(apitypes.NotFound("approval workflows are off"), apitypes.InPath, "", "feature_disabled")
+		return h.refuseResubmit(ctx, d, src, "feature_disabled", coded(apitypes.NotFound("approval workflows are off"), apitypes.InPath, "", "feature_disabled"))
 	case errors.Is(err, store.ErrLiveChild):
 		return h.refuseResubmit(ctx, d, src, reasonAlreadyResubmit, apitypes.Conflict("the request has already been resubmitted"))
 	case errors.Is(err, operation.ErrResubmitRefused):
@@ -195,35 +211,20 @@ func (h *Handlers) dropOperation(ctx context.Context, d decider, op step.Operati
 	}
 }
 
-// abandon cancels a held resubmission and records its Request cancelled, in one transaction.
-func (h *Handlers) abandon(ctx context.Context, d decider, request, op string) {
-	err := h.DB.WithTenant(ctx, d.tid, func(ctx context.Context, tx dbstore.Tx) error {
-		if err := h.Kernel.CancelHeldTx(ctx, tx, d.tid, humanChain(d.v.Principal), op); err != nil {
-			return err
-		}
-		id, err := parseUUID(request)
-		if err != nil {
-			return err
-		}
-		cur, err := party(ctx, tx, d.v, id)
-		if err != nil {
-			return err
-		}
-		return store.MoveTo(ctx, tx, d.tid.String(), store.Move{ID: cur.ID, Version: cur.Version, To: requests.StateCancelled, Stage: cur.Stage})
-	})
-	if err != nil {
-		_ = h.fail("withdraw unaudited resubmission", err)
-	}
+func (h *Handlers) auditResubmit(ctx context.Context, tx dbstore.Tx, d decider, source, created, op string, items int, o audit.Outcome, reason string) error {
+	return h.Audit.Append(ctx, tx, resubmitEvent(humanChain(d.v.Principal), source, created, op, items, o, reason))
 }
 
-func (h *Handlers) auditResubmit(ctx context.Context, tx dbstore.Tx, d decider, source, created, op string, items int, o audit.Outcome, reason string) error {
+// resubmitEvent is the audit event of a resubmission, done (created is the new Request) or refused.
+// Only the requester is recorded as the actor, so the gate and the handler write the same record.
+func resubmitEvent(actor authority.Chain, source, created, op string, items int, o audit.Outcome, reason string) audit.Event {
 	details := []chain.Detail{{Key: "items", Value: strconv.Itoa(items)}, {Key: "operation", Value: op}, {Key: "previous_request", Value: source}}
 	target := source
 	if created != "" {
 		target = created
 	}
-	return h.Audit.Append(ctx, tx, audit.Event{ID: rand.Text(), At: time.Now().UTC(), Kind: kindResubmitted,
-		Actor:  authority.Chain{Requester: humanChain(d.v.Principal).Requester},
+	return audit.Event{ID: rand.Text(), At: time.Now().UTC(), Kind: kindResubmitted,
+		Actor:  authority.Chain{Requester: actor.Requester},
 		Target: authority.TargetRef{GUID: target, Class: "workflow_request"}, Component: "workflow", Outcome: o, Reason: reason,
-		Details: details})
+		Details: details}
 }
