@@ -457,6 +457,10 @@ because `make fitness-profiles` already runs it). For each OCI manifest from `in
    The boot mounts a fresh volume at `/var/lib/activediq/blobs`: it must belong to uid 10001 at mode 0700 (**blobdir**),
    and a newly created administrator signs in, runs a library report, exports it as CSV and downloads the file
    (**export**, M2a-F5 acceptance 28; no directory is connected, so the report has no rows);
+   On the `linux-oci` / `amd64` / PostgreSQL 16 leg only (**mail**, M2a-F5 acceptance 25, some minutes) the lab's pinned
+   Mailpit runs on loopback with a certificate from a per-run CA (`lab/bin/mail-sink-tls.sh`, needs `openssl`); the image,
+   booted with `ACTIVEDIQ_EGRESS_ALLOW=127.0.0.1/32`, must record `tls_failed` for the owner alert without
+   `ACTIVEDIQ_EGRESS_CA_FILE` and deliver it over STARTTLS with it;
 5. **tenants, provisioning leg** (T-1490): for `saas`, `activediq-server tenant provision --name N --key K` (the entry point of
    `provision.NewTenant`) creates a second tenant (count 2) and a repeat of the key creates none; for every profile the same
    command run under a profile without `tenant-provisioning` (`linux-oci`) refuses and the count is unchanged.

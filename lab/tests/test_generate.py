@@ -74,6 +74,17 @@ class Shape(unittest.TestCase):
         self.assertTrue(any("\\," in p["dn"] for p in m["printers"]), "no printer needs DN escaping")
         self.assertTrue(any(not p["described"] for p in m["printers"]), "no bare printer")
 
+    def test_contact_is_seeded(self):
+        """The object-page browser proof opens this contact; a comma in its CN keeps DN escaping in play."""
+        files, m = gen("small")
+        self.assertEqual(m["counts"]["contacts"], len(m["contacts"]))
+        c = m["contacts"][0]
+        entry = files["01-objects.ldif"].split(generate.ldif_value("dn", c["dn"]) + "\n", 1)[1].split("\n\n", 1)[0]
+        for line in ("objectClass: contact", "mail: " + c["mail"], "company: " + c["company"]):
+            self.assertIn(line, entry.splitlines())
+        self.assertNotIn("sAMAccountName", entry)
+        self.assertIn("\\,", c["dn"])
+
     def test_every_user_state_present(self):
         _, m = gen("small")
         states = m["counts"]["user_states"]

@@ -53,4 +53,10 @@ docker cp "$cid:/etc/ssl/certs/ca-certificates.crt" "$tmp/image-roots.pem" || fa
 cmp -s "$tmp/image-roots.pem" "$here/cacert.pem" || fail "the image's root bundle differs from the pinned cacert.pem"
 mode=$(docker cp "$cid:/etc/ssl/certs/ca-certificates.crt" - | tar -tvf - | awk '{print $1, $2}' | head -1)
 [ "$mode" = "-rw-r--r-- 0/0" ] || fail "the image's root bundle is '$mode', want -rw-r--r-- 0/0 (root-owned, not writable by the service)"
+# The service user (not root) must be able to open every directory on the way to the bundle.
+listing=$(docker cp "$cid:/etc" - | tar -tvf -)
+for d in etc/ etc/ssl/ etc/ssl/certs/; do
+  got=$(printf '%s\n' "$listing" | awk -v d="$d" '$NF == d { print $1 }')
+  [ "$got" = "drwxr-xr-x" ] || fail "the image directory /$d is '$got', want drwxr-xr-x (the service user cannot reach the root bundle)"
+done
 echo "mail_image_test: ok"

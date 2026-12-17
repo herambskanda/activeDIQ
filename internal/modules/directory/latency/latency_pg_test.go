@@ -2,7 +2,7 @@
 // function SE6): p95 under 200 ms per query class over 50,000 inventory objects on PostgreSQL 16 and 18, for an
 // unscoped and a scoped caller, through the HTTP handler in process.
 //
-// Two tests drive one harness:
+// Three tests drive one harness:
 //
 //   - TestSearchHarnessSmoke runs in `make ci` on a 1,200-object seed with a proportionally small ceiling. It
 //     checks every answer against the brute-force oracle, so the harness and the oracle cannot rot, but it
@@ -11,6 +11,9 @@
 //     ACTIVEDIQ_*_LARGE convention of the reports scale tests, modules/reports.md), runs in the nightly job
 //     (`make search-latency`, part of `make fitness-nightly`) and fails naming the class, caller, PostgreSQL
 //     version and percentile that missed.
+//   - TestSearchLatency50kFirstSync (M2a-F2 A8) is the same benchmark under the same opt-in, on the database a
+//     first sync leaves behind: no manual VACUUM or ANALYZE, only what autovacuum did by itself in
+//     firstSyncSettle. It also bounds the heap fetches of the posting scan.
 //
 // Output format: the table of rows per class and version that T-0972 (report scale calibration) prints is
 // the same shape (class, n, p50, p95, p99, max); the helpers summarize, ms and report in this package are what
@@ -88,6 +91,36 @@ func TestSearchHarnessSmoke(t *testing.T) {
 }
 
 func TestSearchLatency50k(t *testing.T) {
+	requireLarge(t)
+	// 4 vCPU for the server side; the database container is limited below.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		limitContainer(t, s)
+		runBench(t, s, benchCfg{n: 50000, ceil: inventory.DefaultSearchCeiling, per: 1000, warm: 200, verify: 25, enforce: true, plans: true, sweep: []int{5000, 6000, 7000, 8000, 9000, 10000, 20000, 40000}})
+	})
+}
+
+// firstSyncSettle is the stated wait between the bulk write and the measurement in the first-sync run: three
+// times autovacuum_naptime's default of one minute. The run records how far autovacuum got in that time.
+const firstSyncSettle = 3 * time.Minute
+
+// maxFirstSyncHeapFetches bounds the heap fetches of one query's posting scan in the first-sync run. S1 saw 71 to
+// 1,343 per query with the visibility map almost complete (factory/demos/evidence/T-2627/README.md); the widest
+// posting read there is 60,973 rows, so a map autovacuum has not set shows up far above this.
+const maxFirstSyncHeapFetches = 5000
+
+func TestSearchLatency50kFirstSync(t *testing.T) {
+	requireLarge(t)
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		limitContainer(t, s)
+		runBench(t, s, benchCfg{n: 50000, ceil: inventory.DefaultSearchCeiling, per: 1000, warm: 200, verify: 25, enforce: true, plans: true, firstSync: true})
+	})
+}
+
+// requireLarge skips unless the large run is asked for, at exactly the size it is defined at.
+func requireLarge(t *testing.T) {
+	t.Helper()
 	v := os.Getenv("ACTIVEDIQ_SEARCH_LARGE_OBJECTS")
 	if v == "" {
 		t.Skip("needs ACTIVEDIQ_SEARCH_LARGE_OBJECTS=50000 to measure (nightly: make search-latency)")
@@ -95,12 +128,6 @@ func TestSearchLatency50k(t *testing.T) {
 	if n, _ := strconv.Atoi(v); n != 50000 {
 		t.Fatalf("ACTIVEDIQ_SEARCH_LARGE_OBJECTS=%q: the benchmark is defined at exactly 50000 objects", v)
 	}
-	// 4 vCPU for the server side; the database container is limited below.
-	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		limitContainer(t, s)
-		runBench(t, s, benchCfg{n: 50000, ceil: inventory.DefaultSearchCeiling, per: 1000, warm: 200, verify: 25, enforce: true, plans: true, sweep: []int{5000, 6000, 7000, 8000, 9000, 10000, 20000, 40000}})
-	})
 }
 
 // limitContainer gives the database the benchmark's machine profile: 4 CPUs and 8 GB (ticket acceptance 2).
@@ -124,6 +151,7 @@ type benchCfg struct {
 	verify    int  // queries per class checked against the oracle
 	enforce   bool // a p95 over budget fails the test
 	plans     bool // EXPLAIN ANALYZE probes (bounded work; fuzzy recheck)
+	firstSync bool // no manual ANALYZE; wait firstSyncSettle and bound the posting scan's heap fetches
 	sweep     []int
 }
 
@@ -141,7 +169,11 @@ func runBench(t *testing.T, s *storetest.Server, cfg benchCfg) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		f, err := os.Create(filepath.Join(dir, "search-latency-pg"+s.Version+".txt"))
+		name := "search-latency-pg"
+		if cfg.firstSync {
+			name = "search-latency-first-sync-pg"
+		}
+		f, err := os.Create(filepath.Join(dir, name+s.Version+".txt"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -165,7 +197,14 @@ func runBench(t *testing.T, s *storetest.Server, cfg benchCfg) {
 	if t.Failed() {
 		t.FailNow()
 	}
-	w.analyze()
+	if cfg.firstSync {
+		say("first sync: no manual VACUUM or ANALYZE; waiting %s for autovacuum", firstSyncSettle)
+		time.Sleep(firstSyncSettle)
+		say("%s", w.vacuumState())
+	} else {
+		w.analyze()
+	}
+	w.loadKeys()
 	var shared, ver string
 	if err := w.db.WithTenant(context.Background(), w.tid, func(ctx context.Context, tx store.Tx) error {
 		if err := tx.QueryRow(ctx, `SHOW shared_buffers`).Scan(&shared); err != nil {
@@ -310,6 +349,9 @@ func runBench(t *testing.T, s *storetest.Server, cfg benchCfg) {
 			p, err := searchkey.Classify(c.texts[0])
 			fuzzyClass[c.name] = err == nil && p.Fuzzy != ""
 		}
+	}
+	if cfg.firstSync {
+		w.checkHeapFetches(t, say, cfg.ceil, classes)
 	}
 	for _, W := range cfg.sweep {
 		w.sweepCeiling(t, say, W, cfg)
