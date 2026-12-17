@@ -117,3 +117,28 @@ func TestGateDoesNotHoldStoreOperations(t *testing.T) {
 		t.Fatalf("OnHeld = %v; want %v", err, errGateStoreHold)
 	}
 }
+
+// A resubmission no definition covers, or any while the switch is off, is denied, never allowed; one a
+// definition covers is held like any other.
+func TestGateDeniesUncoveredResubmission(t *testing.T) {
+	for name, tc := range map[string]struct {
+		on   bool
+		defs []definitions.Published
+		link string
+		want operation.RouteKind
+	}{
+		"switch off":     {link: "r", want: operation.RouteDeny},
+		"no definition":  {on: true, link: "r", want: operation.RouteDeny},
+		"covered":        {on: true, defs: []definitions.Published{gateDef("a", 1, nil)}, link: "r", want: operation.RouteHold},
+		"not a resubmit": {on: true, want: operation.RouteAllow},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := &Gate{published: func(context.Context, tenant.ID) (bool, []definitions.Published, error) { return tc.on, tc.defs, nil }}
+			got, err := g.Route(context.Background(), operation.PlanSummary{Operation: "op", Items: 1, LinkRef: tc.link,
+				HoldReason: operation.HoldLinkedRequest, Action: operation.Descriptor{ID: "test.action"}})
+			if err != nil || got.Kind != tc.want {
+				t.Fatalf("Route = %+v, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}

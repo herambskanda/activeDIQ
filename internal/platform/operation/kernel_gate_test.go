@@ -52,3 +52,35 @@ func TestPlannedItemsPagesCoverageKeys(t *testing.T) {
 		t.Fatalf("second page: %+v", got)
 	}
 }
+
+// A resubmission is held by the kernel whatever the gate says, under its own reason, and a gate that
+// claims the hold records it as its own.
+func TestLinkedRequestHold(t *testing.T) {
+	linked := holdInput{req: Request{Origin: OriginConsole, LinkRef: "7d1a0000-0000-4000-8000-000000000001"}, items: 2}
+	if got := kernelHold(linked); got != HoldLinkedRequest {
+		t.Fatalf("linked: %q", got)
+	}
+	linked.req.LinkRef = ""
+	if got := kernelHold(linked); got != HoldNone {
+		t.Fatalf("not linked: %q", got)
+	}
+	linked.req.LinkRef = "7d1a0000-0000-4000-8000-000000000001"
+	linked.req.MaxObjects, linked.req.Origin = 1, OriginAutomation
+	if got := kernelHold(linked); got != HoldBlastRadius {
+		t.Fatalf("another kernel rule keeps its own reason: %q", got)
+	}
+	for _, tc := range []struct {
+		route RouteKind
+		want  HoldReason
+	}{{RouteHold, HoldGate}, {RouteAllow, HoldLinkedRequest}} {
+		if got := recordedHold(HoldLinkedRequest, Route{Kind: tc.route}); got != tc.want {
+			t.Errorf("%q: %q, want %q", tc.route, got, tc.want)
+		}
+	}
+	if outgrewBasis(HoldGate, HoldLinkedRequest) {
+		t.Error("a gate-held resubmission is not outgrown by its own kernel hold")
+	}
+	if !outgrewBasis(HoldGate, HoldBlastRadius) {
+		t.Error("another kernel hold still outgrows the basis")
+	}
+}
