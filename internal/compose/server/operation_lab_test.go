@@ -378,31 +378,58 @@ func TestLabRule5LiveFactsDecideBackingObject(t *testing.T) {
 }
 
 // T-0421 acceptance 1: through SubmitDirectory, an ordinary in-scope reset plans and a reset of a
-// backing object is refused at plan, blocked denied and audited outcome denied (T-0477).
+// backing object is refused by rule 5 at preauth (ADR-0005 amendment M2b-F4K P4): a uniform not-found, no
+// operation, item or job, and an event audited outcome denied (T-0477).
 func TestLabRule5ResetOfBackingObjectIsRefusedThroughTheRunner(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		r := newLabRig(t, s)
 		failf := func(f string, a ...any) { t.Errorf(f, a...) }
-		submit := func(target string) operation.Submission {
-			sub, err := r.runner.SubmitDirectory(r.ctx, operation.Request{Tenant: r.e.ten, Action: "objects.user.reset_password",
+		submit := func(target string) (operation.Submission, error) {
+			return r.runner.SubmitDirectory(r.ctx, operation.Request{Tenant: r.e.ten, Action: "objects.user.reset_password",
 				Input: operation.Input(fmt.Sprintf(`{"GUID":%q}`, target)), Actor: r.human()})
+		}
+		// written counts what a submit leaves behind that could lead to a directory write.
+		written := func() (ops, items, queued int) {
+			err := r.e.db.WithTenant(r.ctx, r.e.ten, func(ctx context.Context, tx store.Tx) error {
+				return tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM public.operations WHERE tenant_id = $1::uuid),
+					(SELECT count(*) FROM public.operation_items WHERE tenant_id = $1::uuid),
+					(SELECT count(*) FROM public.jobs WHERE tenant_id = $1::uuid)`, r.e.ten.String()).Scan(&ops, &items, &queued)
+			})
 			if err != nil {
-				failf("submit %s: %v", target, err)
+				t.Fatalf("counting operations: %v", err)
 			}
-			return sub
+			return ops, items, queued
 		}
-		ok := submit(r.plain)
-		if ok.Blocked != 0 || ok.Planned != 1 {
-			failf("ordinary user in scope: %+v (item reason %q); want one planned, none blocked", ok, itemReason(t, r.e, ok.Operation))
+		ok, err := submit(r.plain)
+		if err != nil || ok.Blocked != 0 || ok.Planned != 1 {
+			t.Fatalf("ordinary user in scope: %+v, %v; want one planned, none blocked", ok, err)
 		}
-		bad := submit(r.backer)
-		if bad.Blocked != 1 || bad.Planned != 0 {
-			failf("backing object: %+v; want blocked at plan", bad)
-		} else if reason := itemReason(t, r.e, bad.Operation); reason != "denied" {
-			failf("backing object blocked as %q, want denied", reason)
+		ops, items, queued := written()
+		bad, err := submit(r.backer)
+		if !errors.Is(err, operation.ErrNotFound) || bad.Operation != "" || bad.Planned != 0 {
+			failf("backing object: %+v, %v; want %v and no operation", bad, err, operation.ErrNotFound)
 		}
-		if got := auditOutcomes(t, r.e, r.cp, r.ctx, "lab"); !contains(got, "denied") {
-			failf("audit outcomes %v: none is denied", got)
+		if o, i, q := written(); o != ops || i != items || q != queued {
+			failf("backing object left operations/items/jobs %d/%d/%d, want %d/%d/%d", o, i, q, ops, items, queued)
+		}
+		var denials int
+		for _, ev := range auditEvents(t, r.e, r.cp, r.ctx, "lab") {
+			if ev.TargetGUID == r.backer && ev.Outcome == "denied" && ev.Reason == "preauth_refused" {
+				denials++
+			}
+		}
+		if denials != 1 {
+			failf("denied preauth_refused events for the backing object = %d, want 1", denials)
+		}
+		// The not-found is uniform, so prove the cause: the same requester, permission and target over the
+		// live facts is refused by rule 5.
+		pc := r.pinnedCtx()
+		f, err := directoryFacts(r.rd).Facts(pc, authority.Pins{authority.NamingContextID(r.nc): "localhost"}, r.az.FactsQuery(r.human(), resetPerm, r.target(r.backer)))
+		if err != nil {
+			t.Fatalf("live facts of the backing object: %v", err)
+		}
+		if err := r.az.Authorize(pc, r.human(), resetPerm, r.target(r.backer), f); !errors.Is(err, rbac.ErrDenied) || !strings.Contains(err.Error(), string(rbac.ReasonBackingObject)) {
+			failf("reset of the backing object = %v, want a %s denial", err, rbac.ReasonBackingObject)
 		}
 	})
 }
