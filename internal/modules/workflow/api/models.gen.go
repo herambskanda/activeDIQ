@@ -1685,7 +1685,7 @@ func (v *RequestKind) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 	}
 }
 
-// RequestOutcome: How a closed Request ended; RequestDetail omits it until the Request is closed. Clients ignore values they do not know.
+// RequestOutcome: How a closed Request ended; it is omitted until the Request is closed. Clients ignore values they do not know.
 type RequestOutcome string
 
 const (
@@ -2105,7 +2105,8 @@ type RequestSummary struct {
 	// The linked Operation.
 	LinkedOperationID apitypes.UUID `json:"linkedOperationId"`
 	// The Request's number, counted from 1 in the tenant. Shown as R-0112; never a key in a path.
-	Number int64 `json:"number"`
+	Number  int64           `json:"number"`
+	Outcome *RequestOutcome `json:"outcome,omitzero"`
 	// Until when the approved plan may be released without a re-plan. Null when it does not lapse.
 	PlanValidUntil *apitypes.Timestamp `json:"planValidUntil"`
 	Priority       RequestPriority     `json:"priority"`
@@ -2260,8 +2261,20 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err := json.UnmarshalDecode(d, &v.Number); err != nil {
 				return err
 			}
+		case "outcome":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(11, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Outcome); err != nil {
+				return err
+			}
 		case "planValidUntil":
-			v.p.Mark(11, false)
+			v.p.Mark(12, false)
 			if err := json.UnmarshalDecode(d, &v.PlanValidUntil); err != nil {
 				return err
 			}
@@ -2270,7 +2283,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(12, null)
+			v.p.Mark(13, null)
 			if null {
 				continue
 			}
@@ -2282,7 +2295,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(13, null)
+			v.p.Mark(14, null)
 			if null {
 				continue
 			}
@@ -2294,7 +2307,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(14, null)
+			v.p.Mark(15, null)
 			if null {
 				continue
 			}
@@ -2306,7 +2319,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(15, null)
+			v.p.Mark(16, null)
 			if null {
 				continue
 			}
@@ -2318,7 +2331,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(16, null)
+			v.p.Mark(17, null)
 			if null {
 				continue
 			}
@@ -2330,7 +2343,7 @@ func (v *RequestSummary) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(17, null)
+			v.p.Mark(18, null)
 			if null {
 				continue
 			}
@@ -2458,67 +2471,71 @@ func (v *RequestSummary) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 	if !v.p.Decoded() || (v.p.Has(10) && !v.p.IsNull(10)) {
 		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("number"), int64(v.Number), 1, 9007199254740991)
 	}
+	// outcome
+	if v.p.Decoded() && v.p.IsNull(11) {
+		errs.NullNotAllowed(at, "outcome")
+	}
 	// planValidUntil
-	if v.p.Decoded() && !v.p.Has(11) {
+	if v.p.Decoded() && !v.p.Has(12) {
 		errs.Required(at, "planValidUntil")
 	}
 	// priority
 	if v.p.Decoded() {
-		if !v.p.Has(12) {
+		if !v.p.Has(13) {
 			errs.Required(at, "priority")
 		}
-		if v.p.IsNull(12) {
+		if v.p.IsNull(13) {
 			errs.NullNotAllowed(at, "priority")
 		}
 	}
 	// requestId
 	if v.p.Decoded() {
-		if !v.p.Has(13) {
+		if !v.p.Has(14) {
 			errs.Required(at, "requestId")
 		}
-		if v.p.IsNull(13) {
+		if v.p.IsNull(14) {
 			errs.NullNotAllowed(at, "requestId")
 		}
 	}
 	// requester
 	if v.p.Decoded() {
-		if !v.p.Has(14) {
+		if !v.p.Has(15) {
 			errs.Required(at, "requester")
 		}
-		if v.p.IsNull(14) {
+		if v.p.IsNull(15) {
 			errs.NullNotAllowed(at, "requester")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(14) && !v.p.IsNull(14)) {
+	if !v.p.Decoded() || (v.p.Has(15) && !v.p.IsNull(15)) {
 		v.Requester.Validate(at.AppendToken("requester"), errs)
 	}
 	// stage
 	if v.p.Decoded() {
-		if !v.p.Has(15) {
+		if !v.p.Has(16) {
 			errs.Required(at, "stage")
 		}
-		if v.p.IsNull(15) {
+		if v.p.IsNull(16) {
 			errs.NullNotAllowed(at, "stage")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(15) && !v.p.IsNull(15)) {
+	if !v.p.Decoded() || (v.p.Has(16) && !v.p.IsNull(16)) {
 		v.Stage.Validate(at.AppendToken("stage"), errs)
 	}
 	// state
 	if v.p.Decoded() {
-		if !v.p.Has(16) {
+		if !v.p.Has(17) {
 			errs.Required(at, "state")
 		}
-		if v.p.IsNull(16) {
+		if v.p.IsNull(17) {
 			errs.NullNotAllowed(at, "state")
 		}
 	}
 	// submittedAt
 	if v.p.Decoded() {
-		if !v.p.Has(17) {
+		if !v.p.Has(18) {
 			errs.Required(at, "submittedAt")
 		}
-		if v.p.IsNull(17) {
+		if v.p.IsNull(18) {
 			errs.NullNotAllowed(at, "submittedAt")
 		}
 	}

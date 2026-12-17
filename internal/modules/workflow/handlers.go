@@ -558,6 +558,10 @@ func summary(v requests.Viewer, r store.Request, head operation.PlanHeader, name
 		}
 		out.Assignees = append(out.Assignees, p)
 	}
+	if r.Outcome != requests.OutcomeNone {
+		o := api.RequestOutcome(r.Outcome)
+		out.Outcome = &o
+	}
 	if r.DueAt != nil {
 		t := apitypes.NewTimestamp(*r.DueAt)
 		out.DueAt = &t

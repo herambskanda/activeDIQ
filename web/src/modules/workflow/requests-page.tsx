@@ -284,7 +284,7 @@ function Rows({
       header: t("colState"),
       sortable: true,
       width: 24,
-      cell: (r) => <StateChip state={r.state} />,
+      cell: (r) => <StateChip state={r.state} outcome={r.outcome} />,
     },
     { key: "by", header: t("colBy"), width: 20, cell: (r) => r.requester.displayName },
     {

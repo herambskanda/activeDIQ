@@ -829,8 +829,9 @@ paths:
         The requester withdraws their own open Request: the operation is cancelled and nothing is applied. A tenant-owner or workflow.admin holder
         may withdraw any open Request (the operation is then rejected with reason withdrawn_by_admin and the requester is told); that standing is
         checked in the handler, so the one declared permission is workflow.request. The caller must be a party, else 404 as for a missing id.
-        A Request that is no longer open answers 409. Withdrawal writes a state change, never a delete. Idempotency-Key is optional: withdrawing
-        twice answers 409 the second time. While approval workflows are off: 404 feature_disabled.
+        A Request that is no longer open answers 409. Withdrawal writes a state change, never a delete. Idempotency-Key is optional: the requester
+        repeating their own withdrawal (no reason in the body) gets 200 with the Request as it is, and nothing more is recorded. While approval
+        workflows are off: 404 feature_disabled.
       x-permission: workflow.request
       x-activediq-stability: preview
       x-activediq-limits:
@@ -1496,7 +1497,7 @@ components:
       x-activediq-enum: open
       enum: [low, normal, high, urgent]
     RequestOutcome:
-      description: How a closed Request ended; RequestDetail omits it until the Request is closed. Clients ignore values they do not know.
+      description: How a closed Request ended; it is omitted until the Request is closed. Clients ignore values they do not know.
       type: string
       x-activediq-enum: open
       enum: [completed, partial, failed]
@@ -1696,6 +1697,8 @@ components:
           description: The kind of the Request, the planned Action's id. Pass it back as kind to filter.
         state:
           $ref: modules/workflow.yaml#/components/schemas/RequestState
+        outcome:
+          $ref: modules/workflow.yaml#/components/schemas/RequestOutcome
         priority:
           $ref: modules/workflow.yaml#/components/schemas/RequestPriority
         linkedOperationId:

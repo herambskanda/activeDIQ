@@ -214,6 +214,23 @@ describe("Requests list", () => {
     expect(text()).not.toContain("All (");
   });
 
+  it("says in the row how a closed request ended", async () => {
+    const rows = [
+      summary(3, { state: "closed", outcome: "completed" }),
+      summary(2, { state: "closed", outcome: "partial" }),
+      summary(1, { state: "closed", outcome: "failed" }),
+    ];
+    await show(
+      <RequestsPage />,
+      fakeApi({ listRequests: vi.fn(async () => page(rows)) }),
+      "/requests",
+    );
+    const cells = [...host.querySelectorAll("tbody tr")].map((r) => r.textContent);
+    expect(cells[0]).toContain("Completed");
+    expect(cells[1]).toContain("Partly failed");
+    expect(cells[2]).toContain("Failed");
+  });
+
   it("shows the All box only when the server sent its count", async () => {
     const api = fakeApi({ getCounts: vi.fn(async () => counts({ all: 5 })) });
     await show(<RequestsPage />, api, "/requests?box=all");

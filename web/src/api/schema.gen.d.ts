@@ -3399,7 +3399,7 @@ export interface paths {
         put?: never;
         /**
          * Withdraw an open Request
-         * @description The requester withdraws their own open Request: the operation is cancelled and nothing is applied. A tenant-owner or workflow.admin holder may withdraw any open Request (the operation is then rejected with reason withdrawn_by_admin and the requester is told); that standing is checked in the handler, so the one declared permission is workflow.request. The caller must be a party, else 404 as for a missing id. A Request that is no longer open answers 409. Withdrawal writes a state change, never a delete. Idempotency-Key is optional: withdrawing twice answers 409 the second time. While approval workflows are off: 404 feature_disabled.
+         * @description The requester withdraws their own open Request: the operation is cancelled and nothing is applied. A tenant-owner or workflow.admin holder may withdraw any open Request (the operation is then rejected with reason withdrawn_by_admin and the requester is told); that standing is checked in the handler, so the one declared permission is workflow.request. The caller must be a party, else 404 as for a missing id. A Request that is no longer open answers 409. Withdrawal writes a state change, never a delete. Idempotency-Key is optional: the requester repeating their own withdrawal (no reason in the body) gets 200 with the Request as it is, and nothing more is recorded. While approval workflows are off: 404 feature_disabled.
          */
         post: operations["withdrawRequest"];
         delete?: never;
@@ -6196,7 +6196,7 @@ export interface components {
             actionName: string;
         };
         /**
-         * @description How a closed Request ended; RequestDetail omits it until the Request is closed. Clients ignore values they do not know.
+         * @description How a closed Request ended; it is omitted until the Request is closed. Clients ignore values they do not know.
          * @enum {string}
          */
         RequestOutcome: "completed" | "partial" | "failed" | (string & {});
@@ -6261,6 +6261,7 @@ export interface components {
             linkedOperationId: string;
             /** @description The Request's number, counted from 1 in the tenant. Shown as R-0112; never a key in a path. */
             number: number;
+            outcome?: components["schemas"]["RequestOutcome"];
             /**
              * Format: date-time
              * @description Until when the approved plan may be released without a re-plan. Null when it does not lapse.

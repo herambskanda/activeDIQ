@@ -255,6 +255,22 @@ func comparable(w *httptest.ResponseRecorder, id string) string {
 	return fmt.Sprintf("%d %s %s", w.Code, w.Header().Get("Content-Type"), strings.ReplaceAll(string(raw), id, "ID"))
 }
 
+// A list row says how a closed Request ended, and says nothing while it is open.
+func TestListRowsCarryTheOutcome(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		r := newRig(t, s)
+		if got, ok := r.list(alice, "box=mine").Items[0]["outcome"]; ok {
+			t.Errorf("open request: outcome %v", got)
+		}
+		r.must(r.a, func(ctx context.Context, tx dbstore.Tx) error {
+			return store.MoveTo(ctx, tx, r.a.String(), store.Move{ID: r.mine, Version: 2, To: requests.StateClosed, Outcome: requests.OutcomePartial, Stage: 1})
+		})
+		if got := r.list(alice, "box=mine").Items[0]["outcome"]; got != "partial" {
+			t.Errorf("closed request: outcome %v, want partial", got)
+		}
+	})
+}
+
 // FR-25: a Request the caller is not a party to answers exactly as a missing id does.
 func TestReadRequestNonPartyIsMissing(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
