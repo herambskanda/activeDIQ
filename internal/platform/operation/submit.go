@@ -187,7 +187,7 @@ func (r *Runner) SubmitDirectory(ctx context.Context, req Request) (Submission, 
 	}
 	row := directoryOpRow{Tenant: req.Tenant, ID: opID, Action: d.ID, Version: d.Version, Origin: req.Origin, Actor: req.Actor,
 		MaxObjects: req.MaxObjects, StepUpFresh: req.FreshStepUp, IdempotencyKey: req.IdempotencyKey, UndoOf: req.UndoOf,
-		UndoNeededApproval: req.UndoNeededApproval, Seed: seed}
+		UndoNeededApproval: req.UndoNeededApproval, LinkRef: req.LinkRef, Seed: seed}
 	if !d.SecretInput {
 		row.Input = req.Input
 	}
@@ -287,6 +287,10 @@ func (r *Runner) planAndRoute(ctx, pctx context.Context, t tenant.ID, opID strin
 			return r.failPlan(ctx, t, op, err)
 		}
 		if n > op.ChunkSize {
+			if op.LinkRef != "" {
+				// A resubmission is planned inline: its Request is created by the same call.
+				return r.failPlan(ctx, t, op, ErrLinkedTooLarge)
+			}
 			return r.startChunkedPlan(ctx, t, op, n)
 		}
 	}
@@ -727,10 +731,10 @@ func (r *Runner) route(ctx context.Context, t tenant.ID, opID string) (Submissio
 		}
 	}
 	hold := kernelHold(holdInput{d: d, input: Input(op.Input), req: Request{Actor: op.Chain, Origin: op.Origin, MaxObjects: op.MaxObjects,
-		FreshStepUp: op.StepUpFresh, UndoNeededApproval: op.Hold == HoldUndoNeededAppr}, items: sum.Items,
+		FreshStepUp: op.StepUpFresh, UndoNeededApproval: op.Hold == HoldUndoNeededAppr, LinkRef: op.LinkRef}, items: sum.Items,
 		worst: sum.Worst, irrevSetting: irrev})
 	route, gerr := r.cfg.Gate.Route(ctx, PlanSummary{Action: d, Steps: sum.Sample, Items: sum.Items, StepsTruncated: sum.Truncated, PlanHash: op.PlanHash,
-		Irreversible: sum.Worst == Irreversible, HoldReason: hold, Origin: op.Origin, Requester: op.Chain.Requester,
+		Irreversible: sum.Worst == Irreversible, HoldReason: hold, Origin: op.Origin, Requester: op.Chain.Requester, LinkRef: op.LinkRef,
 		Tenant: t, Operation: opID, Chain: op.Chain, Plan: storedItems{db: r.cfg.DB, t: t, op: opID}})
 	if gerr != nil || (route.Kind != RouteAllow && route.Kind != RouteHold && route.Kind != RouteDeny) {
 		return sub, errors.Join(ErrGate, gerr, r.recordGateError(ctx, t, op))
@@ -776,7 +780,7 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, string(reason),
 				return err
 			}
 			if err := r.onHeld(ctx, tx, HeldOperation{Tenant: t, Operation: opID, Action: cur.Action, PlanHash: cur.PlanHash,
-				Hold: reason, Origin: cur.Origin, Chain: cur.Chain}, route.Ref); err != nil {
+				Hold: reason, Origin: cur.Origin, Chain: cur.Chain, LinkRef: cur.LinkRef}, route.Ref); err != nil {
 				return err
 			}
 			if err := r.onSpent(ctx, tx, t, opID, route.Ref, cur.Revision); err != nil {
@@ -785,6 +789,9 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, string(reason),
 			kv := []any{"hold_reason", string(reason)}
 			if hold == HoldITSMOrigin {
 				kv = append(kv, "kernel_class", string(hold))
+			}
+			if cur.LinkRef != "" {
+				kv = append(kv, "link_ref", cur.LinkRef)
 			}
 			return r.emit(ctx, tx, ev(KindOperationHeld, audit.Success, string(reason), kv...))
 		}

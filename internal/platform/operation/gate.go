@@ -42,6 +42,8 @@ type PlanSummary struct {
 	HoldReason HoldReason
 	Origin     string
 	Requester  authority.Principal
+	// LinkRef is the Request this operation resubmits, or empty. A gate that cannot route it denies it.
+	LinkRef string
 	// Tenant, Operation and Chain (requester and delegates) identify what is being routed; Plan pages
 	// every item of it, where Steps may be a sample.
 	Tenant    tenant.ID

@@ -91,5 +91,5 @@ const coveragePage = 1000
 // given on the gate's basis does not cover it, so the operation is held again even with an unchanged
 // plan hash.
 func outgrewBasis(was, now HoldReason) bool {
-	return was == HoldGate && now != HoldNone && now != HoldITSMOrigin
+	return was == HoldGate && now != HoldNone && now != HoldITSMOrigin && now != HoldLinkedRequest
 }

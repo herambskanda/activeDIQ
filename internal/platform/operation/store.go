@@ -341,7 +341,7 @@ func (u *run) persistHeld(ctx context.Context, steps []StepPlan, hold HoldReason
 			return err
 		}
 		if err := u.r.onHeld(ctx, tx, HeldOperation{Tenant: u.req.Tenant, Operation: string(u.req.Operation), Action: u.d.ID,
-			PlanHash: u.planHash, Hold: hold, Origin: u.req.Origin, Chain: u.req.Actor}, ref); err != nil {
+			PlanHash: u.planHash, Hold: hold, Origin: u.req.Origin, Chain: u.req.Actor, LinkRef: u.req.LinkRef}, ref); err != nil {
 			return err
 		}
 		return u.r.emit(ctx, tx, audit.Event{ID: u.eventID, Kind: KindOperationHeld, Actor: u.req.Actor,

@@ -59,6 +59,7 @@ type directoryOpRow struct {
 	IdempotencyKey     string
 	UndoOf             string
 	UndoNeededApproval bool
+	LinkRef            string // the Request this resubmits; stored once and never changed
 	Seed               Pinned
 }
 
@@ -81,14 +82,14 @@ func (r *Runner) insertDirectoryOp(ctx context.Context, tx store.Tx, row directo
 	var id string
 	err = tx.QueryRow(ctx, `INSERT INTO public.operations (tenant_id, id, action_id, action_version, origin, requester_id,
   requester_kind, via, state, plan_valid_until, input, max_objects, step_up_fresh, idempotency_key, hold_reason,
-  pins, dsa_guids, pin_exact, undo_of, planning_deadline)
+  pins, dsa_guids, pin_exact, undo_of, planning_deadline, link_ref)
 VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8::jsonb, 'draft', now() + interval '1 hour', $9, $10, $11, $12,
   CASE WHEN $13 THEN 'undo_needed_approval' END, $14::jsonb, $15::jsonb, $16, NULLIF($17, '')::uuid,
-  now() + $18 * interval '1 millisecond')
+  now() + $18 * interval '1 millisecond', NULLIF($19, '')::uuid)
 ON CONFLICT (tenant_id, requester_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 RETURNING id::text`, row.Tenant.String(), row.ID, string(row.Action), row.Version, row.Origin, string(row.Actor.Requester.ID),
 		string(row.Actor.Requester.Kind), string(via), input, maxObj, row.StepUpFresh, key, row.UndoNeededApproval,
-		pins, dsas, row.Seed.Exact(), row.UndoOf, r.cfg.PlanDeadline.Milliseconds()).Scan(&id)
+		pins, dsas, row.Seed.Exact(), row.UndoOf, r.cfg.PlanDeadline.Milliseconds(), row.LinkRef).Scan(&id)
 	if store.IsNoRows(err) {
 		return false, nil
 	}

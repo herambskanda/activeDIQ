@@ -254,6 +254,9 @@ type Request struct {
 	Confirmed []Confirmation
 	// UndoOf is the operation this one undoes; set only by UndoStore.
 	UndoOf string
+	// LinkRef is the id of the workflow Request this operation resubmits; set only by ResubmitDirectory.
+	// An operation that has one is held by the kernel (HoldLinkedRequest) and can never run unapproved.
+	LinkRef string
 	// JobOrigin names the job that submitted this request; zero means interactive. Nothing persists it
 	// yet.
 	JobOrigin JobOrigin
@@ -311,6 +314,9 @@ func (r *Runner) RunStore(ctx context.Context, req Request) (Result, error) {
 	d := act.Describe()
 	if err := storePathTarget(d); err != nil {
 		return Result{}, err
+	}
+	if req.LinkRef != "" {
+		return Result{}, fmt.Errorf("%w: a Store action cannot resubmit a request", ErrInvalid)
 	}
 	// A Store Action's secret input (rule 9) never leaves memory: it is handed to the minted Step of its
 	// item and nowhere else, so nothing is sealed or stored for it here. The caller destroys it.
@@ -495,7 +501,7 @@ func (u *run) routeOf(ctx context.Context, steps []StepPlan) (HoldReason, Route,
 		hold = HoldITSMOrigin // never applied directly: without a persisted plan this is ErrHeld
 	}
 	route, err := u.r.cfg.Gate.Route(ctx, PlanSummary{Action: u.d, Steps: steps, PlanHash: u.planHash,
-		Irreversible: worst(steps) == Irreversible, HoldReason: hold, Origin: u.req.Origin, Requester: u.req.Actor.Requester,
+		Irreversible: worst(steps) == Irreversible, HoldReason: hold, Origin: u.req.Origin, Requester: u.req.Actor.Requester, LinkRef: u.req.LinkRef,
 		Items: len(steps), Tenant: u.req.Tenant, Operation: string(u.req.Operation), Chain: u.req.Actor, Plan: plannedItems(steps)})
 	if err != nil {
 		return HoldNone, Route{}, err

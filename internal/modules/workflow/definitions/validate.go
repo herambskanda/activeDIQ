@@ -59,9 +59,10 @@ var knownHolds = []operation.HoldReason{
 }
 
 // kernelHeld reports whether the kernel, not a gate, owns the hold. A reason this code does not know
-// counts as the kernel's.
+// counts as the kernel's. A resubmission's hold (linked_request) is released by its own Request, like an
+// ITSM origin, so it does not need a definition that releases kernel holds.
 func kernelHeld(r operation.HoldReason) bool {
-	return r != operation.HoldNone && r != operation.HoldGate && r != holdItsmOrigin
+	return r != operation.HoldNone && r != operation.HoldGate && r != holdItsmOrigin && r != operation.HoldLinkedRequest
 }
 
 // Finding is one result of a publish review. Stage counts from 1; 0 is the definition as a whole.

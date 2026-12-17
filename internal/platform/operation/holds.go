@@ -26,6 +26,9 @@ const (
 	HoldGate           HoldReason = "gate"
 	// HoldITSMOrigin holds every ITSM-originated write no gate definition claimed (K8).
 	HoldITSMOrigin HoldReason = "itsm_origin"
+	// HoldLinkedRequest holds every operation that resubmits a workflow Request, so a new plan no
+	// definition matches is never run unapproved. A gate allow does not release it.
+	HoldLinkedRequest HoldReason = "linked_request"
 )
 
 // PermApprove is the permission the kernel's single approval requires over every item (rule 8).
@@ -82,6 +85,8 @@ func kernelHold(in holdInput) HoldReason {
 		return HoldIrreversible
 	case in.req.Origin == OriginITSM: // last: any other kernel reason keeps its own rules
 		return HoldITSMOrigin
+	case in.req.LinkRef != "": // last: any other kernel reason keeps its own rules
+		return HoldLinkedRequest
 	}
 	return HoldNone
 }

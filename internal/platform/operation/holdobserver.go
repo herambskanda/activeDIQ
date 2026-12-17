@@ -21,6 +21,8 @@ type HeldOperation struct {
 	Hold      HoldReason
 	Origin    string
 	Chain     authority.Chain
+	// LinkRef is the Request this operation resubmits, or empty.
+	LinkRef string
 }
 
 // HoldObserver is the optional half of a Gate that keeps Requests. OnHeld is called in the hold
@@ -53,10 +55,10 @@ func (r *Runner) BindGate(g Gate) {
 }
 
 // recordedHold is the reason an operation is held under, the same on first plan and re-plan. A gate
-// that claims a hold the kernel only raised for its ITSM origin owns it (K8); every other kernel
+// that claims a hold the kernel only raised for its ITSM origin or a resubmission owns it (K8); every other kernel
 // reason keeps its own name.
 func recordedHold(kernel HoldReason, route Route) HoldReason {
-	if route.Kind == RouteHold && (kernel == HoldNone || kernel == HoldITSMOrigin) {
+	if route.Kind == RouteHold && (kernel == HoldNone || kernel == HoldITSMOrigin || kernel == HoldLinkedRequest) {
 		return HoldGate
 	}
 	return kernel
