@@ -6,6 +6,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/modules/workflow/definitions"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	dbstore "github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
@@ -24,8 +25,8 @@ func holdResubmission(r *rig, g *Gate, source string) (op string, err error) {
 		r.t.Fatalf("Route = %+v, %v; want a hold", route, err)
 	}
 	err = r.db.WithTenant(context.Background(), r.a, func(ctx context.Context, tx dbstore.Tx) error {
-		return g.OnHeld(ctx, tx, operation.HeldOperation{Tenant: r.a, Operation: op, PlanHash: planHash, LinkRef: source, Items: 3,
-			Hold: operation.HoldLinkedRequest}, route.Ref)
+		return g.OnHeld(ctx, tx, operation.HeldOperation{Tenant: r.a, Operation: op, Action: "test.action", PlanHash: planHash, LinkRef: source, Items: 3,
+			Hold: operation.HoldLinkedRequest, Chain: authority.Chain{Requester: authority.Principal{ID: alice, Kind: authority.Human}}}, route.Ref)
 	})
 	return op, err
 }

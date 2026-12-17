@@ -32,8 +32,12 @@ CREATE TRIGGER operations_link_ref_once BEFORE UPDATE OF link_ref ON public.oper
 ALTER TABLE public.operations ENABLE ALWAYS TRIGGER operations_link_ref_once;
 
 ALTER TABLE public.workflow_requests ADD COLUMN previous_request_id uuid;
+-- The owner runs this with no app.tenant_id and FORCE ROW LEVEL SECURITY binds it, so the key's check of existing
+-- rows would see none: NO FORCE for the key (the 0021, 0074 and 0112 window, inside the migration's transaction).
+ALTER TABLE public.workflow_requests NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.workflow_requests ADD CONSTRAINT workflow_requests_previous_fk
   FOREIGN KEY (tenant_id, previous_request_id) REFERENCES public.workflow_requests (tenant_id, id);
+ALTER TABLE public.workflow_requests FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.workflow_requests ADD CONSTRAINT workflow_requests_previous_not_self
   CHECK (previous_request_id IS NULL OR previous_request_id <> id);
 -- One live child per source Request.
