@@ -3,6 +3,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MEDIAN_LIMIT_MS, PhaseRecorder, medianOf3Verdict, median, runVerdict } from "./poc1.ts";
 
+const MARKS = [
+  "upload_to_preview",
+  "submit_to_request_visible",
+  "approver_signin_to_decision",
+  "decision_to_queued",
+];
 const clock = (...ts) => () => ts.shift();
 const dns = (n) => Array.from({ length: n }, (_, i) => `CN=u${i},OU=Poc1,DC=t`);
 
@@ -12,7 +18,7 @@ function run(spans) {
   for (const s of spans) ticks.push(ticks.at(-1) + s);
   const r = new PhaseRecorder(clock(...ticks));
   r.start();
-  for (const p of ["upload_to_preview", "submit_to_request_visible", "approver_signin_to_decision", "decision_to_queued"]) r.mark(p);
+  for (const p of MARKS) r.mark(p);
   assert.equal(r.stop(dns(20), 20), true);
   return r.record();
 }
@@ -28,7 +34,7 @@ test("phase maths", () => {
 test("stop waits for all expected distinct DNs", () => {
   const r = new PhaseRecorder(clock(0, 1, 2, 3, 4, 5));
   r.start();
-  for (const p of ["upload_to_preview", "submit_to_request_visible", "approver_signin_to_decision", "decision_to_queued"]) r.mark(p);
+  for (const p of MARKS) r.mark(p);
   assert.equal(r.stop(dns(19), 20), false);
   const dup = [...dns(19), dns(19)[0].toUpperCase()];
   assert.equal(r.stop(dup, 20), false);
@@ -65,5 +71,6 @@ test("median of 3", () => {
   assert.equal(bad.ok, false); // the median equals the limit, which is not under it
   assert.equal(medianOf3Verdict([fast, fast]).ok, false);
   assert.equal(medianOf3Verdict([fast, fast, fast, fast]).ok, false);
-  assert.equal(medianOf3Verdict([fast, fast, run([60_000, 20_000, 90_000, 20_000, 150_000])]).ok, false); // one run over 5 min
+  const over = run([60_000, 20_000, 90_000, 20_000, 150_000]); // one run over 5 min
+  assert.equal(medianOf3Verdict([fast, fast, over]).ok, false);
 });

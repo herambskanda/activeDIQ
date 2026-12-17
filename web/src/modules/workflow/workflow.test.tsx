@@ -882,7 +882,11 @@ describe("Failed-change alerts and resubmit", () => {
   });
 
   it("leaves out counts the server withheld and reports a refused acknowledge", async () => {
-    const { counts: _withheld, ...bare } = alert;
+    const bare = {
+      class: alert.class,
+      raisedAt: alert.raisedAt,
+      acknowledged: alert.acknowledged,
+    };
     const api = fakeApi({
       getRequest: vi.fn(async () => closed({ alert: bare })),
       acknowledgeAlert: vi.fn().mockRejectedValue(new WorkflowError("failed", "7a1e")),

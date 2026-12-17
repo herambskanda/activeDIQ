@@ -52,7 +52,8 @@ export class PhaseRecorder {
 
   /** Marks the end of the next phase in order; marks must come in PHASES order, once each. */
   mark(phase: Phase): void {
-    if (this.t0 === undefined || this.stopped !== undefined) throw new Error("poc1: mark outside a running run");
+    if (this.t0 === undefined || this.stopped !== undefined)
+      throw new Error("poc1: mark outside a running run");
     const want = PHASES[this.spans.size];
     if (phase !== want) throw new Error(`poc1: expected mark ${want}, got ${phase}`);
     const t = this.now();
@@ -65,17 +66,22 @@ export class PhaseRecorder {
    * a partial read-back returns false and the clock keeps running.
    */
   stop(found: readonly string[], expected: number): boolean {
-    if (this.t0 === undefined || this.stopped !== undefined) throw new Error("poc1: stop outside a running run");
+    if (this.t0 === undefined || this.stopped !== undefined)
+      throw new Error("poc1: stop outside a running run");
     if (expected <= 0 || new Set(found.map((d) => d.toLowerCase())).size < expected) return false;
-    if (this.spans.size !== PHASES.length - 1) throw new Error("poc1: stop before the earlier phases were marked");
+    if (this.spans.size !== PHASES.length - 1)
+      throw new Error("poc1: stop before the earlier phases were marked");
     this.mark("queued_to_last_object");
     this.stopped = this.last;
     return true;
   }
 
   record(): RunRecord {
-    if (this.t0 === undefined || this.stopped === undefined) throw new Error("poc1: the run has not stopped");
-    const p = Object.fromEntries(PHASES.map((k) => [k, this.spans.get(k) ?? 0])) as Record<Phase, number>;
+    if (this.t0 === undefined || this.stopped === undefined)
+      throw new Error("poc1: the run has not stopped");
+    const p = Object.fromEntries(
+      PHASES.map((k) => [k, this.spans.get(k) ?? 0]),
+    ) as Record<Phase, number>;
     return {
       phasesMs: p,
       reportedMs: {
@@ -100,7 +106,8 @@ const verdict = (reasons: string[]): Verdict => ({ ok: reasons.length === 0, rea
 /** One run: under 5 minutes (Samba and dc1) and the workflow share at most 60 s (AC-09). */
 export function runVerdict(r: RunRecord): Verdict {
   const bad: string[] = [];
-  if (!(r.totalMs < RUN_LIMIT_MS)) bad.push(`run took ${r.totalMs} ms, limit is under ${RUN_LIMIT_MS}`);
+  if (!(r.totalMs < RUN_LIMIT_MS))
+    bad.push(`run took ${r.totalMs} ms, limit is under ${RUN_LIMIT_MS}`);
   if (!(r.workflowShareMs <= WORKFLOW_SHARE_LIMIT_MS))
     bad.push(`workflow share ${r.workflowShareMs} ms, limit is ${WORKFLOW_SHARE_LIMIT_MS}`);
   return verdict(bad);
@@ -108,13 +115,15 @@ export function runVerdict(r: RunRecord): Verdict {
 
 /** Middle value of an odd-length list. */
 export function median(xs: readonly number[]): number {
-  if (xs.length === 0 || xs.length % 2 === 0) throw new Error("poc1: median needs an odd, non-empty list");
+  if (xs.length === 0 || xs.length % 2 === 0)
+    throw new Error("poc1: median needs an odd, non-empty list");
   return [...xs].sort((a, b) => a - b)[(xs.length - 1) / 2] as number;
 }
 
 /** Samba rule: exactly 3 runs, each passing runVerdict, and the median total under 3 minutes. */
 export function medianOf3Verdict(runs: readonly RunRecord[]): Verdict {
-  if (runs.length !== MEDIAN_RUNS) return verdict([`need exactly ${MEDIAN_RUNS} runs, got ${runs.length}`]);
+  if (runs.length !== MEDIAN_RUNS)
+    return verdict([`need exactly ${MEDIAN_RUNS} runs, got ${runs.length}`]);
   const bad: string[] = [];
   runs.forEach((r, i) => runVerdict(r).reasons.forEach((x) => bad.push(`run ${i + 1}: ${x}`)));
   const m = median(runs.map((r) => r.totalMs));

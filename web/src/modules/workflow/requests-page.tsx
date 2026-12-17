@@ -228,7 +228,7 @@ function EmptyBox({ box }: { readonly box: Box }) {
         ? [t("emptyMineTitle"), t("emptyMineBody")]
         : box === "attention"
           ? [t("emptyAttentionTitle"), t("emptyAttentionBody")]
-        : [t("emptyAllTitle"), t("emptyAllBody")];
+          : [t("emptyAllTitle"), t("emptyAllBody")];
   return (
     <StatePanel title={title}>
       <p>{body}</p>
