@@ -4,6 +4,7 @@
 import { ApiError } from "../../api/client";
 import type { components } from "../../api/schema.gen";
 import { formatDateTime } from "../../app/i18n";
+import { objectName } from "../../app/object-name";
 import { t } from "./messages";
 import type { Failure } from "./search-model";
 
@@ -265,8 +266,15 @@ export function attributeRows(kind: ObjectUrlKind, o: DirectoryObject): readonly
   }
 }
 
-/** The line under the name: the kind, then what tells this object apart. */
-export function identityLine(kind: ObjectUrlKind, o: DirectoryObject): string {
+/**
+ * The line under the name: the kind, then what tells this object apart. A fact that only repeats
+ * the name shown above it (an account name equal to the display name) is left out.
+ */
+export function identityLine(
+  kind: ObjectUrlKind,
+  o: DirectoryObject,
+  name: string = objectName(o),
+): string {
   const parts: Record<ObjectUrlKind, readonly (string | undefined)[]> = {
     users: [t("objTypeUser"), o.samAccountName, o.upn ?? o.mail],
     groups: [
@@ -278,5 +286,39 @@ export function identityLine(kind: ObjectUrlKind, o: DirectoryObject): string {
     computers: [t("objTypeComputer"), o.samAccountName, o.operatingSystem],
     contacts: [t("objTypeContact"), o.mail, o.company],
   };
-  return parts[kind].filter((x) => x !== undefined && x !== "").join(" · ");
+  const shown = name.trim().toLowerCase();
+  return parts[kind]
+    .filter((x) => x !== undefined && x !== "" && x.trim().toLowerCase() !== shown)
+    .join(" · ");
+}
+
+/** Up to two initials of a name, for the avatar: the first letters of its first two words. */
+export function initialsOf(name: string): string {
+  const words = name.split(/[\s,._-]+/).filter((w) => w !== "");
+  return words
+    .slice(0, 2)
+    .map((w) => Array.from(w)[0] ?? "")
+    .join("")
+    .toUpperCase();
+}
+
+const MEMBER_ROUTE: Readonly<Record<string, ObjectUrlKind | undefined>> = {
+  user: "users",
+  inetorgperson: "users",
+  group: "groups",
+  computer: "computers",
+  contact: "contacts",
+};
+
+/** Where a group member opens: its object page, on the connection the group was read on. Kinds with no page (gMSA, OU, ...) have none. */
+export function memberHref(
+  m: { readonly kind: string; readonly objectGuid: string },
+  connection: string | undefined,
+): string | undefined {
+  const kind = MEMBER_ROUTE[m.kind];
+  if (kind === undefined || objectRouteOf(`/directory/${kind}/${m.objectGuid}`) === undefined) {
+    return undefined;
+  }
+  const q = connection === undefined ? "" : `?connection=${encodeURIComponent(connection)}`;
+  return `/directory/${kind}/${m.objectGuid.toLowerCase()}${q}`;
 }

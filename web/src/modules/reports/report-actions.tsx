@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 
-import { Button, Link, Toast, ToastRegion } from "../../ds/components";
+import { Button, Icon, Link, Toast, ToastRegion } from "../../ds/components";
 import { type ApiClient, type Definition, failureOf, type Run, undoScheduleOperation } from "./api";
 import { ExportControl } from "./export-control";
 import { t } from "./messages";
@@ -80,10 +80,12 @@ export function ReportActions({
       )}
       {canSchedule ? (
         <Button aria-keyshortcuts="S" onClick={() => setSheet(true)}>
+          <Icon name="clock" />
           {t("scheduleButton")}
         </Button>
       ) : (
         <Button disabled aria-describedby={noteId}>
+          <Icon name="clock" />
           {t("scheduleButton")}
         </Button>
       )}

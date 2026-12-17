@@ -6,9 +6,12 @@ import { formatDateTime } from "../../app/i18n";
 import { navigate, useLocation } from "../../app/location";
 import {
   Button,
+  Card,
   Chip,
   type Column,
   Highlight,
+  Link,
+  PageHeader,
   SegmentedControl,
   Skeleton,
   StatePanel,
@@ -17,7 +20,6 @@ import {
 } from "../../ds/components";
 import "./search-results.css";
 import { t } from "./messages";
-import { RouteLink } from "./route-link";
 import {
   disambiguatorOf,
   chipView,
@@ -122,7 +124,7 @@ export function SearchResultsPage({ client = api }: { readonly client?: ApiClien
 
   return (
     <main className="diq-page">
-      <h1 className="diq-page__title">{t("searchPageTitle")}</h1>
+      <PageHeader title={t("searchPageTitle")} />
       <form role="search" onSubmit={submit}>
         <TextInput
           label={t("searchDirectoryLabel")}
@@ -231,7 +233,7 @@ function Answer({
 }) {
   const hits = result.groups.flatMap((g) => g.items);
   const showDomain = hits.some((h) => h.domain !== "");
-  const columns = useMemo(() => columnsOf(showDomain), [showDomain]);
+  const columns = useMemo(() => columnsOf(showDomain, hits), [showDomain, hits]);
 
   if (hits.length === 0) {
     return result.refine ? (
@@ -259,21 +261,23 @@ function Answer({
           <p>{t("tooManyObjectsCounts")}</p>
         </StatePanel>
       )}
-      <Table
-        caption={t("tableSearchResults")}
-        columns={columns}
-        rows={hits}
-        rowKey={(h) => `${h.type}:${h.objectId}`}
-      />
+      <Card flush>
+        <Table
+          caption={t("tableSearchResults")}
+          columns={columns}
+          rows={hits}
+          rowKey={(h) => `${h.type}:${h.objectId}`}
+        />
+      </Card>
       {moreGroups.length > 0 && (
         <ul className="sr-more">
           {moreGroups.map((g) => (
             <li key={g.type}>
-              <RouteLink to={searchHref(q, typeOf(g.type))}>
+              <Link to={searchHref(q, typeOf(g.type))}>
                 {g.count === undefined
                   ? t("showAll", { noun: PLURAL(g.type) })
                   : t("showAllCount", { count: g.count, noun: PLURAL(g.type) })}
-              </RouteLink>
+              </Link>
             </li>
           ))}
         </ul>
@@ -334,7 +338,9 @@ function Marked({
   return <Highlight text={text} ranges={rangesOf(field, hit.highlights)} />;
 }
 
-function columnsOf(showDomain: boolean): readonly Column<SearchHit>[] {
+function columnsOf(showDomain: boolean, rows: readonly SearchHit[]): readonly Column<SearchHit>[] {
+  const hasStatus = rows.some((r) => r.status.some((c) => chipView(c) !== undefined));
+  const hasDisambiguator = rows.some((r) => disambiguatorOf(r) !== "");
   const cols: Column<SearchHit>[] = [
     { key: "type", header: t("colType"), cell: (h) => singular(h.type) },
     {
@@ -350,7 +356,7 @@ function columnsOf(showDomain: boolean): readonly Column<SearchHit>[] {
           />
         );
         const href = hitHref(h);
-        return href === undefined ? name : <RouteLink to={href}>{name}</RouteLink>;
+        return href === undefined ? name : <Link to={href}>{name}</Link>;
       },
       title: (h) => objectName(h),
     },
@@ -402,8 +408,11 @@ function columnsOf(showDomain: boolean): readonly Column<SearchHit>[] {
       title: (h) => h.distinguishedName,
     },
   ];
+  const shown = cols.filter(
+    (c) => (c.key !== "status" || hasStatus) && (c.key !== "disambiguator" || hasDisambiguator),
+  );
   if (showDomain) {
-    cols.push({
+    shown.push({
       key: "domain",
       header: t("colDomain"),
       mono: true,
@@ -411,7 +420,7 @@ function columnsOf(showDomain: boolean): readonly Column<SearchHit>[] {
       title: (h) => h.domain,
     });
   }
-  return cols;
+  return shown;
 }
 
 /** Which highlight field an identifier of a hit is, so its matched stretch can be marked. */

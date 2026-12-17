@@ -21,7 +21,27 @@ export const putMailSettings = (client: ApiClient, body: MailSettingsUpdate) =>
 export const putRelayLogin = (client: ApiClient, username: string, password: string) =>
   unwrap(client.PUT("/notify/settings/credentials", { body: { username, password } }));
 
-export type FailureKind = "forbidden" | "step-up" | "conflict" | "error";
+export type SiemDestination = S["SiemDestination"];
+
+export const listSiemDestinations = (
+  client: ApiClient,
+  signal?: AbortSignal,
+): Promise<S["SiemDestinationList"]> =>
+  unwrap(client.GET("/notify/siem-destinations", { ...(signal ? { signal } : {}) }));
+
+export const getSiemDestination = (
+  client: ApiClient,
+  id: string,
+  signal?: AbortSignal,
+): Promise<SiemDestination> =>
+  unwrap(
+    client.GET("/notify/siem-destinations/{destinationId}", {
+      params: { path: { destinationId: id } },
+      ...(signal ? { signal } : {}),
+    }),
+  );
+
+export type FailureKind = "forbidden" | "step-up" | "conflict" | "not-found" | "error";
 
 export interface Failure {
   readonly kind: FailureKind;
@@ -41,6 +61,14 @@ export function failureOf(error: unknown): Failure {
   }
   if (status === 403) {
     return { kind: "forbidden", title: t("noAccessTitle"), detail: t("noAccessDetail"), ...trace };
+  }
+  if (status === 404) {
+    return {
+      kind: "not-found",
+      title: t("siemNotFoundTitle"),
+      detail: t("siemNotFoundDetail"),
+      ...trace,
+    };
   }
   if (status === 409) {
     return { kind: "conflict", title: t("conflictTitle"), detail: t("conflictDetail"), ...trace };

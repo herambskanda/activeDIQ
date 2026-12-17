@@ -36,6 +36,7 @@ import {
   recipientLabel,
   recurrenceText,
 } from "./schedule-model";
+import { useReportNames } from "./use-report-names";
 
 type Show = "all" | "attention" | "paused";
 const SHOWS: readonly Show[] = ["all", "attention", "paused"];
@@ -119,10 +120,14 @@ function pausedText(s: Schedule): string | null {
   }
 }
 
-const outcomeText = (o: string) => {
+/** The server's "sent" means the run handed its mail over; each delivery says whether it went. */
+const outcomeText = (o: string, recipients: Schedule["recipients"]) => {
   switch (o) {
     case "sent":
-      return t("outcomeSent");
+      if (recipients.every((r) => r.delivery.state === "sent")) return t("outcomeSent");
+      return recipients.some((r) => r.delivery.state === "queued")
+        ? t("outcomeQueued")
+        : t("outcomeRan");
     case "nothing_to_send":
       return t("outcomeNothing");
     case "partly_failed":
@@ -155,6 +160,8 @@ function Detail({
   >({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [verb, setVerb] = useState<Verb | null>(null);
+  const definitionId = state.status === "ready" ? state.s.definitionId : null;
+  const names = useReportNames(client, definitionId === null ? [] : [definitionId]);
   useEffect(() => {
     const c = new AbortController();
     getSchedule(client, id, c.signal).then(
@@ -210,7 +217,7 @@ function Detail({
               <Link
                 to={`/reports/${encodeURIComponent(s.definitionId)}${s.presetId ? `?preset=${encodeURIComponent(s.presetId)}` : ""}`}
               >
-                {s.definitionId}
+                {names.get(s.definitionId) ?? t("detailOpenReport")}
               </Link>
             </dd>
           </div>
@@ -227,7 +234,7 @@ function Detail({
             <dd>
               {s.lastRun
                 ? t("lastRunLine", {
-                    outcome: outcomeText(s.lastRun.outcome),
+                    outcome: outcomeText(s.lastRun.outcome, s.recipients),
                     at: formatTime(s.lastRun.startedAt),
                   })
                 : t("neverRan")}
@@ -357,6 +364,10 @@ export function SchedulesPage({ client = api }: { readonly client?: ApiClient })
     [items, show],
   );
   const chosen = visible.filter((s) => selected.has(s.id));
+  const reportNames = useReportNames(
+    client,
+    items.map((s) => s.definitionId),
+  );
 
   const columns: DataGridColumn<Schedule>[] = [
     {
@@ -371,7 +382,12 @@ export function SchedulesPage({ client = api }: { readonly client?: ApiClient })
         </Link>
       ),
     },
-    { key: "report", header: t("colReport"), width: 18, cell: (s) => s.definitionId },
+    {
+      key: "report",
+      header: t("colReport"),
+      width: 24,
+      cell: (s) => reportNames.get(s.definitionId) ?? "—",
+    },
     {
       key: "when",
       header: t("colWhen"),
@@ -381,14 +397,14 @@ export function SchedulesPage({ client = api }: { readonly client?: ApiClient })
     {
       key: "next",
       header: t("colNext"),
-      width: 18,
+      width: 24,
       mono: true,
       cell: (s) => (s.nextRunAt ? formatTime(s.nextRunAt) : t("noNextRun")),
     },
     {
       key: "recipients",
       header: t("colRecipients"),
-      width: 12,
+      width: 16,
       align: "end",
       mono: true,
       cell: (s) => String(s.recipients.length),
@@ -488,8 +504,13 @@ export function SchedulesPage({ client = api }: { readonly client?: ApiClient })
   }
 
   return (
-    <ReportsFrame client={client}>
-      <h2 className="rp-title">{t("schedulesTitle")}</h2>
+    <ReportsFrame
+      client={client}
+      title={t("schedulesTitle")}
+      subtitle={t("schedulesSub")}
+      crumbs={[{ label: t("schedulesCrumb") }]}
+      tab="schedules"
+    >
       <div className="rp-controls">
         <SegmentedControl
           label={t("schedulesFilter")}

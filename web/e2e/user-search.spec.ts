@@ -58,7 +58,7 @@ async function noCriticalViolations(page: Page) {
 
 test("typing a name shows the matching users, and the search is in the URL", async ({ page }) => {
   await answerWith(page, () => undefined);
-  await page.goto("/");
+  await page.goto("/directory/users");
   await expect(page.getByText("Type a name")).toBeVisible();
   await page.screenshot({ path: `${EVIDENCE}/default.png` });
   await noCriticalViolations(page);
@@ -118,7 +118,7 @@ test("a recovery-password-looking text is explained beside the box and nothing i
     sent++;
     return undefined;
   });
-  await page.goto("/");
+  await page.goto("/directory/users");
   await page
     .getByRole("searchbox", { name: "Search users" })
     .fill("123456-123456-123456-123456-123456-123456-123456-123456");
@@ -130,16 +130,12 @@ test("a recovery-password-looking text is explained beside the box and nothing i
 
 test("the whole screen works from the keyboard", async ({ page }) => {
   await answerWith(page, () => undefined);
-  await page.goto("/");
+  await page.goto("/directory/users");
   await expect(page.getByRole("heading", { name: "Users" })).toBeVisible();
-  // The shell header's palette button (T-1101) is the first Tab stop; the search box follows it.
+  // The skip link is the first Tab stop; it moves focus past the top bar and the menu to the page.
   await page.keyboard.press("Tab");
-  await expect(
-    page.getByRole("button", { name: /^Search people, groups, computers and pages/ }),
-  ).toBeFocused();
-  // The side navigation's "Users" link comes before the page.
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("link", { name: "Users", exact: true })).toBeFocused();
+  await expect(page.getByRole("link", { name: "Skip to main content" })).toBeFocused();
+  await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
   await expect(page.getByRole("searchbox", { name: "Search users" })).toBeFocused();
   await page.keyboard.type("ada");

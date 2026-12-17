@@ -1,9 +1,20 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import "./migration.css";
+import sampleText from "./admanager-plus-sample.csv?raw";
+import sampleUrl from "./admanager-plus-sample.csv?url";
 import { api } from "../../api/client";
 import { navigate, useLocation } from "../../app/location";
-import { Button, Chip, Skeleton, StatePanel, Table } from "../../ds/components";
+import {
+  Button,
+  Card,
+  Chip,
+  Icon,
+  PageHeader,
+  Skeleton,
+  StatePanel,
+  Table,
+} from "../../ds/components";
 import { type ApiClient, getPermissions, MAX_UPLOAD_BYTES, uploadCsv } from "./api";
 import { t } from "./messages";
 import {
@@ -16,6 +27,12 @@ import {
   uploadFailure,
 } from "./model";
 import { useReport } from "./use-report";
+
+/**
+ * One example user CSV: the columns ManageEngine documents for a user export, one made-up row. It
+ * carries no real person and no password column. A built file, so the console assembles nothing.
+ */
+const sampleFile = () => new File([sampleText], "admanager-plus-sample.csv");
 
 type Upload =
   | { readonly status: "idle" }
@@ -67,12 +84,13 @@ export function ImportPage({ client = api }: { readonly client?: ApiClient }) {
   const may = useMayImport(client);
   const [upload, setUpload] = useState<Upload>({ status: "idle" });
   const [sent, setSent] = useState<{ jobId: string; file: string; columns: number }>();
+  const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const inFlight = useRef<AbortController>(null);
   useEffect(() => () => inFlight.current?.abort(), []);
   const { report, retry } = useReport(client, jobId);
 
-  async function send(file: File) {
+  async function send(file: Blob & { readonly name?: string }) {
     if (file.size > MAX_UPLOAD_BYTES) {
       setUpload({
         status: "failed",
@@ -82,11 +100,15 @@ export function ImportPage({ client = api }: { readonly client?: ApiClient }) {
     }
     const c = new AbortController();
     inFlight.current = c;
-    setUpload({ status: "uploading", file: file.name });
+    setUpload({ status: "uploading", file: file.name ?? "admanager-plus-sample.csv" });
     try {
       const r = await uploadCsv(client, file, c.signal);
       if (c.signal.aborted) return;
-      setSent({ jobId: r.jobId, file: file.name, columns: r.columns });
+      setSent({
+        jobId: r.jobId,
+        file: file.name ?? "admanager-plus-sample.csv",
+        columns: r.columns,
+      });
       setUpload({ status: "idle" });
       navigate(`/migration?job=${encodeURIComponent(r.jobId)}`);
     } catch (e) {
@@ -103,6 +125,7 @@ export function ImportPage({ client = api }: { readonly client?: ApiClient }) {
   const uploading = upload.status === "uploading";
   const pick = (label: string) => (
     <Button variant="primary" loading={uploading} onClick={() => input.current?.click()}>
+      <Icon name="upload" />
       {label}
     </Button>
   );
@@ -127,11 +150,7 @@ export function ImportPage({ client = api }: { readonly client?: ApiClient }) {
   } else if (uploading) {
     body = <Skeleton label={t("uploading", { file: upload.file })} />;
   } else if (jobId === "") {
-    body = (
-      <StatePanel title={t("emptyTitle")} actions={pick(t("chooseFile"))}>
-        <p>{t("emptyHint")}</p>
-      </StatePanel>
-    );
+    body = <StatePanel title={t("nothingTitle")}>{t("nothingHint")}</StatePanel>;
   } else if (counts === undefined) {
     body =
       report.failure === undefined ? (
@@ -145,11 +164,6 @@ export function ImportPage({ client = api }: { readonly client?: ApiClient }) {
   } else {
     body = (
       <>
-        <p className="mg-summary">
-          {mine === undefined
-            ? t("summary", { columns })
-            : t("summaryWithFile", { file: mine.file, columns })}
-        </p>
         <div role="group" aria-label={t("filterGroup")} className="mg-counts">
           {CLASSES.map((c) => (
             <Button
@@ -197,16 +211,22 @@ export function ImportPage({ client = api }: { readonly client?: ApiClient }) {
       </>
     );
   }
-
+  const reviewSubtitle =
+    counts === undefined
+      ? undefined
+      : mine === undefined
+        ? t("summary", { columns })
+        : t("summaryWithFile", { file: mine.file, columns });
   return (
     <div className="diq-page mg-page">
-      <header className="mg-head">
-        <h1 className="diq-page__title">{t("title")}</h1>
-        {may === true && jobId !== "" && !uploading && pick(t("uploadAnother"))}
-      </header>
-      <p className="mg-sample">
-        <Chip tone="muted">{t("sampleLabel")}</Chip>
-      </p>
+      <PageHeader
+        title={t("title")}
+        subtitle={t("sub")}
+        breadcrumb={{
+          label: t("breadcrumb"),
+          items: [{ label: t("crumbSettings") }, { label: t("crumbMigration") }],
+        }}
+      />
       {may === true && (
         <input
           ref={input}
@@ -222,13 +242,53 @@ export function ImportPage({ client = api }: { readonly client?: ApiClient }) {
           }}
         />
       )}
-      {upload.status === "failed" && (
-        <FailurePanel
-          failure={upload.failure}
-          actions={jobId !== "" ? undefined : pick(t("chooseFile"))}
-        />
+      {may === true && (
+        <>
+          <Card title={t("step1")}>
+            <p>{t("step1Body")}</p>
+            <div className="mg-actions">
+              <a className="diq-btn" href={sampleUrl} download="admanager-plus-sample.csv">
+                {t("sampleDownload")}
+              </a>
+            </div>
+            <p className="diq-hint">{t("sampleLabel")}</p>
+          </Card>
+          <Card title={t("step2")}>
+            <div
+              className={dragging ? "mg-drop mg-drop--on" : "mg-drop"}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                const file = e.dataTransfer.files[0];
+                if (file && !uploading) void send(file);
+              }}
+            >
+              <p>{t("dropHint")}</p>
+              <div className="mg-actions">
+                {pick(t("chooseFile"))}
+                <Button disabled={uploading} onClick={() => void send(sampleFile())}>
+                  {t("useSample")}
+                </Button>
+              </div>
+            </div>
+          </Card>
+        </>
       )}
-      {upload.status === "failed" && jobId === "" ? null : body}
+      {upload.status === "failed" && <FailurePanel failure={upload.failure} />}
+      <Card
+        title={t("step3")}
+        {...(reviewSubtitle ? { subtitle: reviewSubtitle } : {})}
+        {...(may === true && jobId !== "" && !uploading
+          ? { actions: pick(t("uploadAnother")) }
+          : {})}
+      >
+        {body}
+      </Card>
     </div>
   );
 }

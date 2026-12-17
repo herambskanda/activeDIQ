@@ -1,9 +1,25 @@
 import { defineCatalogue, translator } from "../../app/i18n";
 
 export const catalogue = defineCatalogue("migration", {
-  navImport: "Import from ADManager Plus",
-  title: "Import from ADManager Plus",
-  sampleLabel: "Sample file based on ManageEngine documentation",
+  navImport: "ADManager Plus import",
+  title: "ADManager Plus import",
+  sub: "See what carries over from an ADManager Plus user export. Nothing in your directory is changed.",
+  breadcrumb: "Breadcrumb",
+  crumbSettings: "Settings",
+  crumbMigration: "ADManager Plus import",
+  reviewCard: "Review",
+  sampleLabel: "The checks are based on the columns ManageEngine documents for its user export.",
+  step1: "1. Get your export",
+  step1Body:
+    "In ADManager Plus, export your users as a CSV file. No export handy? Download the sample to see the layout we read.",
+  sampleDownload: "Download sample CSV",
+  step2: "2. Upload it",
+  dropHint: "Drop a CSV file here, or choose one. You can also use the sample straight away.",
+  useSample: "Use the sample",
+  step3: "3. Review",
+  nothingTitle: "Nothing to review yet",
+  nothingHint:
+    "Upload an export or use the sample. Each column becomes a line here that says what carries over. Nothing in your directory is changed.",
   chooseFile: "Choose a CSV file",
   uploadAnother: "Upload another file",
   fileInput: "ADManager Plus CSV file",

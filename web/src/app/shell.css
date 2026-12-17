@@ -1,25 +1,70 @@
+/* The console shell: sticky top bar, side menu (full, collapsed or drawer) and content. Tokens only. */
 .diq-shell {
   display: flex;
   flex-direction: column;
   min-height: 100vh;
 }
 
+.diq-shell__skip {
+  position: absolute;
+  top: var(--diq-space-2);
+  left: var(--diq-space-3);
+  z-index: var(--diq-z-toast);
+  padding: var(--diq-space-2) var(--diq-space-3);
+  background: var(--diq-surface);
+  border: var(--diq-border) solid var(--diq-line-strong);
+  border-radius: var(--diq-radius-2);
+  color: var(--diq-signal-text);
+}
+.diq-shell__skip:not(:focus) {
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
 .diq-shell__header {
+  position: sticky;
+  top: 0;
+  z-index: var(--diq-z-header);
   height: var(--diq-topbar-h);
+  flex: none;
   display: flex;
   align-items: center;
-  gap: var(--diq-space-4);
+  gap: var(--diq-space-3);
   padding: 0 var(--diq-space-4);
   background: var(--diq-surface);
-  border-bottom: 1px solid var(--diq-line);
+  border-bottom: var(--diq-border) solid var(--diq-line);
 }
 
 .diq-shell__brand {
-  display: flex;
-  align-items: center;
-  gap: var(--diq-space-1);
-  text-decoration: none;
+  flex: none;
+  min-width: calc(var(--diq-nav-w) - var(--diq-space-7));
   color: inherit;
+  text-decoration: none;
+  font-size: var(--diq-text-section);
+}
+
+.diq-shell__iconbtn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--diq-control);
+  height: var(--diq-control);
+  padding: 0;
+  color: var(--diq-text-2);
+  background: none;
+  border: 0;
+  border-radius: var(--diq-radius-2);
+  cursor: pointer;
+}
+.diq-shell__iconbtn:hover {
+  background: var(--diq-surface-2);
+  color: var(--diq-text);
 }
 
 .diq-shell__search {
@@ -29,14 +74,13 @@
   height: var(--diq-control);
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: var(--diq-space-2);
   padding: 0 var(--diq-space-3);
   background: var(--diq-bg);
-  border: 1px solid var(--diq-line-strong);
-  border-radius: var(--diq-radius-3);
-  color: var(--diq-text-2);
+  border: var(--diq-border) solid var(--diq-line-strong);
+  border-radius: var(--diq-radius-2);
+  color: var(--diq-text-3);
   font: inherit;
-  font-size: var(--diq-text-ui);
   cursor: pointer;
   text-align: left;
 }
@@ -46,6 +90,8 @@
 }
 
 .diq-shell__search-placeholder {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -56,22 +102,53 @@
   gap: var(--diq-space-1);
 }
 
-.diq-shell__content {
-  flex: 1;
-}
-
 .diq-shell__body {
   flex: 1;
   display: flex;
   min-height: 0;
 }
 
-.diq-shell__nav {
-  width: var(--diq-nav-w);
+.diq-shell__content {
+  flex: 1;
+  min-width: 0;
+}
+.diq-shell__content:focus {
+  outline: none;
+}
+
+.diq-shell__alert {
+  padding: var(--diq-space-3) var(--diq-space-6) 0;
+}
+
+/* ---- Side menu ------------------------------------------------------------ */
+.diq-shell__rail {
+  position: sticky;
+  top: var(--diq-topbar-h);
+  z-index: var(--diq-z-rail);
+  align-self: flex-start;
   flex: none;
-  padding: var(--diq-space-3);
+  display: flex;
+  flex-direction: column;
+  width: var(--diq-nav-w);
+  height: calc(100vh - var(--diq-topbar-h));
   background: var(--diq-surface);
-  border-right: 1px solid var(--diq-line);
+  border-right: var(--diq-border) solid var(--diq-line);
+}
+
+.diq-shell__railhead {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--diq-space-2) var(--diq-space-3) 0;
+}
+
+.diq-shell__nav {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--diq-space-4);
+  padding: var(--diq-space-2) var(--diq-space-3) var(--diq-space-3);
 }
 
 .diq-shell__nav ul {
@@ -82,55 +159,309 @@
   flex-direction: column;
   gap: var(--diq-space-1);
 }
+.diq-shell__nav ul[hidden] {
+  display: none;
+}
+.diq-shell__nav li > ul {
+  margin-top: var(--diq-space-1);
+}
+
+.diq-nav__group--end {
+  margin-top: auto;
+}
+
+.diq-nav__heading,
+.diq-nav__subhead {
+  margin: 0 var(--diq-space-3) var(--diq-space-1);
+  color: var(--diq-text-3);
+  font: var(--diq-weight-medium) var(--diq-text-micro) var(--diq-font-mono);
+  letter-spacing: var(--diq-tracking-label);
+  text-transform: uppercase;
+}
+.diq-nav__subhead {
+  margin-top: var(--diq-space-2);
+  margin-left: calc(var(--diq-space-3) + var(--diq-space-5) + var(--diq-space-1));
+}
 
 .diq-shell__nav-link {
-  display: block;
-  padding: var(--diq-space-2) var(--diq-space-3);
-  border-radius: var(--diq-radius-3);
-  color: var(--diq-text);
-  font-size: var(--diq-text-ui);
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--diq-space-3);
+  width: 100%;
+  min-height: var(--diq-control);
+  padding: var(--diq-space-1) var(--diq-space-3);
+  background: none;
+  border: 0;
+  border-radius: var(--diq-radius-2);
+  color: var(--diq-text-2);
+  font: inherit;
+  font-weight: var(--diq-weight-medium);
+  text-align: left;
   text-decoration: none;
+  cursor: pointer;
 }
 
 .diq-shell__nav-link:hover {
-  background: var(--diq-bg);
-}
-
-.diq-shell__nav-link:focus-visible {
-  outline: 2px solid var(--diq-focus);
-  outline-offset: 2px;
+  background: var(--diq-surface-2);
+  color: var(--diq-text);
 }
 
 .diq-shell__nav-link[aria-current="page"] {
-  background: var(--diq-bg);
-  font-weight: 600;
+  background: var(--diq-surface-2);
+  color: var(--diq-text);
+  font-weight: var(--diq-weight-semibold);
+}
+.diq-shell__nav-link[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  top: var(--diq-space-2);
+  bottom: var(--diq-space-2);
+  left: 0;
+  width: var(--diq-focus-width);
+  background: var(--diq-signal);
 }
 
-.diq-shell__body > .diq-shell__content {
+.diq-nav__sublink {
+  padding-left: calc(var(--diq-space-3) + var(--diq-space-5) + var(--diq-space-1));
+  font-weight: var(--diq-weight-regular);
+}
+
+.diq-nav__label {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* Narrow viewports: the side navigation stacks above the content instead of
-   taking a fixed column, so pages never overflow horizontally. */
-@media (max-width: 40rem) {
-  .diq-shell__body {
-    flex-direction: column;
-  }
+.diq-nav__toggle[aria-expanded="true"] > .diq-icon:last-child {
+  transform: rotate(90deg);
+}
+.diq-nav__toggle--current {
+  color: var(--diq-text);
+}
+
+.diq-nav__count {
+  padding: 0 var(--diq-space-2);
+  background: var(--diq-surface-2);
+  border-radius: var(--diq-radius-3);
+  font: var(--diq-weight-medium) var(--diq-text-micro) var(--diq-font-mono);
+}
+
+/* The hollow dot beside a page that is not built yet. */
+.diq-nav__soon {
+  flex: none;
+  width: var(--diq-space-2);
+  height: var(--diq-space-2);
+  border: var(--diq-border) solid var(--diq-line-strong);
+  border-radius: var(--diq-radius-round);
+}
+
+/* ---- Account block --------------------------------------------------------- */
+.diq-shell__account {
+  padding: var(--diq-space-2) var(--diq-space-3);
+  border-top: var(--diq-border) solid var(--diq-line);
+}
+.diq-shell__account .diq-pop {
+  display: block;
+}
+.diq-shell__account .diq-pop__panel {
+  top: auto;
+  bottom: calc(100% + var(--diq-space-1));
+  min-width: calc(var(--diq-nav-w) - var(--diq-space-5));
+}
+.diq-shell__profile {
+  display: flex;
+  align-items: center;
+  gap: var(--diq-space-2);
+  width: 100%;
+  padding: var(--diq-space-1) var(--diq-space-2);
+  background: none;
+  border: 0;
+  border-radius: var(--diq-radius-2);
+  color: var(--diq-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.diq-shell__profile:hover {
+  background: var(--diq-surface-2);
+}
+.diq-shell__avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--diq-control);
+  height: var(--diq-control);
+  background: var(--diq-signal-soft);
+  border: var(--diq-border) solid var(--diq-signal-border);
+  border-radius: var(--diq-radius-round);
+  color: var(--diq-signal-text);
+  font-size: var(--diq-text-cap);
+  font-weight: var(--diq-weight-semibold);
+}
+.diq-shell__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--diq-weight-semibold);
+}
+
+/* ---- Collapsed: icons only, sections open a flyout ------------------------ */
+.diq-shell--compact .diq-shell__rail {
+  width: var(--diq-nav-w-min);
+}
+.diq-shell--compact .diq-shell__brand {
+  min-width: 0;
+}
+.diq-shell--compact .diq-shell__railhead {
+  justify-content: center;
+  padding-inline: var(--diq-space-2);
+}
+.diq-shell--compact .diq-shell__nav {
+  overflow: visible;
+  gap: var(--diq-space-2);
+  padding-inline: var(--diq-space-2);
+}
+.diq-shell--compact .diq-nav__heading {
+  display: none;
+}
+.diq-shell--compact .diq-nav__group + .diq-nav__group {
+  padding-top: var(--diq-space-2);
+  border-top: var(--diq-border) solid var(--diq-line);
+}
+.diq-shell--compact .diq-nav__group--end {
+  margin-top: auto;
+}
+.diq-shell--compact .diq-shell__nav .diq-shell__nav-link:not(.diq-nav__sublink) {
+  justify-content: center;
+  padding-inline: 0;
+}
+.diq-shell--compact .diq-nav__toggle--current {
+  background: var(--diq-surface-2);
+}
+.diq-shell--compact .diq-shell__nav .diq-nav__count {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+.diq-shell--compact .diq-shell__nav .diq-pop {
+  display: block;
+}
+.diq-shell--compact .diq-shell__nav .diq-pop__panel {
+  top: 0;
+  right: auto;
+  left: calc(100% + var(--diq-space-2));
+  min-width: var(--diq-nav-w);
+  max-height: 80vh;
+  overflow-y: auto;
+}
+/* The bottom group's flyout grows upwards, so it stays on screen. */
+.diq-shell--compact .diq-shell__nav .diq-nav__group--end .diq-pop__panel {
+  top: auto;
+  bottom: 0;
+}
+.diq-shell--compact .diq-shell__nav .diq-nav__sublink {
+  padding-left: var(--diq-space-3);
+}
+.diq-shell--compact .diq-shell__nav .diq-nav__subhead {
+  margin-left: var(--diq-space-3);
+}
+.diq-shell--compact .diq-shell__account {
+  padding-inline: var(--diq-space-2);
+}
+.diq-shell--compact .diq-shell__profile {
+  justify-content: center;
+  padding-inline: 0;
+}
+.diq-shell--compact .diq-shell__name,
+.diq-shell--compact .diq-shell__profile > .diq-icon {
+  display: none;
+}
+.diq-shell--compact .diq-shell__account .diq-pop__panel {
+  left: calc(100% + var(--diq-space-2));
+  bottom: 0;
+}
+
+/* ---- Narrow windows: the menu is a drawer under the top bar ---------------- */
+@media (max-width: 1023px) {
   .diq-shell__header {
     gap: var(--diq-space-2);
-    padding: 0 var(--diq-space-2);
+    padding: 0 var(--diq-space-3);
+  }
+  .diq-shell__brand {
+    min-width: 0;
   }
   .diq-shell__search-kbd {
     display: none;
   }
-  .diq-shell__nav {
-    width: auto;
+  .diq-shell__alert {
+    padding-inline: var(--diq-space-4);
+  }
+  .diq-shell__rail {
+    position: fixed;
+    top: var(--diq-topbar-h);
+    left: 0;
+    width: min(280px, 86vw);
+    transform: translateX(-102%);
+    visibility: hidden;
+    box-shadow: var(--diq-shadow-2);
+    transition:
+      transform var(--diq-dur) var(--diq-ease),
+      visibility var(--diq-dur);
+  }
+  /* Visible at once on opening, so focus can move in; hidden only after closing has slid out. */
+  .diq-shell__rail--open {
+    transform: none;
+    visibility: visible;
+    transition: transform var(--diq-dur) var(--diq-ease);
+  }
+  .diq-shell__scrim {
+    position: fixed;
+    inset: var(--diq-topbar-h) 0 0;
+    z-index: var(--diq-z-rail);
+    background: var(--diq-scrim);
+  }
+}
+
+/* Settings: the sub-menu on the left, the page on the right. */
+.diq-settings {
+  display: grid;
+  grid-template-columns: 16rem minmax(0, 1fr);
+  min-height: 100%;
+}
+.diq-settings__nav {
+  padding: var(--diq-space-5) var(--diq-space-3);
+  border-right: 1px solid var(--diq-line);
+  background: var(--diq-surface);
+}
+.diq-settings__group + .diq-settings__group {
+  margin-top: var(--diq-space-4);
+}
+.diq-settings__nav ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.diq-settings__nav .diq-nav__subhead {
+  margin-left: var(--diq-space-3);
+}
+.diq-settings__nav .diq-nav__sublink {
+  padding-left: var(--diq-space-3);
+}
+.diq-settings__canvas {
+  min-width: 0;
+}
+@media (max-width: 900px) {
+  .diq-settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .diq-settings__nav {
     border-right: 0;
     border-bottom: 1px solid var(--diq-line);
-  }
-  .diq-shell__nav ul {
-    flex-direction: row;
-    flex-wrap: wrap;
   }
 }

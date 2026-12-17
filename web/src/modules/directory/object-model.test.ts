@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "../../api/client";
-import { objectFailureOf, objectRouteOf, objectTabOf, overviewRows } from "./object-model";
+import {
+  identityLine,
+  initialsOf,
+  memberHref,
+  objectFailureOf,
+  objectRouteOf,
+  objectTabOf,
+  overviewRows,
+} from "./object-model";
 
 const GUID = "3f9c1e52-7a4b-4d0e-9b1a-0c5e8d2a6f10";
 
@@ -104,5 +112,53 @@ describe("the other kinds", () => {
     expect(objectTabOf("groups", null)).toBe("members");
     expect(objectTabOf("groups", "overview")).toBe("members");
     expect(objectTabOf("computers", "members")).toBe("overview");
+  });
+});
+
+describe("memberHref", () => {
+  const guid = "11111111-2222-3333-4444-555555555555";
+  it("opens the object page of a member on the group's connection", () => {
+    expect(memberHref({ kind: "user", objectGuid: guid }, "c1")).toBe(
+      `/directory/users/${guid}?connection=c1`,
+    );
+    expect(memberHref({ kind: "group", objectGuid: guid }, undefined)).toBe(
+      `/directory/groups/${guid}`,
+    );
+  });
+  it("has no link for a kind with no page or a bad id", () => {
+    expect(memberHref({ kind: "ou", objectGuid: guid }, undefined)).toBeUndefined();
+    expect(memberHref({ kind: "user", objectGuid: "x" }, undefined)).toBeUndefined();
+  });
+});
+
+describe("initialsOf", () => {
+  it("takes the first letters of the first two words", () => {
+    expect(initialsOf("Pat Example")).toBe("PE");
+    expect(initialsOf("administrator")).toBe("A");
+    expect(initialsOf("")).toBe("");
+  });
+});
+
+describe("identityLine", () => {
+  const base = { objectGuid: GUID, dn: "CN=x", displayName: "" } as never;
+  it("leaves out a fact that only repeats the name", () => {
+    const user = {
+      ...(base as object),
+      displayName: "Administrator",
+      samAccountName: "Administrator",
+    };
+    expect(identityLine("users", user as never)).toBe("User");
+    const group = {
+      ...(base as object),
+      displayName: "Domain Admins",
+      samAccountName: "Domain Admins",
+      groupScope: "global",
+      groupType: "security",
+    };
+    expect(identityLine("groups", group as never)).toBe("Group · Global · Security");
+  });
+  it("keeps an account name that differs from the name", () => {
+    const user = { ...(base as object), displayName: "Ada Lovelace", samAccountName: "ada" };
+    expect(identityLine("users", user as never)).toBe("User · ada");
   });
 });

@@ -3,7 +3,7 @@ import { useCallback, useState } from "react";
 import "./connections.css";
 import { api } from "../../api/client";
 import { formatDateTime } from "../../app/i18n";
-import { Button, Chip, Link, Skeleton } from "../../ds/components";
+import { Button, Card, Chip, PageHeader, Skeleton } from "../../ds/components";
 import {
   type ApiClient,
   type Connection,
@@ -12,7 +12,7 @@ import {
   listHealth,
   PERM_ENROL,
 } from "./api";
-import { healthChip } from "./connections-page";
+import { dcText, healthChip, kindText, transportText } from "./connections-page";
 import { DraftSetup } from "./draft-setup";
 import { FailurePanel } from "./failure-panel";
 import { t } from "./messages";
@@ -61,20 +61,27 @@ export function ConnectionDetail({
   const closeToken = useCallback(() => setIssuing(false), []);
 
   return (
-    <div className="diq-page">
-      <p>
-        <Link to={DIRECTORIES_PATH}>{t("backToList")}</Link>
-      </p>
+    <div className="diq-page cn-page">
+      <PageHeader
+        title={state.status === "ready" ? state.value.connection.displayName : t("title")}
+        {...(state.status === "ready" ? { subtitle: kindText(state.value.connection.kind) } : {})}
+        breadcrumb={{
+          label: t("breadcrumb"),
+          items: [
+            { label: t("crumbSettings") },
+            { label: t("title"), to: DIRECTORIES_PATH },
+            ...(state.status === "ready" ? [{ label: state.value.connection.displayName }] : []),
+          ],
+        }}
+        {...(state.status === "ready" && held.has(PERM_ENROL)
+          ? { actions: <Button onClick={() => setIssuing(true)}>{t("tokenOpen")}</Button> }
+          : {})}
+      />
       {state.status === "loading" && <Skeleton label={t("loadingOne")} />}
       {state.status === "failed" && <FailurePanel failure={state.failure} onRetry={reload} />}
       {state.status === "ready" && (
         <>
           <Facts {...state.value} />
-          {held.has(PERM_ENROL) && (
-            <div className="cn-actions">
-              <Button onClick={() => setIssuing(true)}>{t("tokenOpen")}</Button>
-            </div>
-          )}
           {issuing && <TokenPanel client={client} connectionId={id} onClose={closeToken} />}
           {state.value.connection.state === "draft" && (
             <DraftSetup
@@ -94,6 +101,20 @@ export function ConnectionDetail({
   );
 }
 
+/**
+ * A long identifier, kept reachable but quiet: the first eight characters, muted, with the whole
+ * value in a tooltip and for a screen reader.
+ */
+function ShortId({ value }: { readonly value: string }) {
+  const short = value.length > 8 ? `${value.slice(0, 8)}…` : value;
+  return (
+    <span className="diq-mono cn-shortid" title={value}>
+      <span aria-hidden="true">{short}</span>
+      <span className="diq-sr-only">{value}</span>
+    </span>
+  );
+}
+
 function Facts({
   connection: c,
   health,
@@ -103,46 +124,60 @@ function Facts({
 }) {
   const chip = health === undefined ? undefined : healthChip(health.state);
   return (
-    <>
-      <h1 className="diq-page__title">{c.displayName}</h1>
-      <dl className="cn-facts">
-        <dt>{t("factState")}</dt>
-        <dd>{stateChip(c.state)}</dd>
-        <dt>{t("factKind")}</dt>
-        <dd>{c.kind === "ad_forest" ? t("kindAd") : t("kindEntra")}</dd>
-        {c.transport !== undefined && (
-          <>
-            <dt>{t("factTransport")}</dt>
-            <dd>{c.transport === "ldaps" ? t("ldaps") : t("starttls")}</dd>
-          </>
-        )}
-        <dt>{t("factIdentity")}</dt>
-        <dd className="diq-mono">{c.directoryIdentity ?? t("identityUnread")}</dd>
-        <dt>{t("factCredential")}</dt>
-        <dd className="diq-mono">{c.credentialId}</dd>
-        <dt>{t("factVerified")}</dt>
-        <dd className="diq-mono">
-          {c.verifiedAt === null ? t("neverVerified") : formatDateTime(c.verifiedAt)}
-        </dd>
-        <dt>{t("factCreated")}</dt>
-        <dd className="diq-mono">{formatDateTime(c.createdAt)}</dd>
-        {health !== undefined && chip !== undefined && (
-          <>
-            <dt>{t("colHealth")}</dt>
-            <dd>
-              <Chip tone={chip.tone}>{chip.text}</Chip>
-            </dd>
+    <div className="cn-cards">
+      <Card title={t("factsCard")}>
+        <dl className="cn-facts">
+          <dt>{t("factState")}</dt>
+          <dd>{stateChip(c.state)}</dd>
+          <dt>{t("factKind")}</dt>
+          <dd>{kindText(c.kind)}</dd>
+          {c.transport !== undefined && (
+            <>
+              <dt>{t("factTransport")}</dt>
+              <dd>{transportText(c.transport)}</dd>
+            </>
+          )}
+          <dt>{t("factIdentity")}</dt>
+          <dd>
+            {c.directoryIdentity === null || c.directoryIdentity === undefined ? (
+              t("identityUnread")
+            ) : (
+              <ShortId value={c.directoryIdentity} />
+            )}
+          </dd>
+          <dt>{t("factCredential")}</dt>
+          <dd>
+            <ShortId value={c.credentialId} />
+          </dd>
+          <dt>{t("factVerified")}</dt>
+          <dd className="diq-mono">
+            {c.verifiedAt === null ? t("neverVerified") : formatDateTime(c.verifiedAt)}
+          </dd>
+          <dt>{t("factCreated")}</dt>
+          <dd className="diq-mono">{formatDateTime(c.createdAt)}</dd>
+        </dl>
+      </Card>
+      {health !== undefined && chip !== undefined && (
+        <Card title={t("syncCard")}>
+          <dl className="cn-facts">
+            {/* A suspended connection's health only repeats its state. */}
+            {health.state !== "suspended" && (
+              <>
+                <dt>{t("colHealth")}</dt>
+                <dd>
+                  <Chip tone={chip.tone}>{chip.text}</Chip>
+                </dd>
+              </>
+            )}
             <dt>{t("colLastSync")}</dt>
             <dd className="diq-mono">
               {health.lastSyncAt === null ? t("neverSynced") : formatDateTime(health.lastSyncAt)}
             </dd>
             <dt>{t("colDcs")}</dt>
-            <dd className="diq-mono">
-              {t("dcCount", { reachable: health.dcReachable, total: health.dcTotal })}
-            </dd>
-          </>
-        )}
-      </dl>
-    </>
+            <dd className="diq-mono">{dcText(health)}</dd>
+          </dl>
+        </Card>
+      )}
+    </div>
   );
 }

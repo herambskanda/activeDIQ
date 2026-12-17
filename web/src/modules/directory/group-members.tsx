@@ -1,10 +1,18 @@
 import type { ReactNode } from "react";
 
 import { navigate } from "../../app/location";
-import { type Column, SegmentedControl, Skeleton, StatePanel, Table } from "../../ds/components";
+import {
+  Card,
+  type Column,
+  Link,
+  SegmentedControl,
+  Skeleton,
+  StatePanel,
+  Table,
+} from "../../ds/components";
 import { t } from "./messages";
 import { FailurePanel, type Subject } from "./object-history";
-import type { DirectoryObject } from "./object-model";
+import { type DirectoryObject, memberHref } from "./object-model";
 import { type GroupMember, type MembersView, useGroupMembers } from "./use-group-members";
 import type { ApiClient } from "./use-directory-search";
 
@@ -39,13 +47,19 @@ function kindLabel(kind: GroupMember["kind"]): string {
 const stateLabel = (enabled: boolean | null): string =>
   enabled === null ? "" : enabled ? t("objEnabled") : t("memDisabled");
 
-function columns(view: MembersView): readonly Column<GroupMember>[] {
+function columns(
+  view: MembersView,
+  connection: string | undefined,
+): readonly Column<GroupMember>[] {
   const base: Column<GroupMember>[] = [
     {
       key: "name",
       header: t("memName"),
       rowHeader: true,
-      cell: (m) => m.name,
+      cell: (m) => {
+        const href = memberHref(m, connection);
+        return href === undefined ? m.name : <Link to={href}>{m.name}</Link>;
+      },
       title: (m) => m.name,
     },
     { key: "type", header: t("memType"), cell: (m) => kindLabel(m.kind) },
@@ -117,12 +131,14 @@ export function GroupMembersTab({
     const total = view === "direct" ? state.page.directCount : state.page.effectiveCount;
     body = (
       <>
-        <Table
-          caption={t("memCaption")}
-          columns={columns(view)}
-          rows={state.page.items}
-          rowKey={(m) => m.objectGuid}
-        />
+        <Card flush>
+          <Table
+            caption={t("memCaption")}
+            columns={columns(view, subject.connection)}
+            rows={state.page.items}
+            rowKey={(m) => m.objectGuid}
+          />
+        </Card>
         {state.page.more && total !== null && (
           <p className="obj-note">
             {t(partial ? "memShowingAtLeast" : "memShowing", {

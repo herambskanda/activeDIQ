@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 
-import { Banner, Button, Chip, type ChipTone, Table } from "../../ds/components";
+import { Banner, Button, Card, Chip, type ChipTone, Table } from "../../ds/components";
 import {
   activateConnection,
   type ApiClient,
@@ -45,7 +45,7 @@ function verdictText(verdict: Verification["verdict"]): string {
 function Checks({ run }: { readonly run: Verification }) {
   return (
     <section aria-live="polite">
-      <h2 className="cn-section">{verdictText(run.verdict)}</h2>
+      <h3 className="cn-section">{verdictText(run.verdict)}</h3>
       <Table
         caption={t("checksCaption")}
         rows={run.checks}
@@ -116,8 +116,7 @@ export function DraftSetup({
   const mayVerify = held.has(PERM_VERIFY);
   const mayActivate = held.has(PERM_MANAGE);
   return (
-    <section>
-      <h2 className="cn-section">{t("setupTitle")}</h2>
+    <Card title={t("setupTitle")}>
       <ol className="cn-steps">
         <li>{t("stepCreated")}</li>
         <li>{t("stepConnector")}</li>
@@ -163,6 +162,6 @@ export function DraftSetup({
         </Banner>
       )}
       {run !== undefined && <Checks run={run} />}
-    </section>
+    </Card>
   );
 }

@@ -33,7 +33,7 @@ test("with reports.run the Reports entry opens /reports (AC-42)", async ({ page 
   await signedIn(page, ["reports.run"]);
   await page.goto("/directory/users");
   const nav = page.getByRole("navigation", { name: "Main" });
-  await expect(nav.getByRole("link", { name: "Users" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Users", exact: true })).toBeVisible();
   await nav.getByRole("link", { name: "Reports" }).click();
   await expect(page).toHaveURL(/\/reports$/);
   await expect(nav.getByRole("link", { name: "Reports" })).toHaveAttribute("aria-current", "page");
@@ -50,7 +50,7 @@ test("without reports.run there is no Reports entry (AC-42)", async ({ page }) =
   await signedIn(page, ["directory.read"]);
   await page.goto("/directory/users");
   const nav = page.getByRole("navigation", { name: "Main" });
-  await expect(nav.getByRole("link", { name: "Users" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Users", exact: true })).toBeVisible();
   await expect(nav.getByRole("link", { name: "Reports" })).toHaveCount(0);
   await page.screenshot({ path: `${EVIDENCE}/reports-entry-hidden.png` });
 });
@@ -59,6 +59,6 @@ test("when the permissions cannot be read the Reports entry stays hidden", async
   await signedIn(page, "fail");
   await page.goto("/directory/users");
   const nav = page.getByRole("navigation", { name: "Main" });
-  await expect(nav.getByRole("link", { name: "Users" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Users", exact: true })).toBeVisible();
   await expect(nav.getByRole("link", { name: "Reports" })).toHaveCount(0);
 });

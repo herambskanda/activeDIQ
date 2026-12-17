@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API_BASE_URL, createApiClient } from "../api/client";
 import { defineCatalogue, registerLocale } from "./i18n";
 import { currentLocale, resetLocale } from "./i18n/locale";
+import type { WebModule } from "./modules";
 import { applyAccountLocale } from "./session";
 import { Shell } from "./shell";
 
@@ -37,9 +38,16 @@ const client = () =>
             })
           : json(profile.status, { type: "about:blank", title: "x", status: profile.status });
       }
+      if (path === "/auth/logout") return new Response(null, { status: 204 });
       return json(404, { type: "about:blank", title: "nf", status: 404 });
     },
   });
+
+// The shell draws nothing without a route.
+const home: WebModule = {
+  id: "home",
+  register: (r) => r.route({ path: "/", component: () => null }),
+};
 
 beforeEach(() => {
   resetLocale();
@@ -88,5 +96,24 @@ describe("Shell start-up", () => {
     expect(paths).toContain("/account/profile");
     expect(paths.indexOf("/auth/csrf")).toBeLessThan(paths.indexOf("/account/profile"));
     expect(currentLocale()).toBe("de");
+  });
+
+  it("drops the account's saved language on sign-out", async () => {
+    profile = { status: 200, language: "de" };
+    await act(async () => {
+      root.render(<Shell modules={[home]} client={client()} />);
+    });
+    expect(currentLocale()).toBe("de");
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>(".diq-shell__profile")?.click(),
+    );
+    await act(async () =>
+      [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find((b) => b.textContent?.startsWith("Sign out"))
+        ?.click(),
+    );
+    await act(() => vi.waitFor(() => expect(window.location.pathname).toBe("/sign-in")));
+    expect(currentLocale()).toBe("en");
+    expect(document.documentElement.lang).toBe("en");
   });
 });

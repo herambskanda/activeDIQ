@@ -271,7 +271,7 @@ export const catalogue = defineCatalogue("directory", {
   histChanged: "Changed",
   histChangedAttrs: "Changed: {names}",
   histViaActiveDiq: "via activeDIQ by {principal}",
-  histWhoNotRecorded: "who: not recorded (needs DC event collection, M3)",
+  histWhoNotRecorded: "who: not recorded (needs DC event collection)",
   histObserved: "observed {when}",
   histMembers:
     "Group changed: {added, plural, one {# member} other {# members}} added, {removed, number} removed",

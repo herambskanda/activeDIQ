@@ -126,7 +126,7 @@ describe("History tab", () => {
     expect(text()).toContain(`Moved to ${NEW_DN}`);
     expect(text()).toContain("Edited: title, department");
     expect(text()).toContain("via activeDIQ by CORP\\operator");
-    expect(text()).toContain("who: not recorded (needs DC event collection, M3)");
+    expect(text()).toContain("who: not recorded (needs DC event collection)");
     expect(text()).toContain("History is kept from the first sync of this domain");
     expect(container.querySelectorAll(".hist-list li")).toHaveLength(2);
   });

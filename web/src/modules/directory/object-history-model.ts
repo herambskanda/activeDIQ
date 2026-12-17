@@ -66,9 +66,18 @@ export function kindLabel(kind: KnownChangeKind): string {
   }
 }
 
+/** Attribute names the sync keeps for its own bookkeeping; they are never something a person edited. */
+const INTERNAL_ATTRIBUTES: readonly string[] = ["attrRead"];
+const namesOf = (c: ObjectChange): string[] =>
+  c.attributesChanged.filter((n) => !INTERNAL_ATTRIBUTES.includes(n));
+
+/** A change that only touched the sync's own bookkeeping is not shown. */
+export const isShownChange = (c: ObjectChange): boolean =>
+  c.attributesChanged.length === 0 || namesOf(c).length > 0;
+
 /** The first line of an entry: what happened, with attribute names (never values) and the one stored DN. */
 export function changeHeadline(c: ObjectChange): string {
-  const names = c.attributesChanged.join(", ");
+  const names = namesOf(c).join(", ");
   switch (c.changeKind) {
     case "created":
       return t("histCreated");

@@ -136,6 +136,7 @@ export function ExportControl({
     <>
       <PopoverMenu
         label={t("exportMenuLabel")}
+        align="end"
         open={open}
         onOpenChange={setOpen}
         items={items}

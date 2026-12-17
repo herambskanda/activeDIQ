@@ -210,6 +210,15 @@ describe("SearchResultsPage", () => {
     expect(labels).toEqual(["All", "Users", "Groups", "Computers", "Contacts"]);
   });
 
+  it("names a row by its account name when there is no display name, and drops empty columns", async () => {
+    respond = () => json(200, result([grp("users", [user(1, { displayName: "" })])]));
+    await mount("/search?q=pr");
+    expect(container.querySelector("tbody th a")?.textContent).toBe("praman1");
+    const heads = [...container.querySelectorAll("thead th")].map((h) => h.textContent);
+    expect(heads).not.toContain("Status");
+    expect(heads).not.toContain("Title · office");
+  });
+
   it("filters by type through the address, and asks the API for that type only", async () => {
     respond = (c) =>
       json(

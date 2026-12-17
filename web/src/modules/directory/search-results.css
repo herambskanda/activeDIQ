@@ -22,3 +22,6 @@
   color: var(--diq-text-2);
   font-size: var(--diq-text-cap);
 }
+.sr-more a {
+  color: var(--diq-signal-text);
+}

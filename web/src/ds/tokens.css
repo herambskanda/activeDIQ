@@ -6,7 +6,7 @@
  * Rules (knowledge/product/design-system/brand-guidelines.md):
  *   - Components use `var(--diq-…)` only. A literal colour, font size, spacing or duration is a review blocker.
  *   - Two themes, both WCAG 2.2 AA (web/src/ds/tokens.test.ts checks every pair): light is the base;
- *     dark follows the OS unless <html data-theme="light|dark"> says otherwise.
+ *     the console ships <html data-theme="light">; without the attribute dark follows the OS.
  *   - One signal colour (teal), one job per view. Status colours never appear without a word and a glyph.
  *   - Density: <html data-density="comfortable"> switches the row height from 32 px to 40 px.
  *
@@ -125,14 +125,15 @@
   --diq-font-sans: "Plex Sans", system-ui, "Segoe UI", sans-serif;
   --diq-font-mono: "Plex Mono", ui-monospace, Consolas, monospace;
 
-  /* Scale: table cells, controls and labels 13; body and form help 14; page title 22; mono eyebrows 11. */
+  /* Scale: controls, body and form help 14; table cells 13; page title 22; mono eyebrows 11. */
   --diq-text-micro: 11px;
   --diq-text-cap: 12px;
-  --diq-text-ui: 13px;
+  --diq-text-ui: 14px;
   --diq-text-table: 13px;
   --diq-text-body: 14px;
   --diq-text-section: 16px;
   --diq-text-title: 22px;
+  --diq-text-hero: 34px; /* the sign-in headline only */
   --diq-weight-regular: 400;
   --diq-weight-medium: 500;
   --diq-weight-semibold: 600;
@@ -171,7 +172,9 @@
   --diq-row: var(--diq-row-compact);
   --diq-control: 32px;
   --diq-topbar-h: 48px;
-  --diq-nav-w: 232px;
+  --diq-nav-w: 240px;
+  --diq-nav-w-min: 56px; /* the collapsed side menu */
+  --diq-page-w: 1280px;
   --diq-sheet-w: 520px;
   --diq-sheet-w-wide: 760px;
   --diq-popover-w: 340px; /* minimum width of a popover menu */
@@ -179,11 +182,13 @@
   --diq-palette-w: 640px; /* command palette dialog width */
   --diq-palette-list-h: 400px; /* command palette: tallest the results list grows before it scrolls */
   /* Layers: popovers over the page, sheets over popovers, toasts over everything. */
+  --diq-z-header: 3; /* the sticky top bar, under popovers */
+  --diq-z-rail: 4; /* the side menu and its flyouts and drawer */
   --diq-z-popover: 5;
   --diq-z-sheet: 10;
   --diq-z-palette: 15; /* over a sheet (opened from inside one), under toasts */
   --diq-z-toast: 20;
-  --diq-scrim: rgb(0 0 0 / 0.35); /* behind a modal sheet, both themes */
+  --diq-scrim: rgb(15 23 42 / 0.45); /* behind a modal sheet, both themes */
 
   /* ---- Motion: short, interruptible, off under reduced motion ---------- */
   --diq-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
@@ -206,6 +211,7 @@
   --diq-signal-ink: #ffffff;
   --diq-signal-text: #0f766e;
   --diq-signal-soft: #f0fdfa;
+  --diq-signal-border: #ccfbf1; /* decorative edge of a signal-soft panel */
   --diq-signal-hover: #115e59;
   --diq-signal-active: #134e4a;
   --diq-focus: #0f766e;
@@ -237,6 +243,7 @@
   --diq-signal-ink: #04201d;
   --diq-signal-text: #5eead4;
   --diq-signal-soft: #0f2e2b;
+  --diq-signal-border: #134e4a;
   --diq-signal-hover: #2dd4bf;
   --diq-signal-active: #5eead4;
   --diq-focus: #5eead4;
@@ -268,6 +275,7 @@
     --diq-signal-ink: #04201d;
     --diq-signal-text: #5eead4;
     --diq-signal-soft: #0f2e2b;
+    --diq-signal-border: #134e4a;
     --diq-signal-hover: #2dd4bf;
     --diq-signal-active: #5eead4;
     --diq-focus: #5eead4;

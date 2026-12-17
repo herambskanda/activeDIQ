@@ -1,23 +1,36 @@
 /* The directory screens' layout. Tokens only; every control is a design-system component. */
+.cn-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 44ch), 1fr));
+  gap: var(--diq-space-5);
+  align-items: start;
+  margin-bottom: var(--diq-space-5);
+}
 .cn-facts {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--diq-space-2) var(--diq-space-5);
-  margin: 0 0 var(--diq-space-5);
+  column-gap: var(--diq-space-5);
+  margin: 0;
+}
+.cn-facts dt,
+.cn-facts dd {
+  padding: var(--diq-space-2) 0;
+  border-top: var(--diq-border) solid var(--diq-line);
+}
+.cn-facts dt:first-of-type,
+.cn-facts dt:first-of-type + dd {
+  border-top: 0;
 }
 .cn-facts dt {
-  color: var(--diq-text-2);
+  color: var(--diq-text-3);
 }
 .cn-facts dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
-.cn-head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--diq-space-3);
-  align-items: center;
-  justify-content: space-between;
+.cn-shortid {
+  color: var(--diq-text-3);
+  cursor: help;
 }
 .cn-form {
   display: flex;
@@ -28,15 +41,32 @@
 .cn-form > button {
   align-self: flex-start;
 }
+/* The transport choice is made from these sentences: wrap them rather than cut them off. */
+.cn-form .diq-card__title,
+.cn-form .diq-card__desc {
+  overflow: visible;
+  white-space: normal;
+}
+/* Links: the signal colour, not the browser's. */
+.cn-page a {
+  color: var(--diq-signal-text);
+  text-decoration: none;
+}
+.cn-page a:hover {
+  text-decoration: underline;
+}
 .cn-section {
-  margin: var(--diq-space-5) 0 var(--diq-space-2);
-  font-size: var(--diq-text-section);
+  margin: var(--diq-space-4) 0 var(--diq-space-2);
+  font-size: var(--diq-text-body);
 }
 .cn-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--diq-space-2);
   margin: var(--diq-space-3) 0;
+}
+.cn-steps {
+  margin-block: 0;
 }
 .cn-token {
   display: block;

@@ -36,6 +36,21 @@ export async function loadPermissions(client: SessionClient): Promise<ReadonlySe
   }
 }
 
+/**
+ * Ends the session on the server. True once the server no longer accepts it (signed out now, or the
+ * session had already ended); false when that is unknown, so the console must not claim it.
+ */
+export async function signOut(client: SessionClient): Promise<boolean> {
+  try {
+    const { response } = await client.POST("/auth/logout");
+    if (!response.ok && response.status !== 401) return false;
+  } catch {
+    return false;
+  }
+  setCsrfToken(undefined);
+  return true;
+}
+
 /** First factor. Resolves on 204 (a pending sign-in exists); throws ApiError otherwise. */
 export async function submitPassword(
   client: SessionClient,
@@ -163,18 +178,30 @@ export function safeNext(next: string | null, fallback: string): string {
 
 /**
  * Reads the signed-in account's profile and re-resolves the locale with its saved language (account
- * preference, then Accept-Language). Returns the locale chosen, or undefined when the profile is
- * unavailable: the locale chosen at boot from Accept-Language then stands, and the console works.
+ * preference, then Accept-Language). Answers the locale chosen and the account's display name, or
+ * undefined when the profile is unavailable: the locale chosen at boot from Accept-Language then
+ * stands, and the console works.
  */
+export async function applyAccountProfile(
+  client: SessionClient,
+  accepted: readonly string[] = navigator.languages,
+): Promise<{ readonly locale: string; readonly displayName: string | undefined } | undefined> {
+  try {
+    const { data, response } = await client.GET("/account/profile");
+    if (!response.ok || data === undefined) return undefined;
+    return {
+      locale: initLocale({ account: data.language, accepted }),
+      displayName: data.displayName,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** `applyAccountProfile`, for a caller that wants only the locale. */
 export async function applyAccountLocale(
   client: SessionClient,
   accepted: readonly string[] = navigator.languages,
 ): Promise<string | undefined> {
-  try {
-    const { data, response } = await client.GET("/account/profile");
-    if (!response.ok || data === undefined) return undefined;
-    return initLocale({ account: data.language, accepted });
-  } catch {
-    return undefined;
-  }
+  return (await applyAccountProfile(client, accepted))?.locale;
 }

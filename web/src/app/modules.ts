@@ -1,5 +1,7 @@
 import type { ComponentType } from "react";
 
+import type { IconName } from "../ds/components/icon";
+
 // EP-15, the web screen module (blueprint §4). A web module is the only way a screen enters the
 // console: it registers routes, palette entries and search-result renderers through the Registrar.
 // The shell (src/app) and the design system (src/ds) never import src/modules; the generated
@@ -31,6 +33,16 @@ export interface PaletteEntry {
 }
 
 /**
+ * Where an entry sits in the left menu: under the "Work" or "Govern" heading, or inside the
+ * expandable "Directory" or "Settings" section. An entry without one is listed after "Govern".
+ */
+export type NavSection = "work" | "directory" | "govern" | "settings";
+
+/** The groups of the Settings sub-menu, in the order they are shown. */
+export const SETTINGS_GROUPS = ["identity", "governance", "system"] as const;
+export type SettingsGroup = (typeof SETTINGS_GROUPS)[number];
+
+/**
  * A navigation entry in the console's left menu. It opens a screen, so it names the route it opens;
  * start-up fails if no module registered that route. `requires` is a catalogue permission name: the
  * shell shows the entry only when the session holds it (display only; the API stays the authority).
@@ -39,10 +51,28 @@ export interface NavEntry {
   /** Unique across all modules, for example "reports.library". */
   readonly id: string;
   readonly label: string;
-  /** The absolute path of a registered route; the entry is current while the address is under it. */
+  /**
+   * The absolute path of a registered route; the entry is current while the address is under it and
+   * no other entry names a longer part of the address.
+   */
   readonly route: string;
   /** Permission the session must hold for the entry to show; absent means always shown. */
   readonly requires?: string;
+  readonly section?: NavSection;
+  readonly icon?: IconName;
+  /** Position within the section, lowest first; entries without one keep registration order. */
+  readonly order?: number;
+  /** For Settings pages: the group of the Settings sub-menu the page sits in. */
+  readonly group?: SettingsGroup;
+  /** Listed under the section's "Tools" subheading. */
+  readonly tool?: boolean;
+  /** The page behind the entry is not built yet: the menu says so and Home does not link to it. */
+  readonly underDevelopment?: boolean;
+  /**
+   * A count badge. A React hook, called on every render of the entry; undefined or 0 shows nothing.
+   * Return a number only when the API provides it.
+   */
+  readonly useCount?: () => number | undefined;
 }
 
 /**
