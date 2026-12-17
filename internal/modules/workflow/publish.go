@@ -3,7 +3,7 @@ package workflow
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
+	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"strconv"
@@ -26,7 +26,7 @@ import (
 func parseTenant(text string) (tenant.ID, error) { return tenantref.TenantFromText(text) }
 
 func encodeDefinition(d definitions.Definition) (string, error) {
-	b, err := json.Marshal(d)
+	b, err := definitions.Encode(d)
 	return string(b), err
 }
 
@@ -72,7 +72,7 @@ func (h *Handlers) PublishWorkflowDefinition(ctx context.Context, in api.Publish
 		}
 	}
 	// A stale step-up is still submitted: the runner refuses it and records the refusal.
-	raw, err := json.Marshal(publishInput{DefinitionID: fmt.Sprint(in.DefinitionID), Revision: revision})
+	raw, err := definitions.Encode(publishInput{DefinitionID: fmt.Sprint(in.DefinitionID), Revision: revision})
 	if err != nil {
 		return nil, h.fail("publish definition", err)
 	}

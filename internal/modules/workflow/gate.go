@@ -7,7 +7,6 @@ package workflow
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -202,7 +201,7 @@ func firstStageOf(def definitions.Published, requester string) (requests.State, 
 	if len(who) == 0 {
 		return "", nil, nil, fmt.Errorf("%w: the only assignee is the requester", errGateUnsupported)
 	}
-	raw, err := json.Marshal(reasons)
+	raw, err := definitions.Encode(reasons)
 	if err != nil {
 		return "", nil, nil, err
 	}

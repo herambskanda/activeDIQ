@@ -2,7 +2,6 @@ package definitions
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -136,7 +135,7 @@ var ErrRefused = errors.New("workflow definition: publish refused")
 // finding; with any refusal the error is ErrRefused and the Validated is unusable.
 func Validate(ctx context.Context, d Draft, published []Published, env Env) (Validated, []Finding, error) {
 	// Work on a private copy, so a caller cannot change what was reviewed.
-	body, err := json.Marshal(d.Definition)
+	body, err := Encode(d.Definition)
 	if err != nil {
 		return Validated{}, nil, fmt.Errorf("workflow definition: encode: %w", err)
 	}
@@ -156,7 +155,7 @@ func Validate(ctx context.Context, d Draft, published []Published, env Env) (Val
 		return Validated{}, r.findings, ErrRefused
 	}
 	// The lookups put scopes, roles and groups into canonical form.
-	if body, err = json.Marshal(r.def); err != nil {
+	if body, err = Encode(r.def); err != nil {
 		return Validated{}, nil, fmt.Errorf("workflow definition: encode: %w", err)
 	}
 	return Validated{id: d.ID, revision: d.Revision, def: r.def, body: body, releases: r.releases}, r.findings, nil

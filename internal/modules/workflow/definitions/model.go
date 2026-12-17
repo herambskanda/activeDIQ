@@ -4,11 +4,10 @@
 package definitions
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/operation"
@@ -95,7 +94,7 @@ type AppliesTo struct {
 	RequesterGroups []string               `json:"requesterGroups,omitempty"`
 	Origins         []string               `json:"origins,omitempty"`
 	HoldReasons     []operation.HoldReason `json:"holdReasons,omitempty"`
-	MinItems        int                    `json:"minItems,omitempty"`
+	MinItems        int                    `json:"minItems,omitzero"`
 }
 
 // Definition is the body of one version. The lower Order wins when several match.
@@ -131,15 +130,17 @@ var ErrBadBody = errors.New("workflow definition: bad body")
 // would widen or empty what the definition governs.
 func Decode(raw []byte) (Definition, error) {
 	var d Definition
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&d); err != nil {
+	// v2 refuses trailing data, duplicate names and invalid UTF-8 itself.
+	if err := json.Unmarshal(raw, &d, json.RejectUnknownMembers(true)); err != nil {
 		return Definition{}, fmt.Errorf("%w: %w", ErrBadBody, err)
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return Definition{}, fmt.Errorf("%w: data after the object", ErrBadBody)
-	}
 	return d, nil
+}
+
+// Encode marshals v the way v1 did, so stored bodies and hashes keep their bytes: a nil slice is
+// null, map keys are sorted, and <, > and & are escaped.
+func Encode(v any) ([]byte, error) {
+	return json.Marshal(v, json.FormatNilSliceAsNull(true), json.Deterministic(true), jsontext.EscapeForHTML(true))
 }
 
 // ManagerApproves is the preset: one approval stage held by the manager of each target, with the
