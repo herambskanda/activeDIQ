@@ -882,10 +882,13 @@ paths:
       operationId: resubmitRequest
       summary: Edit and resubmit a rejected or expired Request
       description: >-
-        Offered by the server (canResubmit) on a rejected, expired or withdrawn Request of the caller. It plans the same action again from the
-        requester's current input and opens a new Request linked to this one (previousRequestId); this one is left as it was. The new plan goes
-        through the gate again, so a definition that now matches applies. 202 with the new Request. Idempotency-Key is required. Only the
-        requester may resubmit; any other caller gets 404. While approval workflows are off: 404 feature_disabled.
+        Offered by the server (canResubmit) on a rejected or expired Request of the caller. It plans the same action again from the stored
+        input (the request has no body, so nothing is edited) and opens a new Request linked to this one (previousRequestId); this one is left as
+        it was. The new plan always goes through approval: it is held whatever the answer, and when no published definition covers it now the
+        call is refused 409 no_workflow_covers. A Request that already has a live resubmission, an ITSM or automation request, one with a secret
+        input and one larger than a single plan chunk are refused 409. 202 with the new Request. Idempotency-Key is required; a repeat with the
+        same key returns the same Request. Only the requester may resubmit; any other caller gets 404. While approval workflows are off: 404
+        feature_disabled.
       x-permission: workflow.request
       x-activediq-stability: preview
       x-activediq-limits:
