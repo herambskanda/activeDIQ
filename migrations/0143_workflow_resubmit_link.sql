@@ -20,7 +20,7 @@ ALTER TABLE public.operations ADD CONSTRAINT operations_hold_reason_check CHECK 
 ALTER TABLE public.operations VALIDATE CONSTRAINT operations_hold_reason_check;
 
 -- link_ref is write-once: the hold it causes must not be removable by a later UPDATE.
-CREATE FUNCTION public.operations_link_ref_once() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION public.operations_link_ref_once() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 BEGIN
   IF NEW.link_ref IS DISTINCT FROM OLD.link_ref THEN
     RAISE EXCEPTION 'operations.link_ref is write-once' USING ERRCODE = '23514';
@@ -29,6 +29,7 @@ BEGIN
 END $$;
 CREATE TRIGGER operations_link_ref_once BEFORE UPDATE OF link_ref ON public.operations
   FOR EACH ROW EXECUTE FUNCTION public.operations_link_ref_once();
+ALTER TABLE public.operations ENABLE ALWAYS TRIGGER operations_link_ref_once;
 
 ALTER TABLE public.workflow_requests ADD COLUMN previous_request_id uuid;
 ALTER TABLE public.workflow_requests ADD CONSTRAINT workflow_requests_previous_fk
