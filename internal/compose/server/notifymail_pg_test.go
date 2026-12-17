@@ -20,7 +20,6 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
-	"github.com/skenzeriq/activediq/internal/modules/workflow/alerts"
 	"github.com/skenzeriq/activediq/internal/platform"
 	"github.com/skenzeriq/activediq/internal/platform/authn/alertjob"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -57,6 +56,11 @@ const (
 	nmPurposeDelivery = "reports.schedule.delivery"
 	nmPurposePaused   = "reports.schedule.paused"
 	nmSourceSchedule  = "report_schedule"
+
+	// The workflow alert purposes (internal/modules/workflow/alerts/mail.go), spelled for the same reason.
+	nmPurposeFailed  = "workflow.request.failed"
+	nmPurposeReduced = "workflow.alert_settings.reduced"
+	nmPurposeDigest  = "workflow.request.failed.digest"
 )
 
 type allowAll struct{}
@@ -464,7 +468,7 @@ func TestNotifyRenderers_FailClosed(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		r := nmSetup(t, s)
 		m := notifyRenderers(r.moduleMail(t, "", ""), alertjob.Renderer{}, nil)
-		want := []string{alertjob.Purpose, alerts.PurposeFailed, alerts.PurposeReduced, alerts.PurposeDigest}
+		want := []string{alertjob.Purpose, nmPurposeFailed, nmPurposeReduced, nmPurposeDigest}
 		slices.Sort(want)
 		if !slices.Equal(slices.Sorted(maps.Keys(m)), want) {
 			t.Errorf("renderers without an origin = %v, want the AN-8 alert and the workflow alerts only", m)

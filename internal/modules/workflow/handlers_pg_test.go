@@ -263,7 +263,7 @@ func TestListRowsCarryTheOutcome(t *testing.T) {
 			t.Errorf("open request: outcome %v", got)
 		}
 		r.must(r.a, func(ctx context.Context, tx dbstore.Tx) error {
-			return store.MoveTo(ctx, tx, r.a.String(), store.Move{ID: r.mine, Version: 2, To: requests.StateClosed, Outcome: requests.OutcomePartial, Stage: 1})
+			return store.MoveTo(ctx, tx, r.a.String(), store.Move{ID: r.mine, Version: 3, To: requests.StateClosed, Outcome: requests.OutcomePartial, Stage: 1})
 		})
 		if got := r.list(alice, "box=mine").Items[0]["outcome"]; got != "partial" {
 			t.Errorf("closed request: outcome %v, want partial", got)

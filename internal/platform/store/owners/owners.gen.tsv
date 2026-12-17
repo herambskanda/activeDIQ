@@ -123,8 +123,12 @@ tenants	tenant	system
 tier0_designations	inventory	config
 tier0_verdicts	tier0	system
 update_verifier_floor	updateverify	system
+workflow_alert_settings	workflow	system
 workflow_approval_decisions	workflow	system
 workflow_decision_comments	workflow	system
 workflow_definitions	workflow	config
+workflow_failure_alerts	workflow	system
+workflow_request_close_cursors	workflow	system
+workflow_request_outcomes	workflow	system
 workflow_requests	workflow	system
 workflow_settings	workflow	system
