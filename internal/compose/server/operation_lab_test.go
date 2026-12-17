@@ -287,7 +287,10 @@ func newLabRigWith(t *testing.T, s *storetest.Server, actions func(*testing.T, l
 		}
 		jr := jobs.NewRegistry()
 		runner, err := operation.NewRunner(operation.Config{SecretAttr: secretattr.IsStatic, DB: e.db, Audit: ch, Authz: az, Registry: areg, Facts: facts, Jobs: jr, Credentials: connectionCredentials{reg},
-			Keys: fixedKeys{}, Pinner: labPin, Settings: labSettings{}, Component: "lab", Scope: labScope{nc: nc}})
+			Keys: fixedKeys{}, Pinner: labPin, Settings: labSettings{}, Component: "lab", Scope: labScope{nc: nc, chains: map[string][]string{
+				plain:  {kid, broad, nc},
+				backer: {kid, broad, nc},
+			}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -470,14 +473,21 @@ func (l labSiteDCs) WritableDCs(context.Context, string, authority.NamingContext
 	return []client.WritableDC{{Host: "localhost", DSAGUID: l.dsa, Site: l.site}}, nil
 }
 
-// labScope is an inventory that knows every object, in the lab's naming context with a complete ancestry:
-// the lab test is about the pin and the write decision, not about the sync.
-type labScope struct{ nc string }
+// labScope is the inventory as synced when the rig was built: each lab user the tests submit, in the lab's
+// naming context, with its real parent chain (nearest first, ending at the naming context head). It is not
+// updated by a later move, so a test that moves an object leaves it stale, as before the next sync. An object
+// it does not list is unknown.
+type labScope struct {
+	nc     string
+	chains map[string][]string
+}
 
 func (l labScope) InventoryFacts(_ context.Context, _ store.Tx, _ tenant.ID, qs []authority.FactsQuery) ([]operation.InventoryFacts, error) {
 	out := make([]operation.InventoryFacts, len(qs))
-	for i := range qs {
-		out[i] = operation.InventoryFacts{Found: true, NC: authority.NamingContextID(l.nc), Facts: authority.Facts{Exists: true, AncestorsComplete: true}}
+	for i, q := range qs {
+		if chain, ok := l.chains[q.Target.GUID]; ok {
+			out[i] = operation.InventoryFacts{Found: true, NC: authority.NamingContextID(l.nc), Facts: authority.Facts{Exists: true, Ancestors: chain, AncestorsComplete: true}}
+		}
 	}
 	return out, nil
 }
