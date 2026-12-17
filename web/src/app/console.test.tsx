@@ -131,6 +131,38 @@ describe("side menu", () => {
   });
 });
 
+describe("expandable sections", () => {
+  const e = (id: string, section: NonNullable<NavEntry["section"]>, route: string): NavEntry => ({
+    id,
+    label: id,
+    route,
+    section,
+  });
+  it("lists Clean up, Audit and Automation under Govern, each as its own section", async () => {
+    const mod = {
+      id: "t",
+      register: (r: { route: (x: unknown) => void; nav: (x: NavEntry) => void }) => {
+        for (const [id, section, route] of [
+          ["findings", "cleanup", "/clean-up"],
+          ["pending", "cleanup", "/clean-up/pending"],
+          ["changes", "audit", "/audit/changes"],
+          ["policies", "automation", "/automation/policies"],
+        ] as const) {
+          r.route({ path: route, component: () => <p>{id}</p> });
+          r.nav(e(id, section, route));
+        }
+      },
+    };
+    window.history.replaceState(null, "", "/clean-up");
+    await act(async () =>
+      root.render(<Shell modules={[...webModules, mod as never]} client={client()} />),
+    );
+    expect(button("Clean up")?.getAttribute("aria-expanded")).toBe("true");
+    expect(button("Audit")).toBeDefined();
+    expect(button("Automation")).toBeDefined();
+  });
+});
+
 describe("account block", () => {
   it("names the account and signs out through the API", async () => {
     await mount("/");

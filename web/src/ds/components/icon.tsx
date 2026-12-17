@@ -31,6 +31,9 @@ const PATHS = {
   more: "M5 12h.01M12 12h.01M19 12h.01",
   x: "M6 6l12 12M18 6L6 18",
   chevronRight: "M9 6l6 6-6 6",
+  broom: "M14 4l6 6M5 19l6-6M3 21l3-3M11 13l4-4 3 3-4 4zM8 16l-3 3",
+  audit: "M5 4h14v16H5zM9 9h6M9 13h6M9 17h3",
+  bolt: "M13 2L4 14h7l-1 8 9-12h-7z",
 } as const;
 
 export type IconName = keyof typeof PATHS;

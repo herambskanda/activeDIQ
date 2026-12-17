@@ -33,10 +33,11 @@ export interface PaletteEntry {
 }
 
 /**
- * Where an entry sits in the left menu: under the "Work" or "Govern" heading, or inside the
- * expandable "Directory" or "Settings" section. An entry without one is listed after "Govern".
+ * Where an entry sits in the left menu: under the "Work" or "Govern" heading, or inside an
+ * expandable section ("Directory" under Work; "Clean up", "Audit" and "Automation" under Govern) or "Settings". An entry without one is listed after "Govern".
  */
-export type NavSection = "work" | "directory" | "govern" | "settings";
+export type NavSection =
+  "work" | "directory" | "govern" | "cleanup" | "audit" | "automation" | "settings";
 
 /** The groups of the Settings sub-menu, in the order they are shown. */
 export const SETTINGS_GROUPS = ["identity", "governance", "system"] as const;

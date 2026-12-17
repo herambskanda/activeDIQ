@@ -170,7 +170,7 @@ export function SideNav({
       <NavLink entry={n} current={n === current} compact={compact} onNavigate={onNavigate} />
     </li>
   );
-  const section = (id: "directory", label: string, icon: IconName) => {
+  const section = (id: NavSection, label: string, icon: IconName) => {
     const items = inSection(entries, id);
     return items.length === 0 ? null : (
       <Section
@@ -186,6 +186,9 @@ export function SideNav({
   };
   const work = inSection(entries, "work");
   const govern = inSection(entries, "govern");
+  const cleanup = section("cleanup", t("sectionCleanup"), "broom");
+  const audit = section("audit", t("sectionAudit"), "audit");
+  const automation = section("automation", t("sectionAutomation"), "bolt");
   const other = inSection(entries, undefined);
   const directory = section("directory", t("sectionDirectory"), "users");
   const settingsList = settingsEntries(entries);
@@ -218,10 +221,15 @@ export function SideNav({
           </ul>
         </div>
       )}
-      {govern.length > 0 && (
+      {(govern.length > 0 || cleanup || audit || automation) && (
         <div className="diq-nav__group">
           <p className="diq-nav__heading">{t("groupGovern")}</p>
-          <ul>{govern.map(link)}</ul>
+          <ul>
+            {cleanup}
+            {govern.map(link)}
+            {audit}
+            {automation}
+          </ul>
         </div>
       )}
       {other.length > 0 && (
