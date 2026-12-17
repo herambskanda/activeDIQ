@@ -36,35 +36,9 @@ export const catalogue = defineCatalogue("shell", {
   signInPointSearch: "Search users, groups, computers and contacts",
   signInPointReports: "Run directory reports, export them and schedule them",
 
-  underDevelopment: "Under development",
-  notBuilt: "This page is not built yet. Nothing here reads or changes your directory.",
-
   overview: "Overview",
   overviewSub: "Your starting point in the console.",
-  needsYou: "Needs you",
-  needsYouBody: "Items waiting for your decision or attention will be listed here.",
   goTo: "Go to",
-
-  groups: "Groups",
-  groupsSub: "Browse the groups in your directory.",
-  computers: "Computers",
-  computersSub: "Browse the computer accounts in your directory.",
-  contacts: "Contacts",
-  contactsSub: "Browse the contacts in your directory.",
-  explorer: "Object explorer",
-  explorerSub: "Browse the directory by organizational unit.",
-  bulk: "Bulk operations",
-  bulkSub: "Change many objects at once.",
-  importUsers: "Import users",
-  importUsersSub: "Create many accounts from a CSV file.",
-  requests: "Approvals & requests",
-  requestsSub: "Changes that wait for a second person.",
-  workflows: "Workflows",
-  workflowsSub: "Who has to approve, and for which kinds of change.",
-  delegation: "Delegation",
-  delegationSub: "Which technicians can do what, and where.",
-  security: "Security",
-  securitySub: "Rules for sign-in, sessions and approvals.",
 });
 
 export const t = translator(catalogue);

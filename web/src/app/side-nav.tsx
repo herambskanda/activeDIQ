@@ -70,11 +70,6 @@ function NavLink({ entry, current, compact, sub, onNavigate }: LinkProps) {
       {!sub && entry.icon && <Icon name={entry.icon} size={18} />}
       <span className={compact ? "diq-sr-only" : "diq-nav__label"}>{entry.label}</span>
       {entry.useCount && <Count useCount={entry.useCount} />}
-      {entry.underDevelopment && !compact && (
-        <span className="diq-nav__soon" title={t("underDevelopment")}>
-          <span className="diq-sr-only">{t("underDevelopment")}</span>
-        </span>
-      )}
     </a>
   );
 }

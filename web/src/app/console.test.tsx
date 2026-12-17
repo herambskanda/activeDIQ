@@ -4,7 +4,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { API_BASE_URL, createApiClient, setCsrfToken } from "../api/client";
-import { UPCOMING } from "./console";
 import { collectContributions, matchRoute, type NavEntry } from "./modules";
 import { webModules } from "./modules.gen";
 import { Shell } from "./shell";
@@ -30,7 +29,8 @@ const client = () =>
       const path = new URL(req.url).pathname.replace(API_BASE_URL, "");
       calls.push({ path, method: req.method, csrf: req.headers.get("X-CSRF-Token") });
       if (path === "/auth/csrf") return json(200, { header: "X-CSRF-Token", value: "csrf-1" });
-      if (path === "/auth/session") return json(200, { permissions: ["reports.run"] });
+      if (path === "/auth/session")
+        return json(200, { permissions: ["reports.run", "notify.settings.read"] });
       if (path === "/account/profile") return json(200, { id: "a-1", displayName: "Ada Byron" });
       if (path === "/auth/logout") {
         return logoutStatus === 204
@@ -71,23 +71,18 @@ afterEach(async () => {
 });
 
 describe("pages not built yet", () => {
-  const { routes } = collectContributions(webModules);
+  const { routes, nav } = collectContributions(webModules);
 
-  it.each(UPCOMING.map((p) => p.path))("%s has its own route", (path) => {
-    expect(matchRoute(routes, path)?.path).toBe(path);
+  it("registers no route and no menu entry for them", () => {
+    for (const path of ["/requests", "/directory/groups", "/settings/delegation"]) {
+      expect(matchRoute(routes, path)).toBeUndefined();
+    }
+    expect(nav.map((n) => n.label)).not.toContain("Groups");
   });
 
   it("leaves the object pages under /directory to the directory module", () => {
     expect(matchRoute(routes, "/directory/groups/abc")?.path).toBe("/directory/groups/*");
     expect(matchRoute(routes, "/directory/users/abc")?.path).toBe("/directory/users/*");
-  });
-
-  it("shows the title and the mark, with no controls", async () => {
-    await mount("/directory/groups");
-    const page = container.querySelector("main");
-    expect(h1()).toBe("Groups");
-    expect(page?.textContent).toContain("Under development");
-    expect(page?.querySelector("button, input, select, table, a")).toBeNull();
   });
 });
 
@@ -96,8 +91,8 @@ describe("Home", () => {
     await mount("/");
     expect(h1()).toBe("Overview");
     const hrefs = [...container.querySelectorAll("main a")].map((a) => a.getAttribute("href"));
-    expect(hrefs).toEqual(["/directory/users", "/reports", "/reports/schedules"]);
-    expect(container.querySelector("main")?.textContent).toContain("Needs you");
+    expect(hrefs).toEqual(["/directory/users", "/reports", "/reports/schedules", "/settings/mail"]);
+    expect(container.querySelector("main")?.textContent).not.toContain("Under development");
   });
 });
 
@@ -119,9 +114,8 @@ describe("side menu", () => {
   });
 
   it("shows the Settings sub-menu in groups beside a Settings page", async () => {
-    await mount("/settings/delegation");
+    await mount("/settings/mail");
     const sub = container.querySelector('nav[aria-label="Settings areas"]');
-    expect(sub?.textContent).toContain("Identity");
     expect(sub?.textContent).toContain("Governance");
   });
 
@@ -129,10 +123,10 @@ describe("side menu", () => {
     await mount("/");
     await click(button("Collapse sidebar"));
     expect(window.localStorage.getItem("diq.rail")).toBe("min");
-    expect(container.querySelector('nav a[href="/directory/groups"]')).toBeNull();
+    expect(container.querySelector('nav a[href="/directory/users"]')).toBeNull();
     await click(button("Directory"));
-    await click(container.querySelector('nav a[href="/directory/groups"]'));
-    expect(h1()).toBe("Groups");
+    await click(container.querySelector('nav a[href="/directory/users"]'));
+    expect(window.location.pathname).toBe("/directory/users");
     expect(container.querySelector('[role="dialog"]')).toBeNull();
   });
 });

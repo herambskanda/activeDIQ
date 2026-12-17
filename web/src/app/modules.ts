@@ -66,8 +66,6 @@ export interface NavEntry {
   readonly group?: SettingsGroup;
   /** Listed under the section's "Tools" subheading. */
   readonly tool?: boolean;
-  /** The page behind the entry is not built yet: the menu says so and Home does not link to it. */
-  readonly underDevelopment?: boolean;
   /**
    * A count badge. A React hook, called on every render of the entry; undefined or 0 shows nothing.
    * Return a number only when the API provides it.

@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Card } from "./card";
 import { Icon, ICON_NAMES } from "./icon";
 import { PageHeader } from "./page-header";
-import { UnderDevelopment } from "./under-development";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -81,13 +80,5 @@ describe("Card", () => {
     expect(q("section")?.hasAttribute("aria-labelledby")).toBe(false);
     expect(q("header")).toBeNull();
     expect(q(".diq-panel__body--flush")).not.toBeNull();
-  });
-});
-
-describe("UnderDevelopment", () => {
-  it("shows the marker and description and offers no controls", async () => {
-    await render(<UnderDevelopment label="Under development">Planned.</UnderDevelopment>);
-    expect(container.textContent).toBe("Under developmentPlanned.");
-    expect(q("button, a, input, select")).toBeNull();
   });
 });

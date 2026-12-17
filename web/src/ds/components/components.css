@@ -1637,35 +1637,6 @@ legend.diq-field__label {
   padding: var(--diq-space-3) 0 0;
   border-radius: 0 0 var(--diq-radius-3) var(--diq-radius-3);
 }
-.diq-underdev {
-  padding: var(--diq-space-5);
-  color: var(--diq-text-2);
-  border: var(--diq-border) dashed var(--diq-line-strong);
-  border-radius: var(--diq-radius-3);
-}
-.diq-underdev > p {
-  margin: 0;
-}
-.diq-underdev > p + p {
-  margin-top: var(--diq-space-3);
-}
-.diq-underdev__label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--diq-space-1);
-  padding: 0 var(--diq-space-2);
-  color: var(--diq-signal-text);
-  background: var(--diq-signal-soft);
-  border: var(--diq-border) solid var(--diq-signal-border);
-  border-radius: var(--diq-radius-2);
-  font-size: var(--diq-text-cap);
-  font-weight: var(--diq-weight-medium);
-}
-.diq-underdev > .diq-underdev__label + * {
-  display: block;
-  margin-top: var(--diq-space-3);
-}
-
 /* A button that is a link, and an icon beside a button's words. */
 a.diq-btn {
   display: inline-flex;

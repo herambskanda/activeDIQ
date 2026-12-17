@@ -54,4 +54,3 @@ export {
 export { Card, type CardProps } from "./card";
 export { Icon, ICON_NAMES, type IconName, type IconProps } from "./icon";
 export { PageHeader, type PageHeaderProps } from "./page-header";
-export { UnderDevelopment, type UnderDevelopmentProps } from "./under-development";
