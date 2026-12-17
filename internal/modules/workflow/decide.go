@@ -421,6 +421,7 @@ func (h *Handlers) markDecidable(ctx context.Context, tid tenant.ID, v requests.
 	d := decider{tid: tid, v: v}
 	for i, r := range rs {
 		out[i].CanWithdraw = h.Audit != nil && withdrawable(v, r)
+		out[i].CanResubmit = h.resubmittable(ctx, tid, v, r)
 		if r.State == requests.StateAwaitingRun || mayDecide(d, r) != nil {
 			continue
 		}

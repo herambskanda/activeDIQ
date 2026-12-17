@@ -14,15 +14,9 @@ func noEngine() error {
 	return apitypes.NotImplemented("approval workflows cannot be changed by this version")
 }
 
-// Resubmit and retry-failed-items are not built, and canResubmit and canRetryFailedItems stay false.
-// Both plan a new operation, and neither can be done safely here: the kernel cannot force a hold, so a
-// new plan no published definition matches would run with no approval; and no column records the
-// Request it came from (previousRequestId). Retry also needs a plan over the failed items alone.
-
-// ResubmitRequest implements api.Handlers.
-func (h *Handlers) ResubmitRequest(context.Context, api.ResubmitRequestInput) (api.ResubmitRequestOutput, error) {
-	return nil, noEngine()
-}
+// Retry-failed-items is not built, and canRetryFailedItems stays false. It plans a new operation over the
+// failed items of a closed Request alone, which needs the kernel's retry filter and a link to the source
+// operation (see the M2d resubmit plan, step 3). Resubmit is in resubmit.go.
 
 // RetryRequestFailedItems implements api.Handlers.
 func (h *Handlers) RetryRequestFailedItems(context.Context, api.RetryRequestFailedItemsInput) (api.RetryRequestFailedItemsOutput, error) {

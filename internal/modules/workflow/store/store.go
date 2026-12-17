@@ -41,6 +41,7 @@ var (
 	ErrSelfDecision   = errors.New("workflow store: the requester cannot decide their own request")
 	ErrAlreadyDecided = errors.New("workflow store: this decider already decided this stage")
 	ErrBadCursor      = errors.New("workflow store: bad cursor")
+	ErrLiveChild      = errors.New("workflow store: the request already has a live resubmission")
 )
 
 // Request is a stored Request (DM-65).
@@ -66,6 +67,8 @@ type Request struct {
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 	EndedAt           *time.Time
+	// PreviousRequestID is the Request this one resubmits, or empty.
+	PreviousRequestID string
 }
 
 // Snapshot is the part of the Request the pure rules read.
@@ -87,12 +90,15 @@ type NewRequest struct {
 	DueAt             *time.Time
 	CurrentAssignees  []string
 	AssigneeReasons   []byte // JSON object; nil means {}
+	// PreviousRequestID is the Request this one resubmits; empty for a first submission.
+	PreviousRequestID string
 }
 
 // requestCols is the column list every read selects, in scan order.
 const requestCols = `r.id, r.operation_id, r.number, r.action_id, r.requester_id, r.definition_id, r.definition_version, r.state,
   coalesce(r.outcome, ''), coalesce(r.end_reason, ''), r.stage, r.priority, coalesce(r.plan_hash, ''), r.due_at,
-  r.current_assignees, r.former_assignees, r.assignee_reasons::text, r.version, r.created_at, r.updated_at, r.ended_at`
+  r.current_assignees, r.former_assignees, r.assignee_reasons::text, r.version, r.created_at, r.updated_at, r.ended_at,
+  coalesce(r.previous_request_id::text, '')`
 
 // The party predicate (FR-25) with fixed placeholders: $1 tenant, $2 principal, $3 holds workflow.admin.
 // It is requests.PartyPredicate over requests.DefaultColumns, qualified with the table alias r.
@@ -124,7 +130,7 @@ func scanRequest(s scanner) (Request, error) {
 	var reasons string
 	if err := s.Scan(&r.ID, &r.OperationID, &r.Number, &r.ActionID, &r.RequesterID, &r.DefinitionID, &r.DefinitionVersion, &state,
 		&outcome, &r.EndReason, &r.Stage, &r.Priority, &r.PlanHash, &r.DueAt,
-		&r.CurrentAssignees, &r.FormerAssignees, &reasons, &r.Version, &r.CreatedAt, &r.UpdatedAt, &r.EndedAt); err != nil {
+		&r.CurrentAssignees, &r.FormerAssignees, &reasons, &r.Version, &r.CreatedAt, &r.UpdatedAt, &r.EndedAt, &r.PreviousRequestID); err != nil {
 		return Request{}, err
 	}
 	r.State, r.Outcome, r.AssigneeReasons = requests.State(state), requests.Outcome(outcome), []byte(reasons)
@@ -434,10 +440,14 @@ func Create(ctx context.Context, tx dbstore.Tx, tenant string, n NewRequest) (id
 	}
 	const ins = `INSERT INTO public.workflow_requests
   (tenant_id, id, operation_id, requester_id, definition_id, definition_version, state, stage, priority, plan_hash,
-   due_at, current_assignees, assignee_reasons, number, action_id)
-  VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, 'submitted', $7, $8, NULLIF($9, ''), $10, $11::text[], $12::jsonb, $13, $14)`
+   due_at, current_assignees, assignee_reasons, number, action_id, previous_request_id)
+  VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, 'submitted', $7, $8, NULLIF($9, ''), $10, $11::text[], $12::jsonb, $13, $14,
+    NULLIF($15, '')::uuid)`
 	if _, err := tx.Exec(ctx, ins, tenant, n.ID, n.OperationID, n.RequesterID, n.DefinitionID, n.DefinitionVersion, n.Stage, prio,
-		n.PlanHash, n.DueAt, assignees, string(reasons), number, n.ActionID); err != nil {
+		n.PlanHash, n.DueAt, assignees, string(reasons), number, n.ActionID, n.PreviousRequestID); err != nil {
+		if _, _, c := dbstore.SQLConstraint(err); c == "workflow_requests_one_live_child" {
+			return "", false, ErrLiveChild
+		}
 		return "", false, fmt.Errorf("workflow store: create request: %w", err)
 	}
 	return n.ID, true, nil
@@ -519,4 +529,23 @@ func openStateStrings() []string {
 		out = append(out, string(s))
 	}
 	return out
+}
+
+// LiveChild reports whether the Request already has a resubmission that is not withdrawn or cancelled, and its id.
+func LiveChild(ctx context.Context, tx dbstore.Tx, tenant, previous string) (id string, found bool, err error) {
+	const q = `SELECT id::text FROM public.workflow_requests
+  WHERE tenant_id = $1::uuid AND previous_request_id = $2::uuid AND state NOT IN ('withdrawn', 'cancelled')`
+	if err := tx.QueryRow(ctx, q, tenant, previous).Scan(&id); err != nil {
+		if dbstore.IsNoRows(err) {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("workflow store: read live resubmission: %w", err)
+	}
+	return id, true, nil
+}
+
+// IDOfOperation is the id of the Request that wraps an operation, or found false.
+func IDOfOperation(ctx context.Context, tx dbstore.Tx, tenant, operation string) (id string, found bool, err error) {
+	r, found, err := ForOperation(ctx, tx, tenant, operation)
+	return r.ID, found, err
 }

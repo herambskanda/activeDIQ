@@ -120,7 +120,7 @@ func (g *Gate) Route(ctx context.Context, p operation.PlanSummary) (operation.Ro
 		return operation.Route{}, fmt.Errorf("workflow gate: %w", err)
 	}
 	if !on {
-		return allow, nil
+		return orDeny(p, allow), nil
 	}
 	def, ok, err := governing(published, definitions.Subject{Action: string(p.Action.ID), Origin: p.Origin,
 		HoldReason: p.HoldReason, Items: p.Items})
@@ -128,11 +128,20 @@ func (g *Gate) Route(ctx context.Context, p operation.PlanSummary) (operation.Ro
 		if err != nil {
 			return operation.Route{}, err
 		}
-		return allow, nil
+		return orDeny(p, allow), nil
 	}
 	ref := requestRef(p.Tenant, p.Operation)
 	g.remember(p.Tenant.String()+ref, routedDef{def: def, store: p.Action.Target == operation.TargetStore})
 	return operation.Route{Kind: operation.RouteHold, Ref: ref}, nil
+}
+
+// orDeny is the answer when no definition governs the plan: allow, except for a resubmission, which is
+// never run unapproved. The kernel holds it as well; the gate refuses it so no Request-less hold remains.
+func orDeny(p operation.PlanSummary, allow operation.Route) operation.Route {
+	if p.LinkRef != "" {
+		return operation.Route{Kind: operation.RouteDeny, Reason: "no_workflow_covers"}
+	}
+	return allow
 }
 
 // governing is definitions.Match for a subject whose scopes and requester roles and groups are not
@@ -253,7 +262,7 @@ func (g *Gate) OnHeld(ctx context.Context, tx dbstore.Tx, op operation.HeldOpera
 	}
 	if _, _, err := store.Create(ctx, tx, tid, store.NewRequest{ID: ref, OperationID: op.Operation, ActionID: string(op.Action),
 		RequesterID: requester, DefinitionID: def.ID, DefinitionVersion: def.Version, PlanHash: op.PlanHash, DueAt: due,
-		CurrentAssignees: who, AssigneeReasons: reasons}); err != nil {
+		CurrentAssignees: who, AssigneeReasons: reasons, PreviousRequestID: op.LinkRef}); err != nil {
 		return err
 	}
 	return store.MoveTo(ctx, tx, tid, store.Move{ID: ref, Version: 1, To: state, Stage: firstStage})

@@ -34,9 +34,9 @@ const pageSize = 50
 // Handlers implements the generated Handlers of the workflow tag. Who may see a Request is
 // the store's party predicate; these handlers only say who the viewer is, ask the store and encode.
 //
-// Approve and reject are in decide.go, withdraw in withdraw.go. Resubmit and retry answer 501
-// (writes.go), and every Request says canResubmit and canRetryFailedItems false for as long, so the
-// console offers no control that cannot work.
+// Approve and reject are in decide.go, withdraw in withdraw.go, resubmit in resubmit.go. Retry answers 501
+// (writes.go), and every Request says canRetryFailedItems false for as long, so the console offers no
+// control that cannot work.
 type Handlers struct {
 	DB    *dbstore.DB          // nil refuses every call
 	Authz operation.Authorizer // nil refuses every call
@@ -348,7 +348,8 @@ func detail(ctx context.Context, tx dbstore.Tx, tid tenant.ID, v requests.Viewer
 	if err != nil {
 		return out, err
 	}
-	out = api.RequestDetail{Request: rows[0], PlanHash: r.PlanHash, PlanCounts: []api.PlanCount{}, Decisions: []api.RequestDecision{}}
+	out = api.RequestDetail{Request: rows[0], PlanHash: r.PlanHash, PlanCounts: []api.PlanCount{}, Decisions: []api.RequestDecision{},
+		PreviousRequestID: optionalUUID(r.PreviousRequestID)}
 	if r.Outcome != requests.OutcomeNone {
 		o := api.RequestOutcome(r.Outcome)
 		out.Outcome = &o
