@@ -16,6 +16,8 @@ export type RequestAlert = S["RequestAlert"];
 export type PlanCount = S["PlanCount"];
 export type PersonRef = S["PersonRef"];
 export type WorkflowSettings = S["WorkflowSettings"];
+export type AlertSettings = S["WorkflowAlertSettings"];
+export type AlertSettingsChange = S["SetWorkflowAlertSettingsRequest"];
 
 export type Box = S["RequestBox"];
 /** A state the server filters by, or the empty string for any. */
@@ -75,6 +77,9 @@ export interface NeedsYou {
 /** The seam: everything the screens read or write. `api.ts` implements it over the generated client. */
 export interface WorkflowApi {
   getSettings(signal?: AbortSignal): Promise<WorkflowSettings>;
+  getAlertSettings(signal?: AbortSignal): Promise<AlertSettings>;
+  /** Writes the three alert switches. Turning one off needs a fresh step-up (403 step_up_required). */
+  setAlertSettings(settings: AlertSettingsChange): Promise<AlertSettings>;
   getCounts(signal?: AbortSignal): Promise<RequestCounts>;
   listRequests(query: RequestListQuery, signal?: AbortSignal): Promise<RequestPage>;
   getRequest(id: string, signal?: AbortSignal): Promise<RequestDetail>;

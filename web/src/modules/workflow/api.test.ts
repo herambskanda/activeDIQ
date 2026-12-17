@@ -137,6 +137,16 @@ describe("createWorkflowApi", () => {
     expect(seen[0]?.headers.get("Idempotency-Key")).not.toBeNull();
   });
 
+  it("reads and writes the alert settings on their own route", async () => {
+    const { api, seen } = clientAnswering(200, {});
+    await api.getAlertSettings();
+    await api.setAlertSettings({ alertsEnabled: true, notifyAdmins: true, emailEnabled: false });
+    expect(seen.map((s) => `${s.method} ${new URL(s.url).pathname}`)).toEqual([
+      "GET /v1/workflow/alert-settings",
+      "PUT /v1/workflow/alert-settings",
+    ]);
+  });
+
   it("withdraws and retries through their own routes", async () => {
     const { api, seen } = clientAnswering(200, {});
     await api.withdraw("r1");

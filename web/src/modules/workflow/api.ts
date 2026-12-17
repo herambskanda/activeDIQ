@@ -60,6 +60,10 @@ const key = (): { "Idempotency-Key": string } => ({ "Idempotency-Key": crypto.ra
 export function createWorkflowApi(client: ApiClient): WorkflowApi {
   return {
     getSettings: (signal) => call(client.GET("/workflow/settings", { ...withSignal(signal) })),
+    getAlertSettings: (signal) =>
+      call(client.GET("/workflow/alert-settings", { ...withSignal(signal) })),
+    setAlertSettings: (settings) =>
+      call(client.PUT("/workflow/alert-settings", { body: settings })),
     getCounts: (signal) => call(client.GET("/requests/counts", { ...withSignal(signal) })),
     listRequests: (q: RequestListQuery, signal) =>
       call(

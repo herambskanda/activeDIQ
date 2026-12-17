@@ -1,6 +1,7 @@
 import type { WebModule } from "../../app/modules";
 import { t } from "./messages";
-import { REQUESTS_PATH } from "./paths";
+import { AlertSettingsPage } from "./alert-settings";
+import { REQUESTS_PATH, WORKFLOWS_PATH } from "./paths";
 import { RequestPage } from "./request-page";
 import { RequestsPage } from "./requests-page";
 import { useNeedsYouCount } from "./needs-you";
@@ -19,6 +20,7 @@ export const workflowModule: WebModule = {
   register(r) {
     r.route({ path: REQUESTS_PATH, component: RequestsPage });
     r.route({ path: `${REQUESTS_PATH}/*`, component: RequestPage });
+    r.route({ path: WORKFLOWS_PATH, component: AlertSettingsPage });
     r.nav({
       id: "workflow.requests",
       label: t("title"),

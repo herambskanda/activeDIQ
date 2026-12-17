@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { collectContributions } from "../../app/modules";
 import { workflowModule } from ".";
 import { WorkflowApiProvider } from "./api-context";
+import { AlertSettingsPage } from "./alert-settings";
 import { NeedsYouCard } from "./needs-you";
 import { RequestPage } from "./request-page";
 import { RequestsPage, SEARCH_DEBOUNCE_MS } from "./requests-page";
@@ -83,6 +84,12 @@ type Fake = WorkflowApi & Record<keyof WorkflowApi, ReturnType<typeof vi.fn>>;
 function fakeApi(over: Partial<WorkflowApi> = {}): Fake {
   const base = {
     getSettings: vi.fn(async (): Promise<WorkflowSettings> => ({ enabled: true })),
+    getAlertSettings: vi.fn(async () => ({
+      alertsEnabled: true,
+      notifyAdmins: true,
+      emailEnabled: true,
+    })),
+    setAlertSettings: vi.fn(async (b: Record<string, boolean>) => ({ ...b })),
     getCounts: vi.fn(async () => counts()),
     listRequests: vi.fn(async () => page([summary(112), summary(111, { state: "closed" })])),
     getRequest: vi.fn(async () => detail()),
@@ -973,5 +980,103 @@ describe("accessibility", () => {
     await click(button("Approve request"));
     expect(await serious()).toEqual([]);
     expect(host.querySelector("label[for]")).not.toBeNull();
+  });
+});
+
+describe("failed-change alert settings", () => {
+  const box = (name: RegExp) =>
+    [...host.querySelectorAll("label")]
+      .find((l) => name.test(l.textContent ?? ""))
+      ?.querySelector("input") as HTMLInputElement;
+
+  it("shows the three switches and the last change from the API", async () => {
+    const api = fakeApi({
+      getAlertSettings: vi.fn(async () => ({
+        alertsEnabled: true,
+        notifyAdmins: false,
+        emailEnabled: true,
+        lastChange: { at: "2026-12-14T09:30:00Z", actorAccountId: "a", actorDisplayName: "Priya Raman" },
+      })),
+    });
+    await show(<AlertSettingsPage />, api, "/automation/workflows");
+    expect(box(/Alert the people involved/).checked).toBe(true);
+    expect(box(/Alert workflow administrators/).checked).toBe(false);
+    expect(text()).toContain("Priya Raman");
+    expect(button("Save alert settings")?.disabled).toBe(true);
+  });
+
+  it("saves a widening change without a code", async () => {
+    const api = fakeApi({
+      getAlertSettings: vi.fn(async () => ({
+        alertsEnabled: true,
+        notifyAdmins: false,
+        emailEnabled: true,
+      })),
+    });
+    await show(<AlertSettingsPage />, api, "/automation/workflows");
+    await click(box(/Alert workflow administrators/));
+    await click(button("Save alert settings"));
+    expect(api.setAlertSettings).toHaveBeenCalledWith({
+      alertsEnabled: true,
+      notifyAdmins: true,
+      emailEnabled: true,
+    });
+    expect(api.confirmStepUp).not.toHaveBeenCalled();
+    expect(text()).toContain("Alert settings saved.");
+  });
+
+  it("asks for the authenticator code when the server wants step-up, then retries the same save", async () => {
+    const set = vi
+      .fn()
+      .mockRejectedValueOnce(new WorkflowError("step_up_required"))
+      .mockImplementation(async (b: Record<string, boolean>) => ({ ...b }));
+    const api = fakeApi({ setAlertSettings: set });
+    await show(<AlertSettingsPage />, api, "/automation/workflows");
+    await click(box(/Send alerts by email/));
+    await click(button("Save alert settings"));
+    expect(text()).toContain("Authenticator code");
+    await type(host.querySelector("input[maxlength='6']") as HTMLInputElement, "123456");
+    await click(button("Confirm and save"));
+    expect(api.confirmStepUp).toHaveBeenCalledWith("123456");
+    expect(set).toHaveBeenCalledTimes(2);
+    expect(set).toHaveBeenLastCalledWith({
+      alertsEnabled: true,
+      notifyAdmins: true,
+      emailEnabled: false,
+    });
+    expect(text()).toContain("Alert settings saved.");
+  });
+
+  it("keeps the choice and says so when a code is wrong", async () => {
+    const api = fakeApi({
+      setAlertSettings: vi.fn(async () => {
+        throw new WorkflowError("step_up_required");
+      }),
+      confirmStepUp: vi.fn(async () => {
+        throw new WorkflowError("invalid_code");
+      }),
+    });
+    await show(<AlertSettingsPage />, api, "/automation/workflows");
+    await click(box(/Send alerts by email/));
+    await click(button("Save alert settings"));
+    await type(host.querySelector("input[maxlength='6']") as HTMLInputElement, "000000");
+    await click(button("Confirm and save"));
+    expect(text()).toContain("That code was not accepted");
+    expect(box(/Send alerts by email/).checked).toBe(false);
+  });
+
+  it("shows a retry when the settings cannot be read", async () => {
+    const api = fakeApi({
+      getAlertSettings: vi.fn(async () => {
+        throw new WorkflowError("unavailable");
+      }),
+    });
+    await show(<AlertSettingsPage />, api, "/automation/workflows");
+    expect(button("Try again")).toBeDefined();
+  });
+
+  it("is registered as a route", () => {
+    const routes = collectContributions([workflowModule]).routes.map((r) => r.path);
+    expect(routes).toContain("/automation/workflows");
   });
 });
