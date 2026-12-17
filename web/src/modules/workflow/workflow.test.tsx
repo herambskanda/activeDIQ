@@ -958,9 +958,9 @@ describe("Needs you card", () => {
 });
 
 describe("module registration", () => {
-  it("registers both routes, a nav entry with a badge hook and a palette entry", () => {
+  it("registers the routes, a nav entry with a badge hook and a palette entry", () => {
     const c = collectContributions([workflowModule]);
-    expect(c.routes.map((r) => r.path)).toEqual(["/requests", "/requests/*"]);
+    expect(c.routes.map((r) => r.path)).toEqual(["/requests", "/requests/*", "/automation/workflows"]);
     expect(c.nav[0]).toMatchObject({ id: "workflow.requests", route: "/requests" });
     expect(typeof c.nav[0]?.badge).toBe("function");
     expect(c.palette[0]?.route).toBe("/requests");
