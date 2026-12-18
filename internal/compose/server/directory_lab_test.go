@@ -35,6 +35,9 @@ type labDirectory struct {
 	logs    *syncBuf
 	seed    func(context.Context) error
 	started context.Context
+	db      *store.DB
+	le      *testlab.Env
+	src     client.ConnectorSource
 }
 
 // newLabDirectory wires a lab server up to (not including) the lab bootstrap's seed, which the caller
@@ -83,7 +86,7 @@ func newLabDirectory(t *testing.T, s *storetest.Server) *labDirectory {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &labDirectory{admin: admin, conns: conns, svc: svc, tid: tid, pw: pw, logs: logs, started: ctx,
+	return &labDirectory{admin: admin, conns: conns, svc: svc, tid: tid, pw: pw, logs: logs, started: ctx, db: db, le: le, src: src,
 		seed: func(ctx context.Context) error { return seed(ctx, conns, svc, tid) }}
 }
 
