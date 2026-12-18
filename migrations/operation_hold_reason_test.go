@@ -74,7 +74,7 @@ func TestOperationLinkRefAndResubmissionIndex(t *testing.T) {
 
 // The hold reasons the database accepts are exactly the ones the kernel records: the last migration that
 // sets operations_hold_reason_check lists operation.HoldReasons, no more and no fewer (ADR-0005 amendment
-// 2026-12-17, fitness O22).
+// 2026-12-17, fitness O28).
 func TestHoldReasonCheckMatchesKernel(t *testing.T) {
 	names, err := fs.Glob(migrations.FS, "*.sql")
 	if err != nil {
