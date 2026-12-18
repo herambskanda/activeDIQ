@@ -150,7 +150,8 @@ func rbacAuthorizer(db *store.DB, facts rbac.FactsReader) (*rbac.Authorizer, err
 	if err != nil {
 		return nil, fmt.Errorf("server: rbac root resolver: %w", err)
 	}
-	az, err := rbac.New(src, rbac.WithBackingGuard(backing, roots), rbac.WithGroupGuard(inventory.NewReach(inventory.NewGroups(db))))
+	az, err := rbac.New(src, rbac.WithBackingGuard(backing, roots), rbac.WithGroupGuard(inventory.NewReach(inventory.NewGroups(db))),
+		rbac.WithAccountStatus(accountState{db}))
 	if err != nil {
 		return nil, fmt.Errorf("server: rbac authorizer: %w", err)
 	}

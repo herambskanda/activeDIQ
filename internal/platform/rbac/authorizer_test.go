@@ -9,6 +9,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
@@ -51,7 +52,7 @@ func ctxT() context.Context {
 
 func az(t *testing.T, as ...Assignment) *Authorizer {
 	t.Helper()
-	a, err := New(fakeSrc{as: as})
+	a, err := New(fakeSrc{as: as}, WithAccountStatus(rbactest.ActiveAccounts{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +191,7 @@ func TestChainsAndContextsThatCannotBeAuthorisedAreRefused(t *testing.T) {
 }
 
 func TestSourceErrorIsNotADecision(t *testing.T) {
-	a, _ := New(fakeSrc{err: errors.New("db down")})
+	a, _ := New(fakeSrc{err: errors.New("db down")}, WithAccountStatus(rbactest.ActiveAccounts{}))
 	err := a.Authorize(ctxT(), human(acct), manage, scopeTarget, authority.Facts{Exists: true})
 	if err == nil || errors.Is(err, ErrDenied) {
 		t.Fatalf("got %v, want a non-denial error", err)

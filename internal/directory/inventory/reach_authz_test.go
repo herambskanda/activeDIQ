@@ -10,6 +10,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
+	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -64,7 +65,7 @@ func TestReachWithRealAuthorizerEscalation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		az, err := rbac.New(src, rbac.WithGroupGuard(reach), rbac.WithBackingGuard(noBacking{}, rr))
+		az, err := rbac.New(src, rbac.WithGroupGuard(reach), rbac.WithBackingGuard(noBacking{}, rr), rbac.WithAccountStatus(rbactest.ActiveAccounts{}))
 		if err != nil {
 			t.Fatal(err)
 		}

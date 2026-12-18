@@ -8,6 +8,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
@@ -83,7 +84,7 @@ func asg(p []authz.Permission, rs ...Root) Assignment {
 
 func guarded(t *testing.T, src acctSrc, b *fakeBacking, r RootResolver) *Authorizer {
 	t.Helper()
-	a, err := New(src, WithBackingGuard(b, r))
+	a, err := New(src, WithBackingGuard(b, r), WithAccountStatus(rbactest.ActiveAccounts{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +170,7 @@ func TestBackingObjectGuardFailsClosed(t *testing.T) {
 	src := acctSrc{tech: {helpdesk()}, console: {helpdesk()}}
 	ok := BackedAccounts{Accounts: []string{console}, Complete: true}
 	t.Run("no guard wired refuses every backing permission", func(t *testing.T) {
-		a, _ := New(src)
+		a, _ := New(src, WithAccountStatus(rbactest.ActiveAccounts{}))
 		for _, p := range BackingObjectPermissions {
 			if err := run(a, p); !contains(err, ReasonBackingNoResolver) {
 				t.Fatalf("%s: got %v", p, err)
@@ -258,7 +259,7 @@ func TestBackingObjectFutureGrantRefused(t *testing.T) {
 		acctSrc:   acctSrc{tech: {helpdesk()}, console: {asg(append([]authz.Permission{"objects.user.delete"}, BackingObjectPermissions...), ou(ouA)...)}},
 		scheduled: map[string]bool{console: true},
 	}
-	a, err := New(src, WithBackingGuard(&fakeBacking{got: BackedAccounts{Accounts: []string{console}, Complete: true}}, fakeRoots{}))
+	a, err := New(src, WithBackingGuard(&fakeBacking{got: BackedAccounts{Accounts: []string{console}, Complete: true}}, fakeRoots{}), WithAccountStatus(rbactest.ActiveAccounts{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +270,7 @@ func TestBackingObjectFutureGrantRefused(t *testing.T) {
 	}
 	// The actor side stays current-only: a scheduled grant on the actor does not authorise.
 	src2 := scheduledSrc{acctSrc: acctSrc{tech: {helpdesk()}, console: {helpdesk()}}, scheduled: map[string]bool{tech: true}}
-	a2, _ := New(src2, WithBackingGuard(&fakeBacking{got: BackedAccounts{Accounts: []string{console}, Complete: true}}, fakeRoots{}))
+	a2, _ := New(src2, WithBackingGuard(&fakeBacking{got: BackedAccounts{Accounts: []string{console}, Complete: true}}, fakeRoots{}), WithAccountStatus(rbactest.ActiveAccounts{}))
 	if err := run(a2, "objects.user.unlock"); !errors.Is(err, ErrDenied) {
 		t.Errorf("scheduled actor grant must not authorise, got %v", err)
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
+	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -110,7 +111,7 @@ func newScopeRig(t *testing.T, s *storetest.Server, roots ...rbac.Root) *scopeRi
 	p := newPRig(t, s, rigOpt{})
 	p.dir.conn = o8Conn
 	w := &world{ancestors: []string{o8OUA, o8NCHead}, complete: true, roots: map[authority.Root]authority.Membership{}}
-	a, err := rbac.New(memSource{as: []rbac.Assignment{{ID: "a1", Permissions: []authz.Permission{o8Perm}, Roots: roots}}})
+	a, err := rbac.New(memSource{as: []rbac.Assignment{{ID: "a1", Permissions: []authz.Permission{o8Perm}, Roots: roots}}}, rbac.WithAccountStatus(rbactest.ActiveAccounts{}))
 	if err != nil {
 		t.Fatal(err)
 	}

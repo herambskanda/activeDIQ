@@ -8,6 +8,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
@@ -40,7 +41,7 @@ func (f fakeTokens) Constraint(context.Context, tenant.ID, string, string) (auth
 
 func newAz(t *testing.T, src fakeSrc, opts ...Option) *Authorizer {
 	t.Helper()
-	a, err := New(src, opts...)
+	a, err := New(src, append(opts, WithAccountStatus(rbactest.ActiveAccounts{}))...)
 	if err != nil {
 		t.Fatal(err)
 	}

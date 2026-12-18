@@ -24,6 +24,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/keys"
 	"github.com/skenzeriq/activediq/internal/platform/keys/keystest"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
+	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/owners"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
@@ -119,7 +120,7 @@ func chainSetup(t *testing.T, s *storetest.Server) *chainEnv {
 
 	e.build = func(t *testing.T, as ...rbac.Assignment) http.Handler {
 		t.Helper()
-		az, err := rbac.New(memSrc{as})
+		az, err := rbac.New(memSrc{as}, rbac.WithAccountStatus(rbactest.ActiveAccounts{}))
 		if err != nil {
 			t.Fatal(err)
 		}

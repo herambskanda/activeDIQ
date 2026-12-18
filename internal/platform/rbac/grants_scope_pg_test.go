@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 )
@@ -24,7 +25,7 @@ func grantsWithDirectory(t *testing.T, s *storetest.Server, m authz.Membership) 
 	if m != nil {
 		opts = append(opts, WithMembership(m))
 	}
-	az, err := New(src, opts...)
+	az, err := New(src, append(opts, WithAccountStatus(rbactest.ActiveAccounts{}))...)
 	if err != nil {
 		t.Fatal(err)
 	}
