@@ -149,6 +149,7 @@ export const catalogue = defineCatalogue("reports", {
   copyFailed: "Could not copy. Select the text and copy it yourself.",
   retryNewRun: "Retry (new run)",
   stripData: "Data",
+  stripReading: "Reading the directory now",
   stripStale: "Stale: {detail}",
   stripScope: "Scope",
   stripRows: "Rows",

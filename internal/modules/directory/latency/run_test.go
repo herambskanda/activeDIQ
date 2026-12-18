@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
@@ -418,4 +419,64 @@ func (w *world) explain(scope authz.ReadScope, text string, ceil int) planFacts 
 		w.t.Fatalf("plan: %v", err)
 	}
 	return f
+}
+
+// vacuumState records how far autovacuum got on the search tables: the visibility map and its last runs.
+func (w *world) vacuumState() string {
+	w.t.Helper()
+	var sb strings.Builder
+	sb.WriteString("autovacuum state (relname relpages relallvisible last_autovacuum last_autoanalyze):")
+	if err := w.db.WithTenant(context.Background(), w.tid, func(ctx context.Context, tx store.Tx) error {
+		rs, err := tx.Query(ctx, `SELECT c.relname, c.relpages, c.relallvisible, COALESCE(s.last_autovacuum::text, 'never'), COALESCE(s.last_autoanalyze::text, 'never') FROM pg_class c JOIN pg_stat_user_tables s ON s.relid = c.oid WHERE c.relname = ANY($1) ORDER BY c.relname`,
+			[]string{"directory_objects", "inventory_search_keys", "inventory_search_trigrams"})
+		if err != nil {
+			return err
+		}
+		defer rs.Close()
+		for rs.Next() {
+			var name, vac, ana string
+			var pages, visible int
+			if err := rs.Scan(&name, &pages, &visible, &vac, &ana); err != nil {
+				return err
+			}
+			fmt.Fprintf(&sb, "\n  %s %d %d %s %s", name, pages, visible, vac, ana)
+		}
+		return rs.Err()
+	}); err != nil {
+		w.t.Fatal(err)
+	}
+	return sb.String()
+}
+
+// checkHeapFetches explains a sample of every class for both callers and fails when the posting read is not an
+// index-only scan or fetches more than maxFirstSyncHeapFetches heap rows. It also fails if no probe read a
+// posting at all, which would prove nothing.
+func (w *world) checkHeapFetches(t *testing.T, say func(string, ...any), ceil int, classes []class) {
+	t.Helper()
+	sc := w.scopes()
+	say("\nposting scan heap fetches (worst of the sample, bound %d):", maxFirstSyncHeapFetches)
+	read := false
+	for _, c := range classes {
+		for _, caller := range []string{"admin", "scoped"} {
+			var worst float64
+			for _, text := range c.texts[:min(len(c.texts), 8)] {
+				f := w.explain(sc[caller], text, ceil)
+				if f.postScan == "" {
+					continue
+				}
+				read = true
+				worst = max(worst, f.postHeapFetches)
+				if !strings.HasPrefix(f.postScan, "Index Only Scan") {
+					t.Errorf("first sync %s %s %q: posting read is %q, want an index-only scan", caller, c.name, text, f.postScan)
+				}
+				if f.postHeapFetches > maxFirstSyncHeapFetches {
+					t.Errorf("first sync %s %s %q: %.0f heap fetches, want at most %d", caller, c.name, text, f.postHeapFetches, maxFirstSyncHeapFetches)
+				}
+			}
+			say("  %-7s %-10s %.0f", caller, c.name, worst)
+		}
+	}
+	if !read {
+		t.Error("first sync: no probe read inventory_search_trigrams, so the heap-fetch bound checked nothing")
+	}
 }

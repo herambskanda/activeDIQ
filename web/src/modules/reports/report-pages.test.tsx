@@ -255,6 +255,38 @@ describe("a report opens and runs without a Generate step", () => {
     });
   });
 
+  it("does not say Not synced yet while the run is still reading", async () => {
+    respond = ({ method, url }) =>
+      method === "POST" && url.pathname.endsWith("/runs")
+        ? json(
+            202,
+            run({
+              state: "running",
+              freshness: {
+                state: "not_synced_yet",
+                label: "Not synced yet",
+                thresholdSeconds: 900,
+              },
+            }),
+          )
+        : method === "GET" && /\/runs\/[^/]+$/.test(url.pathname)
+          ? json(
+              200,
+              run({
+                state: "running",
+                freshness: {
+                  state: "not_synced_yet",
+                  label: "Not synced yet",
+                  thresholdSeconds: 900,
+                },
+              }),
+            )
+          : undefined;
+    await mount("/reports/usr-03?preset=recent", "report");
+    expect(text()).toContain("Reading the directory now");
+    expect(text()).not.toContain("Not synced yet");
+  });
+
   it("follows a running run until it ends", async () => {
     let polls = 0;
     respond = ({ method, url }) => {

@@ -24,7 +24,7 @@ None. The module owns no table (F1); it writes through `personal.Store` inside t
 | --- | --- | --- |
 | Action (EP-3) | `compliance.hold.set` | permission `compliance.hold.set`; StepUp; target store; undone only by the release Action |
 | Action (EP-3) | `compliance.hold.release` | permission `compliance.hold.release`; StepUp; human-only; the only product path that releases a hold |
-| Permission (EP-6) | `compliance.hold.set`, `compliance.hold.release` | |
+| Permission (EP-6) | `compliance.hold.set`, `compliance.hold.release` | control-plane (`authz.NeverCrosses`): personal to an account, never a group, token, automation policy or hybrid correlation; of the built-in roles only tenant-owner holds them (DM-34.I1) and may delegate them to a custom role |
 | AuditKind (EP-7) | `compliance.hold.set`, `compliance.hold.released` | |
 
 ## Dependencies

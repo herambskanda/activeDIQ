@@ -48,7 +48,7 @@ const listRow = (state: string, over: Record<string, unknown> = {}) => ({
 });
 
 type Answer = { status?: number; body: unknown };
-let answers: Record<string, Answer | (() => Answer)>;
+let answers: Record<string, Answer | (() => Answer | Promise<Answer>)>;
 let calls: { key: string; headers: Headers; body: string; cache: RequestCache }[];
 
 const client = createApiClient({
@@ -57,7 +57,7 @@ const client = createApiClient({
     const key = `${request.method} ${new URL(request.url).pathname.slice(API_BASE_URL.length)}`;
     calls.push({ key, headers: request.headers, body: await request.text(), cache: request.cache });
     const found = answers[key];
-    const a = typeof found === "function" ? found() : found;
+    const a = typeof found === "function" ? await found() : found;
     if (!a) throw new Error(`unexpected call ${key}`);
     const status = a.status ?? 200;
     return new Response(JSON.stringify(a.body), {
@@ -182,6 +182,76 @@ function type(selector: string, value: string) {
   });
 }
 const session = (...permissions: string[]) => ({ body: { permissions } });
+
+const skeleton = () => host.querySelector('[role="status"][aria-label]');
+/** An answer the test releases when it has looked at the screen. */
+function held() {
+  let release: (a: Answer) => void = () => {};
+  const answer = new Promise<Answer>((r) => (release = r));
+  return { answer: () => answer, release: (a: Answer) => release(a) };
+}
+
+describe("loading and server errors (M2a-F3 A10)", () => {
+  it("shows the list skeleton until the list answers", async () => {
+    const list = held();
+    answers["GET /auth/session"] = session("connections.manage");
+    answers["GET /connections/health"] = { body: { items: [] } };
+    answers["GET /connections"] = list.answer;
+    await show(<ConnectionsPage client={client} />);
+    expect(skeleton()?.getAttribute("aria-label")).toBe("Loading directories");
+    expect(text()).not.toContain("No directory is connected yet");
+    expect(document.querySelector("button")).toBeNull();
+    await act(async () => list.release(listed()));
+    await settle();
+    expect(skeleton()).toBeNull();
+    expect(text()).toContain("No directory is connected yet");
+  });
+
+  it("shows the detail skeleton until the connection answers", async () => {
+    const one = held();
+    answers["GET /auth/session"] = session();
+    answers[`GET /connections/${ID}`] = one.answer;
+    await show(<ConnectionDetail id={ID} client={client} />);
+    expect(skeleton()?.getAttribute("aria-label")).toBe("Loading the directory");
+    await act(async () => one.release({ body: connection() }));
+    await settle();
+    expect(skeleton()).toBeNull();
+    expect(text()).toContain("corp.lab.test");
+  });
+
+  it.each([500, 503])(
+    "names the problem title on a %i from the list, and Retry reads again",
+    async (status) => {
+      answers["GET /auth/session"] = session();
+      answers["GET /connections/health"] = { body: { items: [] } };
+      answers["GET /connections"] = problem(status, "The list could not be read");
+      await show(<ConnectionsPage client={client} />);
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+        "The list could not be read",
+      );
+      expect(skeleton()).toBeNull();
+      expect(text()).not.toContain("No directory is connected yet");
+      answers["GET /connections"] = listed([listRow("draft")]);
+      await press("Retry");
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      expect(host.querySelector("tbody")?.textContent).toContain("corp.lab.test");
+    },
+  );
+
+  it("names the problem title on a 500 from the detail, and Retry reads again", async () => {
+    answers["GET /auth/session"] = session();
+    answers[`GET /connections/${ID}`] = problem(500, "The directory could not be read");
+    await show(<ConnectionDetail id={ID} client={client} />);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "The directory could not be read",
+    );
+    expect(skeleton()).toBeNull();
+    answers[`GET /connections/${ID}`] = { body: connection() };
+    await press("Retry");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(text()).toContain("corp.lab.test");
+  });
+});
 
 describe("add sheet", () => {
   it("is offered only to a session that may manage connections", async () => {

@@ -59,7 +59,7 @@ func SetDesignation() (operation.Action, error) {
 		Descriptor: operation.Descriptor{
 			ID: SetDesignationActionID, Version: 1, Permission: DesignationPermission, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/Tier0Designation",
-			Target: operation.TargetStore, Reversibility: operation.Reversible, AuditKind: AuditDesignationChanged, StepUp: true,
+			Target: operation.TargetStore, TargetClass: TargetClassScope, Reversibility: operation.Reversible, AuditKind: AuditDesignationChanged, StepUp: true,
 			ControlPlane: true,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in DesignationInput) ([]operation.TypedStep[designationPayload], error) {

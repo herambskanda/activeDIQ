@@ -251,9 +251,10 @@ func builtIn(t *testing.T, name string) Role {
 // T-0453 acceptance 1 and 2: the role as resolved from the catalogue allows the reconfirm permission
 // for a tenant owner; every other built-in role is denied.
 func TestTenantOwnerRoleGrantsReconfirmAndOtherRolesDoNot(t *testing.T) {
-	tgt := authority.TargetRef{Connection: conn, GUID: obj, Class: "correlation", NC: "nc"}
-	f := authority.Facts{Exists: true, Ancestors: []string{ncHead}, AncestorsComplete: true}
-	roots := []Root{{Kind: EntraTenant, Connection: conn, GUID: conn}}
+	tgt := authority.TargetRef{GUID: obj, Class: "correlation"}
+	f := authority.Facts{Exists: true}
+	const tn = "33333333-3333-4333-8333-333333333333" // ctxT's tenant
+	roots := []Root{{Kind: TenantStore, Connection: tn, GUID: tn}}
 	for _, r := range BuiltInRoles() {
 		a := az(t, Assignment{ID: "a1", Permissions: r.Permissions, TenantOwner: r.Name == TenantOwnerRole, Roots: roots})
 		err := a.Authorize(ctxT(), human(acct), reconfirmPerm, tgt, f)

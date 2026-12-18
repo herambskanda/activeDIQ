@@ -66,7 +66,7 @@ func ConnectorTokenAction() (operation.Action, error) {
 	return operation.Define(operation.Typed[ConnectorTokenInput, ConnectorTokenInput, connectorTokenOutcome]{
 		Descriptor: operation.Descriptor{
 			ID: ConnectorTokenActionID, Version: 1, Permission: fleetsql.PermissionIssue, ScopeClass: authz.ScopeTenant,
-			Input: "#/components/schemas/ConnectorToken", Target: operation.TargetStore,
+			Input: "#/components/schemas/ConnectorToken", Target: operation.TargetStore, TargetClass: rbac.TargetClassTenant,
 			Reversibility: operation.Irreversible, AuditKind: AuditEnrollmentIssued, StepUp: true, ControlPlane: true,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in ConnectorTokenInput) ([]operation.TypedStep[ConnectorTokenInput], error) {

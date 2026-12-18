@@ -66,7 +66,7 @@ func Tier0OverrideAcknowledge(hook connection.ActivationHook) (operation.Action,
 	return operation.Define(operation.Typed[Tier0OverrideInput, overridePayload, Tier0OverrideOutcome]{
 		Descriptor: operation.Descriptor{
 			ID: Tier0OverrideActionID, Version: 1, Permission: Tier0OverridePermission, ScopeClass: authz.ScopePlatform,
-			Input: "#/components/schemas/Tier0OverrideAcknowledge", Target: operation.TargetStore,
+			Input: "#/components/schemas/Tier0OverrideAcknowledge", Target: operation.TargetStore, TargetClass: rbac.TargetClassTenant,
 			Reversibility: operation.Irreversible, // an acknowledgement is evidence: no undo (DM-25.I5)
 			AuditKind:     AuditTier0OverrideAcknowledged, StepUp: true, ControlPlane: true,
 			// ADR-0009 sections 6 and 7: also recorded on the platform chain in the same transaction, and

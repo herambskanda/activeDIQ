@@ -59,7 +59,7 @@ func MassDeleteAcknowledge() (operation.Action, error) {
 	return operation.Define(operation.Typed[MassDeleteAckInput, massDeletePayload, MassDeleteAckOutcome]{
 		Descriptor: operation.Descriptor{
 			ID: MassDeleteAckActionID, Version: 1, Permission: MassDeleteAckPermission, ScopeClass: authz.ScopeTenant,
-			Input: "#/components/schemas/MassDeleteAcknowledge", Target: operation.TargetStore,
+			Input: "#/components/schemas/MassDeleteAcknowledge", Target: operation.TargetStore, TargetClass: rbac.TargetClassTenant,
 			Reversibility: operation.Irreversible, // an acknowledgement is evidence: no undo; it is spent by the next reconcile
 			AuditKind:     AuditMassDeleteAcknowledged, StepUp: true, ControlPlane: true,
 		},
