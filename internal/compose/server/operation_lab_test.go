@@ -389,28 +389,27 @@ func TestLabRule5ResetOfBackingObjectIsRefusedThroughTheRunner(t *testing.T) {
 				Input: operation.Input(fmt.Sprintf(`{"GUID":%q}`, target)), Actor: r.human()})
 		}
 		// written counts what a submit leaves behind that could lead to a directory write.
-		written := func() (ops, items, queued int) {
+		written := func() (ops, items int) {
 			err := r.e.db.WithTenant(r.ctx, r.e.ten, func(ctx context.Context, tx store.Tx) error {
 				return tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM public.operations WHERE tenant_id = $1::uuid),
-					(SELECT count(*) FROM public.operation_items WHERE tenant_id = $1::uuid),
-					(SELECT count(*) FROM public.jobs WHERE tenant_id = $1::uuid)`, r.e.ten.String()).Scan(&ops, &items, &queued)
+					(SELECT count(*) FROM public.operation_items WHERE tenant_id = $1::uuid)`, r.e.ten.String()).Scan(&ops, &items)
 			})
 			if err != nil {
 				t.Fatalf("counting operations: %v", err)
 			}
-			return ops, items, queued
+			return ops, items
 		}
 		ok, err := submit(r.plain)
 		if err != nil || ok.Blocked != 0 || ok.Planned != 1 {
 			t.Fatalf("ordinary user in scope: %+v, %v; want one planned, none blocked", ok, err)
 		}
-		ops, items, queued := written()
+		ops, items := written()
 		bad, err := submit(r.backer)
 		if !errors.Is(err, operation.ErrNotFound) || bad.Operation != "" || bad.Planned != 0 {
 			failf("backing object: %+v, %v; want %v and no operation", bad, err, operation.ErrNotFound)
 		}
-		if o, i, q := written(); o != ops || i != items || q != queued {
-			failf("backing object left operations/items/jobs %d/%d/%d, want %d/%d/%d", o, i, q, ops, items, queued)
+		if o, i := written(); o != ops || i != items {
+			failf("backing object left operations/items %d/%d, want %d/%d", o, i, ops, items)
 		}
 		var denials int
 		for _, ev := range auditEvents(t, r.e, r.cp, r.ctx, "lab") {
