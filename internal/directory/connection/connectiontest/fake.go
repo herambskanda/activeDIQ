@@ -142,3 +142,25 @@ func (f *HybridLinks) HasHybridLink(_ context.Context, tid tenant.ID, adConn con
 	}
 	return false, nil
 }
+
+// EntraHasHybridLink implements connection.HybridLinks.
+func (f *HybridLinks) EntraHasHybridLink(_ context.Context, tid tenant.ID, entraConn connection.ID) (bool, error) {
+	if f.Err != nil {
+		return false, f.Err
+	}
+	if tid.IsZero() {
+		return false, connection.ErrNoTenant
+	}
+	entraConn, err := connection.ParseID(string(entraConn))
+	if err != nil {
+		return false, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, l := range f.links[tid] {
+		if l.EntraConnectionID == entraConn && l.State != connection.LinkRemoved {
+			return true, nil
+		}
+	}
+	return false, nil
+}
