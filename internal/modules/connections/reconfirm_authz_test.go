@@ -11,6 +11,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
+	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
@@ -43,7 +44,7 @@ func Test_reconfirm_authorised_for_the_tenant_owner(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := newRCEnv(t, s)
 		l := e.held(t, rcAD, rcEntra)
-		az, err := rbac.New(ownerOnly{})
+		az, err := rbac.New(ownerOnly{}, rbac.WithAccountStatus(rbactest.ActiveAccounts{}))
 		if err != nil {
 			t.Fatal(err)
 		}
