@@ -44,10 +44,12 @@ var (
 
 // CheckProvenance runs PV on the repository at root.
 func CheckProvenance(root string) ([]Violation, error) {
-	// PV judges the real repository. A root with no composition root is a proof fixture for another
-	// check; the real repository always has internal/compose/server, so nothing real is skipped.
-	if st, err := os.Stat(filepath.Join(root, "internal", "compose", "server")); err != nil || !st.IsDir() {
-		return nil, nil
+	// PV judges the real repository. A root with no composition root or no directory layer is a proof
+	// fixture for another check; the real repository always has both, so nothing real is skipped.
+	for _, dir := range []string{"internal/compose/server", "internal/directory"} {
+		if st, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir))); err != nil || !st.IsDir() {
+			return nil, nil
+		}
 	}
 	var out []Violation
 	wired := false
