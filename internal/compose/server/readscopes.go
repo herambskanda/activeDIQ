@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/module"
@@ -39,6 +40,23 @@ func (accountOwnerStatus) Active(ctx context.Context, tx store.Tx, t tenant.ID, 
 	}
 	return active, nil
 }
+
+// accountState serves rbac.AccountStatus: accountOwnerStatus in its own short transaction, on a context
+// detached from the caller's, because Authorize is called from inside the runner's tenant transaction.
+type accountState struct{ db *store.DB }
+
+// Active implements rbac.AccountStatus.
+func (s accountState) Active(_ context.Context, t tenant.ID, account string) (active bool, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), accountStateTimeout)
+	defer cancel()
+	err = s.db.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) (err error) {
+		active, err = accountOwnerStatus{}.Active(ctx, tx, t, account)
+		return err
+	})
+	return active, err
+}
+
+const accountStateTimeout = 5 * time.Second
 
 // accountMail serves delivery.Accounts from the authn account store, in the caller's tenant transaction (RLS
 // scopes the read). Only an active account with an address has one: a message is never sent to a disabled

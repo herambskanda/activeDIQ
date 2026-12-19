@@ -53,7 +53,7 @@ func SetCredentials(keys settings.DEKSource) (operation.Action, error) {
 		Descriptor: operation.Descriptor{
 			ID: SetCredentialsActionID, Version: 1, Permission: PermUpdateSettings, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/NotifyRelayCredentials",
-			Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: AuditCredentialsSet,
+			Target: operation.TargetStore, TargetClass: TargetClassSettings, Reversibility: operation.Irreversible, AuditKind: AuditCredentialsSet,
 			StepUp: true, SecretInput: true, ControlPlane: true,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in CredentialsInput) ([]operation.TypedStep[credentialsPayload], error) {

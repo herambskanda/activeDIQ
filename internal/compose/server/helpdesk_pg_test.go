@@ -32,6 +32,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/notify/mail"
 	"github.com/skenzeriq/activediq/internal/platform/notify/mailtest"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
+	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/owners"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
@@ -150,7 +151,7 @@ SELECT $1::uuid, $2::uuid, $3::uuid, 'edited', 'user', ARRAY['mail'], $4::timest
 			if err != nil {
 				t.Fatal(err)
 			}
-			az, err := rbac.New(memSrc{as}, rbac.WithBackingGuard(backing, roots))
+			az, err := rbac.New(memSrc{as}, rbac.WithBackingGuard(backing, roots), rbac.WithAccountStatus(rbactest.ActiveAccounts{}))
 			if err != nil {
 				t.Fatal(err)
 			}

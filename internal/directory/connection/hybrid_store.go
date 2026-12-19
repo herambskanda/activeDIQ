@@ -280,3 +280,16 @@ func (r *Registry) HasHybridLink(ctx context.Context, tid tenant.ID, adConn ID) 
 	}
 	return ok, nil
 }
+
+// EntraHasHybridLink implements HybridLinks.
+func (r *Registry) EntraHasHybridLink(ctx context.Context, tid tenant.ID, entraConn ID) (bool, error) {
+	var ls []HybridLink
+	err := r.with(ctx, tid, func(ctx context.Context, tx store.Tx) (e error) {
+		ls, e = r.s.ListHybridLinksForEntra(ctx, tx, entraConn)
+		return
+	})
+	if err != nil {
+		return false, err
+	}
+	return len(ls) > 0, nil
+}

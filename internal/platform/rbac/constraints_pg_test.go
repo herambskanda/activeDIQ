@@ -8,6 +8,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 )
@@ -27,7 +28,7 @@ func TestAssignmentConstraints(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		az, err := New(src)
+		az, err := New(src, WithAccountStatus(rbactest.ActiveAccounts{}))
 		if err != nil {
 			t.Fatal(err)
 		}

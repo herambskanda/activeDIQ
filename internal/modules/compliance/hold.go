@@ -18,7 +18,8 @@ import (
 type operationAction = operation.Action
 
 // Action IDs, permissions and audit kinds. Each permission is dedicated to compliance: no built-in role
-// holds one (deny by default), so a tenant grants it deliberately, never through a help-desk role.
+// other than tenant-owner holds one (DM-34.I1), and never a help-desk role. An owner may delegate them to
+// a custom role; they are control-plane (authz.NeverCrosses), so personal to an account.
 const (
 	SetHoldActionID     operation.ActionID = "compliance.hold.set"
 	ReleaseHoldActionID operation.ActionID = "compliance.hold.release"
@@ -71,7 +72,7 @@ func hold(set bool) (operation.Action, error) {
 		Descriptor: operation.Descriptor{
 			ID: id, Version: 1, Permission: perm, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/LegalHold",
-			Target: operation.TargetStore, Reversibility: rev, AuditKind: kind, StepUp: true,
+			Target: operation.TargetStore, TargetClass: TargetClassHold, Reversibility: rev, AuditKind: kind, StepUp: true, ControlPlane: true,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in HoldInput) ([]operation.TypedStep[holdPayload], error) {
 			var tid string

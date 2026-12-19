@@ -136,15 +136,20 @@ function CopyRequest({ text }: { readonly text: string }) {
 
 function RunStrip({ run }: { readonly run: Run }) {
   const tone = freshnessTone(run);
+  // While the run is still reading, the server has no freshness yet and says "Not synced yet", which is wrong:
+  // the data is being read right now. Say so until the run ends.
+  const reading = run.state === "queued" || run.state === "running";
   return (
     <dl className="rp-strip">
       <div>
         <dt>{t("stripData")}</dt>
         <dd>
-          <Chip tone={tone}>
-            {staleChipDetail(run) !== ""
-              ? t("stripStale", { detail: staleChipDetail(run) })
-              : run.freshness.label}
+          <Chip tone={reading ? "muted" : tone}>
+            {reading
+              ? t("stripReading")
+              : staleChipDetail(run) !== ""
+                ? t("stripStale", { detail: staleChipDetail(run) })
+                : run.freshness.label}
           </Chip>
         </dd>
       </div>

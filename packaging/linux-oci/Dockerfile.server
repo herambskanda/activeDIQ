@@ -15,6 +15,9 @@ COPY --chown=0:0 --chmod=0555 server /activediq-server
 COPY --chown=0:0 --chmod=0555 migration-parser /activediq-migration-parser
 COPY --chown=10001:10001 --chmod=0700 tls/ /var/lib/activediq/tls/
 COPY --chown=10001:10001 --chmod=0700 blobs/ /var/lib/activediq/blobs/
+# --chmod also sets the mode of the directories a COPY creates, and a 0644 directory cannot be opened by the
+# service user. So the directories are made first, 0755, from the empty blobs/ directory of the build context.
+COPY --chown=0:0 --chmod=0755 blobs/ /etc/ssl/certs/
 COPY --chown=0:0 --chmod=0644 cacert.pem /etc/ssl/certs/ca-certificates.crt
 USER 10001:10001
 ENTRYPOINT ["/activediq-server"]

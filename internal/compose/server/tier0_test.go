@@ -30,6 +30,9 @@ func (*t0Conns) Confirmed(context.Context, tenant.ID, connection.ID, connection.
 func (*t0Conns) HasHybridLink(context.Context, tenant.ID, connection.ID) (bool, error) {
 	return false, nil
 }
+func (*t0Conns) EntraHasHybridLink(context.Context, tenant.ID, connection.ID) (bool, error) {
+	return false, nil
+}
 func (*t0Conns) Tier0OverrideInForce(context.Context, tenant.ID, connection.ID) (*connection.Tier0Override, error) {
 	return nil, nil
 }
