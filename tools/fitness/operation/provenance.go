@@ -44,10 +44,11 @@ var (
 
 // CheckProvenance runs PV on the repository at root.
 func CheckProvenance(root string) ([]Violation, error) {
-	// PV judges the real repository. A root with no composition root or no directory layer is a proof
-	// fixture for another check; the real repository always has both, so nothing real is skipped.
-	for _, dir := range []string{"internal/compose/server", "internal/directory"} {
-		if st, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir))); err != nil || !st.IsDir() {
+	// PV judges the real repository. A root without the write-kind files is a proof fixture for another
+	// check. The real repository always has them: removing either breaks every importer's build, so
+	// this cannot be used to switch the check off.
+	for _, file := range provKindFiles {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(file))); err != nil {
 			return nil, nil
 		}
 	}
