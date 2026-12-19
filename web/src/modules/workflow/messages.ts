@@ -25,7 +25,8 @@ export const catalogue = defineCatalogue("workflow", {
   alertsLoading: "Loading alert settings",
   alertsError: "The alert settings could not be loaded",
   alertsOn: "Alert the people involved",
-  alertsOnHint: "A failed or partly failed change raises one alert per person in the Requests list.",
+  alertsOnHint:
+    "A failed or partly failed change raises one alert per person in the Requests list.",
   alertsAdmins: "Alert workflow administrators",
   alertsAdminsHint: "Administrators who are not party to the request are told too.",
   alertsEmail: "Send alerts by email",

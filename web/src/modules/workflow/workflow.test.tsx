@@ -960,7 +960,11 @@ describe("Needs you card", () => {
 describe("module registration", () => {
   it("registers the routes, a nav entry with a badge hook and a palette entry", () => {
     const c = collectContributions([workflowModule]);
-    expect(c.routes.map((r) => r.path)).toEqual(["/requests", "/requests/*", "/automation/workflows"]);
+    expect(c.routes.map((r) => r.path)).toEqual([
+      "/requests",
+      "/requests/*",
+      "/automation/workflows",
+    ]);
     expect(c.nav[0]).toMatchObject({ id: "workflow.requests", route: "/requests" });
     expect(typeof c.nav[0]?.badge).toBe("function");
     expect(c.palette[0]?.route).toBe("/requests");
@@ -995,7 +999,11 @@ describe("failed-change alert settings", () => {
         alertsEnabled: true,
         notifyAdmins: false,
         emailEnabled: true,
-        lastChange: { at: "2026-12-14T09:30:00Z", actorAccountId: "a", actorDisplayName: "Priya Raman" },
+        lastChange: {
+          at: "2026-12-14T09:30:00Z",
+          actorAccountId: "a",
+          actorDisplayName: "Priya Raman",
+        },
       })),
     });
     await show(<AlertSettingsPage />, api, "/automation/workflows");
