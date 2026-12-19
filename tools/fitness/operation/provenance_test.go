@@ -39,3 +39,11 @@ func TestCheckProvenance(t *testing.T) {
 		}
 	}
 }
+
+// A root with no composition root is a proof fixture for another check: PV has nothing to judge there.
+func TestCheckProvenanceSkipsFixtureRoot(t *testing.T) {
+	got, err := CheckProvenance(t.TempDir())
+	if err != nil || len(got) != 0 {
+		t.Fatalf("fixture root: %v %v", got, err)
+	}
+}

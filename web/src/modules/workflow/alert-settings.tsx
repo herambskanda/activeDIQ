@@ -6,7 +6,7 @@ import { useWorkflowApi } from "./api-context";
 import { FailurePanel } from "./failure-panel";
 import { t } from "./messages";
 import { asWorkflowError, useAsync } from "./use-async";
-import { type AlertSettings, type AlertSettingsChange, WorkflowError } from "./types";
+import type { AlertSettings, AlertSettingsChange, WorkflowError } from "./types";
 
 type Flag = keyof AlertSettingsChange;
 
