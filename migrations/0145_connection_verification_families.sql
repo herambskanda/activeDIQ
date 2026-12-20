@@ -1,4 +1,4 @@
--- 0132_connection_verification_families: M2b-F11 S3. Owner: internal/directory/connection.
+-- 0145_connection_verification_families: M2b-F11 S3. Owner: internal/directory/connection.
 --
 -- What a verification run was asked and what it judged, so a write family reads `verified` only on
 -- evidence and never on the absence of a missing finding:
