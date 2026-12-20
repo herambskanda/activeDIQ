@@ -2877,7 +2877,7 @@ type WorkflowAlertSettingsChange struct {
 	ActorAccountID   apitypes.UUID      `json:"actorAccountId"`
 	ActorDisplayName string             `json:"actorDisplayName"`
 	At               apitypes.Timestamp `json:"at"`
-	// Reduced: True when that change told fewer people (a switch turned off). The console shows the 14-day banner only for a reduction and only until a later change widens the settings again. Ids and names only, never a recipient address.
+	// True when that change told fewer people (a switch turned off). The console shows the 14-day banner only for a reduction and only until a later change widens the settings again. Ids and names only, never a recipient address.
 	Reduced bool `json:"reduced"`
 
 	p apitypes.Presence
