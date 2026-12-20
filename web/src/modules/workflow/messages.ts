@@ -33,6 +33,8 @@ export const catalogue = defineCatalogue("workflow", {
   alertsEmailHint: "Takes effect only when mail is configured.",
   alertsLast: "Last changed by {by} on {at}.",
   alertsNever: "These settings have not been changed.",
+  alertsReducedTitle: "Failed-change alerts were turned down",
+  alertsReducedBody: "{by} told fewer people about failed changes on {at}. Shown for 14 days.",
   alertsSave: "Save alert settings",
   alertsSaved: "Alert settings saved.",
   alertsReduceHint:

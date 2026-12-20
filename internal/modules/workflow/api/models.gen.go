@@ -2877,6 +2877,8 @@ type WorkflowAlertSettingsChange struct {
 	ActorAccountID   apitypes.UUID      `json:"actorAccountId"`
 	ActorDisplayName string             `json:"actorDisplayName"`
 	At               apitypes.Timestamp `json:"at"`
+	// Reduced: True when that change told fewer people (a switch turned off). The console shows the 14-day banner only for a reduction and only until a later change widens the settings again. Ids and names only, never a recipient address.
+	Reduced bool `json:"reduced"`
 
 	p apitypes.Presence
 }
@@ -2934,6 +2936,18 @@ func (v *WorkflowAlertSettingsChange) UnmarshalJSONFrom(d *jsontext.Decoder) err
 			if err := json.UnmarshalDecode(d, &v.At); err != nil {
 				return err
 			}
+		case "reduced":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Reduced); err != nil {
+				return err
+			}
 		default:
 			return apitypes.UnknownMember(d)
 		}
@@ -2971,6 +2985,15 @@ func (v *WorkflowAlertSettingsChange) Validate(at jsontext.Pointer, errs *apityp
 		}
 		if v.p.IsNull(2) {
 			errs.NullNotAllowed(at, "at")
+		}
+	}
+	// reduced
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "reduced")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "reduced")
 		}
 	}
 }
