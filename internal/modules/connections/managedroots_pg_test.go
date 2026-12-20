@@ -71,7 +71,7 @@ func (g *routesGate) Route(context.Context, operation.PlanSummary) (operation.Ro
 
 type routesProvenance struct{}
 
-func (routesProvenance) Tied(context.Context, authority.PrincipalID, authority.PrincipalID, time.Time) (bool, error) {
+func (routesProvenance) Tied(context.Context, tenant.ID, authority.Principal, authority.Principal, time.Time) (bool, error) {
 	return false, nil
 }
 
