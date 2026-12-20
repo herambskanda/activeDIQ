@@ -15,6 +15,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/modules/migration"
 	"github.com/skenzeriq/activediq/internal/modules/notify"
 	"github.com/skenzeriq/activediq/internal/modules/reports"
+	"github.com/skenzeriq/activediq/internal/modules/workflow"
 	"github.com/skenzeriq/activediq/internal/platform"
 	"github.com/skenzeriq/activediq/internal/platform/module"
 )
@@ -34,5 +35,6 @@ func generatedModules(deps platform.Deps, dir directory.Services) []module.Entry
 		{ID: migration.ModuleID, Module: migration.New(deps, dir)},
 		{ID: notify.ModuleID, Module: notify.New(deps, dir)},
 		{ID: reports.ModuleID, Module: reports.New(deps, dir)},
+		{ID: workflow.ModuleID, Module: workflow.New(deps, dir)},
 	}
 }

@@ -233,6 +233,16 @@ func (r *Runner) execute(ctx context.Context, t tenant.ID, tx txFunc, c *claimed
 	r.renewLoop(wctx, cancel, t, tx, c)
 	tries := 1
 	for {
+		err := tx(ctx, func(ctx context.Context, q store.Tx) error { return r.checkStanding(ctx, q, t, claimOf(c.op)) })
+		if ctx.Err() != nil {
+			return ctx.Err() // shutting down: nothing is written and the claim lapses
+		}
+		if errors.Is(err, ErrStandingUnavailable) || (err != nil && !errors.Is(err, ErrApprovalLapsed)) {
+			return err // the lookup failed: the claim lapses and the step is tried again
+		}
+		if err != nil {
+			return r.record(ctx, t, tx, c, recordSpec{failed: ReasonApprovalLapsed, outcome: audit.Denied})
+		}
 		stp, revoke, err := r.mintFor(c, c.attempt, sec)
 		if err != nil {
 			return r.record(ctx, t, tx, c, recordSpec{failed: "mint_failed"})
@@ -727,6 +737,49 @@ func (r *Runner) cancelPlanned(ctx context.Context, q store.Tx, t tenant.ID, opI
 	return setStepNotRun(ctx, q, t, opID, -1)
 }
 
+// CancelHeldTx cancels, inside the caller's tenant transaction, an operation still held awaiting
+// approval. The state is read under the row lock, so one released meanwhile is refused with ErrConflict
+// and left running. An operation already cancelled is left as it is. Only the requester may cancel.
+func (r *Runner) CancelHeldTx(ctx context.Context, tx store.Tx, t tenant.ID, actor authority.Chain, opID string) error {
+	op, err := loadOp(ctx, tx, t, opID, true)
+	if err != nil {
+		return err
+	}
+	if op.Chain.Requester.ID != actor.Requester.ID {
+		return fmt.Errorf("%w: only the requester cancels an operation", ErrDenied)
+	}
+	switch op.State {
+	case OpCancelled:
+		return nil
+	case OpAwaitingApproval:
+		return r.cancelUnrun(ctx, tx, t, op, cancelRequested(op, actor))
+	}
+	return fmt.Errorf("%w: operation is %s", ErrConflict, op.State)
+}
+
+func cancelRequested(op opRecord, actor authority.Chain) audit.Event {
+	return audit.Event{ID: "op-" + op.ID + "-cancel-requested", Kind: KindOperationCancelled, Actor: actor,
+		Key: step.Key{Operation: step.OperationID(op.ID)}, Outcome: audit.Success, Reason: "cancel_requested", PlanHash: op.PlanHash}
+}
+
+// cancelUnrun moves an operation that has not started to cancelled and records ev for it.
+func (r *Runner) cancelUnrun(ctx context.Context, q store.Tx, t tenant.ID, op opRecord, ev audit.Event) error {
+	if err := r.cancelPlanned(ctx, q, t, op.ID); err != nil {
+		return err
+	}
+	if err := setOperationState(ctx, q, t, op.ID, op.State, OpCancelled); err != nil {
+		return err
+	}
+	if err := deleteOperationSecrets(ctx, q, t, op.ID); err != nil {
+		return err
+	}
+	if err := clearPlanningDeadline(ctx, q, t, op.ID); err != nil {
+		return err
+	}
+	ev.Reason = "cancelled"
+	return r.emit(ctx, q, ev)
+}
+
 // Cancel cancels an operation. Before it runs it goes straight to cancelled; while it runs it goes to
 // cancelling, in-flight steps finish and are recorded, nothing new is claimed, and the last recording
 // transaction completes the cancel. Only the requester may cancel.
@@ -740,8 +793,7 @@ func (r *Runner) Cancel(ctx context.Context, t tenant.ID, actor authority.Chain,
 		if op.Chain.Requester.ID != actor.Requester.ID {
 			return fmt.Errorf("%w: only the requester cancels an operation", ErrDenied)
 		}
-		ev := audit.Event{ID: "op-" + opID + "-cancel-requested", Kind: KindOperationCancelled, Actor: actor,
-			Key: step.Key{Operation: step.OperationID(opID)}, Outcome: audit.Success, Reason: "cancel_requested", PlanHash: op.PlanHash}
+		ev := cancelRequested(op, actor)
 		switch op.State {
 		case OpRunning:
 			if err := setOperationState(ctx, q, t, opID, OpRunning, OpCancelling); err != nil {
@@ -759,21 +811,8 @@ func (r *Runner) Cancel(ctx context.Context, t tenant.ID, actor authority.Chain,
 			}
 			return nil
 		case OpDraft, OpPlanning, OpPlanned, OpAwaitingApproval, OpApproved, OpQueued:
-			if err := r.cancelPlanned(ctx, q, t, opID); err != nil {
-				return err
-			}
-			if err := setOperationState(ctx, q, t, opID, op.State, OpCancelled); err != nil {
-				return err
-			}
-			if err := deleteOperationSecrets(ctx, q, t, opID); err != nil {
-				return err
-			}
-			if err := clearPlanningDeadline(ctx, q, t, opID); err != nil {
-				return err
-			}
-			ev.Reason = "cancelled"
 			final = OpCancelled
-			return r.emit(ctx, q, ev)
+			return r.cancelUnrun(ctx, q, t, op, ev)
 		}
 		return fmt.Errorf("%w: operation is %s", ErrConflict, op.State)
 	})

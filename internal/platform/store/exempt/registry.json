@@ -388,6 +388,15 @@
   "platformJobs": [],
   "probeValues": [
     {
+      "column": "public.workflow_requests.previous_request_id",
+      "null": true,
+      "reason": "CHECK: workflow_requests_previous_not_self forbids a Request pointing at itself, and the foreign key is self-referencing, so the filler would point the probe row at its own id; a first submission has no previous Request (migration 0143)."
+    },
+    {"column": "public.workflow_requests.state", "value": "submitted", "reason": "CHECK: state is one of the Request states; the probe row is a submitted Request with no outcome or end reason."},
+    {"column": "public.workflow_approval_decisions.decision", "value": "approve", "reason": "CHECK: decision is approve, reject, reassign or pass; the probe row is an approval."},
+    {"column": "public.workflow_definitions.state", "value": "draft", "reason": "CHECK: state is draft, published or archived, and only a draft has no publish or archive time; the probe row is a draft."},
+    {"column": "public.workflow_definitions.version", "value": "0", "reason": "CHECK: a draft is version 0; the probe row is a draft."},
+    {
       "column": "public.sync_settings.incremental_interval_seconds",
       "value": "300",
       "reason": "CHECK: the cadence is 60 to 3600 seconds; the probe row carries the 5 minute default."
@@ -1383,6 +1392,8 @@
       "column": "public.inventory_operation_effects.attributes",
       "value": "{description}",
       "reason": "CHECK: attributes is a non-empty array of attribute names; the probe row carries one."
-    }
+    },
+    {"column": "public.workflow_failure_alerts.class", "value": "run_failed", "reason": "CHECK: class is a closed set; the probe row is a failed run."},
+    {"column": "public.workflow_request_outcomes.phase", "value": "started", "reason": "CHECK: phase is started or terminal; the probe row is a start."}
   ]
 }

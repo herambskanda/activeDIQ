@@ -3,7 +3,9 @@ package rbac
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -249,6 +251,18 @@ SELECT $1::uuid, id, 'automation', $3::uuid, 'test' FROM public.authz_roles WHER
 			})
 		}
 		_ = root
+		// Exact-name entry and a family the 0037 array lacked.
+		for i, p := range []authz.Permission{WorkflowDefine, "audit.read"} {
+			name := []string{"workflow-definer", "trail-reader"}[i]
+			if err := e.do(t, func(ctx context.Context, tx store.Tx) error {
+				return g.CreateRole(ctx, tx, owner, gid(7+i), name, Tier1, []authz.Permission{p})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := ins(name, "group", ""); store.SQLState(err) != "AD403" {
+				t.Errorf("%s to group: want AD403, got %v", name, err)
+			}
+		}
 		for _, c := range []struct{ role, kind, extra string }{
 			{TenantOwnerRole, "group", "group_connection_id, group_guid"},
 			{TenantOwnerRole, "automation", "automation_policy_id"},
@@ -279,18 +293,70 @@ SELECT $1::uuid, id, 9, false, 'tenant', $2::uuid, $2::uuid FROM public.authz_as
 	})
 }
 
-// The SQL trigger's prefixes and authz.NeverCrosses are one list.
-func TestGuardPrefixesMatchNeverCrosses(t *testing.T) {
-	for _, p := range []string{"rbac.x", "authz.x", "delegation.x", "scope.x", "connections.x", "tenant.x", "inventory.tier0_x"} {
-		if !authz.NeverCrosses(authz.Permission(p)) {
-			t.Errorf("%s: trigger prefix not in NeverCrosses", p)
+// Every authz.NeverCrossPrefixes entry is refused by the database guard, on both of its triggers: the
+// role cannot be assigned to a group or automation subject, and the permission cannot be added to a role
+// such a subject holds. An ordinary permission is accepted (DM-36.I4). compliance. is added by hand: the
+// database refuses it, authz.NeverCrosses does not list it yet (control_plane_prefixes_db_parity).
+func TestControlPlaneGuardRefusesEveryPrefixInDatabase(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e, _, _ := grantsSetup(t, s)
+		role := func(name string) (id string) {
+			if err := e.do(t, func(ctx context.Context, tx store.Tx) error {
+				return tx.QueryRow(ctx, `INSERT INTO public.authz_roles (tenant_id, role_name, tier) VALUES ($1::uuid, $2, 1) RETURNING id::text`, e.a.String(), name).Scan(&id)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return id
 		}
-	}
-	for _, p := range []string{"objects.user.delete", "inventory.user.read", "reports.run"} {
-		if authz.NeverCrosses(authz.Permission(p)) {
-			t.Errorf("%s: NeverCrosses but not guarded by the trigger", p)
+		add := func(role, perm string) error {
+			return e.do(t, func(ctx context.Context, tx store.Tx) error {
+				_, err := tx.Exec(ctx, `INSERT INTO public.authz_role_permissions (tenant_id, role_id, permission) VALUES ($1::uuid, $2::uuid, $3)`, e.a.String(), role, perm)
+				return err
+			})
 		}
-	}
+		toGroup := func(role string) error {
+			return e.do(t, func(ctx context.Context, tx store.Tx) error {
+				_, err := tx.Exec(ctx, `INSERT INTO public.authz_assignments (tenant_id, role_id, subject_kind, group_connection_id, group_guid, granted_by)
+VALUES ($1::uuid, $2::uuid, 'group', $3::uuid, $4::uuid, 'test')`, e.a.String(), role, conn, gGroup)
+				return err
+			})
+		}
+		toAutomation := func(role string) error {
+			return e.do(t, func(ctx context.Context, tx store.Tx) error {
+				_, err := tx.Exec(ctx, `INSERT INTO public.authz_assignments (tenant_id, role_id, subject_kind, automation_policy_id, granted_by)
+VALUES ($1::uuid, $2::uuid, 'automation', $3::uuid, 'test')`, e.a.String(), role, gPolicy)
+				return err
+			})
+		}
+		held := role("held-by-group")
+		if err := add(held, "directory.read"); err != nil {
+			t.Fatal(err)
+		}
+		if err := toGroup(held); err != nil {
+			t.Fatalf("ordinary role to a group: %v", err)
+		}
+		for i, p := range append(authz.NeverCrossPrefixes(), "compliance.") {
+			perm := p
+			if strings.HasSuffix(p, ".") || strings.HasSuffix(p, "_") {
+				perm = p + "x"
+			}
+			t.Run(perm, func(t *testing.T) {
+				r := role(fmt.Sprintf("cp-%d", i))
+				if err := add(r, perm); err != nil {
+					t.Fatal(err)
+				}
+				if err := toGroup(r); store.SQLState(err) != "AD403" {
+					t.Errorf("assign to group: want AD403, got %v", err)
+				}
+				if err := toAutomation(r); store.SQLState(err) != "AD403" {
+					t.Errorf("assign to automation: want AD403, got %v", err)
+				}
+				if err := add(held, perm); store.SQLState(err) != "AD403" {
+					t.Errorf("add to a group-held role: want AD403, got %v", err)
+				}
+			})
+		}
+	})
 }
 
 // T-0250 (TM-D1): a role listing a platform-scope-only permission can be neither created, edited to

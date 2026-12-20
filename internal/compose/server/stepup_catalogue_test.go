@@ -22,6 +22,8 @@ import (
 // audit export and retention, break-glass use, authority
 // factor approval) are not listed, and each of those tickets adds its row and sets Descriptor.StepUp (or StepUpWhen when the row applies only to some inputs).
 var stepUpTable = map[operation.ActionID]string{
+	// Publishing decides who may approve later changes; the handler and the runner refuse a stale session.
+	"workflow.definition.publish":            "Publishing an approval workflow definition (spec e2-8 FR-07)",
 	"connections.tier0_override.acknowledge": "The Tier-0 override acknowledgement (TM-D1)",
 	// createConnection binds a directory credential; activate is a route, held by the connections.manage step-up row.
 	"connections.connection.create": "Directory credential and connection changes: creating a connection",
@@ -57,6 +59,13 @@ var stepUpTable = map[operation.ActionID]string{
 	// Host-agent policy (T-0599, ADR-0007): the policy every DC agent enforces and the key that signs it.
 	"agentfleet.policy.edit":   "Editing the addc password and event policy every DC agent enforces",
 	"agentfleet.keyset.rotate": "Rotating the agent policy signing key (suspected exposure)",
+}
+
+// inOperationStepUp maps a StepUp Action to the one HTTP operation that enforces step-up itself, so it
+// has no stepUp row in policy.yaml.
+var inOperationStepUp = map[operation.ActionID]string{
+	// handler/runner refuse and audit; TestPublishDraft
+	"workflow.definition.publish": "publishWorkflowDefinition",
 }
 
 func catalogue(t *testing.T) []operation.Descriptor {
@@ -249,8 +258,8 @@ func Test_every_action_plan_refuses_unknown_input_member(t *testing.T) {
 // of the contract document but has no stepUp row. The routed set comes from the document itself, never
 // from a hand-kept list: a route may declare any built-in role permission. An Action whose permission no
 // operation declares yet cannot have a row (fitness-api A13 fails a row naming nothing); its row enters
-// with its route.
-func stepUpPolicyGaps(cat []operation.Descriptor, rows []string, doc apihost.Document) []string {
+// with its route. The Actions of inOperation are skipped by ID.
+func stepUpPolicyGaps(cat []operation.Descriptor, rows []string, doc apihost.Document, inOperation map[operation.ActionID]string) []string {
 	var routed []string
 	for _, op := range doc.Operations() {
 		routed = append(routed, op.Permission)
@@ -258,6 +267,9 @@ func stepUpPolicyGaps(cat []operation.Descriptor, rows []string, doc apihost.Doc
 	var bad []string
 	for _, d := range cat {
 		p := string(d.Permission)
+		if _, ok := inOperation[d.ID]; ok {
+			continue
+		}
 		if d.StepUp && slices.Contains(routed, p) && !slices.Contains(rows, p) {
 			bad = append(bad, string(d.ID))
 		}
@@ -277,7 +289,20 @@ func Test_step_up_permissions_all_in_policy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bad := stepUpPolicyGaps(catalogue(t), pol.StepUp, doc); len(bad) > 0 {
+	cat := catalogue(t)
+	for id, operationID := range inOperationStepUp {
+		i := slices.IndexFunc(cat, func(d operation.Descriptor) bool { return d.ID == id })
+		if i < 0 || !cat[i].StepUp {
+			t.Errorf("inOperationStepUp: %s is not a StepUp Action", id)
+			continue
+		}
+		if !slices.ContainsFunc(doc.Operations(), func(op apihost.Operation) bool {
+			return op.ID == operationID && op.Permission == string(cat[i].Permission)
+		}) {
+			t.Errorf("inOperationStepUp: operation %s does not carry the permission %s of %s", operationID, cat[i].Permission, id)
+		}
+	}
+	if bad := stepUpPolicyGaps(cat, pol.StepUp, doc, inOperationStepUp); len(bad) > 0 {
 		t.Errorf("StepUp Actions with a routed permission and no stepUp row in api/openapi/policy.yaml: %v", bad)
 	}
 }
@@ -304,8 +329,13 @@ func Test_step_up_policy_gap_check_bites(t *testing.T) {
 		{ID: "d.plain", Permission: "d.do"},
 		{ID: "t0.routed", Permission: "inventory.tier0_designation.manage", StepUp: true},
 	}
-	got := stepUpPolicyGaps(cat, []string{"c.do"}, doc)
+	got := stepUpPolicyGaps(cat, []string{"c.do"}, doc, nil)
 	if len(got) != 2 || got[0] != "a.routed" || got[1] != "t0.routed" {
 		t.Fatalf("got %v", got)
+	}
+	// An in-operation entry skips its own ID only: unlisted Actions still fail.
+	got = stepUpPolicyGaps(cat, []string{"c.do"}, doc, map[operation.ActionID]string{"a.routed": "a"})
+	if len(got) != 1 || got[0] != "t0.routed" {
+		t.Fatalf("with a.routed listed: got %v", got)
 	}
 }

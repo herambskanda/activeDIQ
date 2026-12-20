@@ -57,7 +57,7 @@ Not found in ME docs, so not claimed: lifecycle states, email-approval mechanics
 
 **Flow A, requester.** (1) Technician with a request-mode privilege opens an action ("Add to group → Request…") and confirms the impact preview; it shows "Will ask: Priya Rao (manager of the target); fallback: IT Approvers" (E3). (2) Submits with an optional note; lands on `/requests/{id}` showing stage, assignees, due time.
 
-**Flow B, approver.** (1) Mail link or Home "Needs you" row, sign-in if needed, then `/requests/{id}`: diff counts, paged items, Irreversible and blocked badges, why I am the approver, plan valid until. (2) Approve, or Reject with a reason; step-up only if the plan is Irreversible/StepUp and the window is stale. (3) Timeline updates. Execute-stage assignee sees "Run" instead.
+**Flow B, approver.** (1) Mail link or Home "Needs you" row, sign-in if needed, then `/requests/{id}`: diff counts, paged items, Irreversible and blocked badges, why I am the approver, plan valid until. (2) Approve, or Reject with a reason; step-up only if the plan is Irreversible/StepUp and the window is stale, and step-up is the authenticator code (TOTP), not a password. (3) Timeline updates. Execute-stage assignee sees "Run" instead.
 
 **Flow C, admin.** (1) Automation → Workflows → New → preset "Manager approves": applies to (actions by name, scope, requester group; never a filter string) → stages → fallback → SLA → expiry. (2) Review and publish (step-up): plain-language summary and findings ("12 managers have no account: Admit managers group"). Publishing creates version N.
 

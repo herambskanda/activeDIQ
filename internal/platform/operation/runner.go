@@ -84,6 +84,7 @@ type Config struct {
 	Sites      SiteHints  // optional: AD sites to prefer when pinning (ADM-133); nil: none
 	Settings   Settings   // tenant settings read by the kernel hold rules
 	Provenance Provenance // the sock-puppet check of rule 8
+	Standing   Standing   // approvers still active at execution time; nil refuses every approved write
 	Alerts     Alerter
 	// Consent is the profile's tenant-consent check (ADR-0009 §7.3); nil for self-hosted, where
 	// RequiresTenantConsent is inert. PlatformAudit records PlatformAudit Actions on the platform chain
@@ -253,6 +254,9 @@ type Request struct {
 	Confirmed []Confirmation
 	// UndoOf is the operation this one undoes; set only by UndoStore.
 	UndoOf string
+	// LinkRef is the id of the workflow Request this operation resubmits; set only by ResubmitDirectory.
+	// An operation that has one is held by the kernel (HoldLinkedRequest) and can never run unapproved.
+	LinkRef string
 	// JobOrigin names the job that submitted this request; zero means interactive. Nothing persists it
 	// yet.
 	JobOrigin JobOrigin
@@ -311,6 +315,9 @@ func (r *Runner) RunStore(ctx context.Context, req Request) (Result, error) {
 	if err := storePathTarget(d); err != nil {
 		return Result{}, err
 	}
+	if req.LinkRef != "" {
+		return Result{}, fmt.Errorf("%w: a Store action cannot resubmit a request", ErrInvalid)
+	}
 	// A Store Action's secret input (rule 9) never leaves memory: it is handed to the minted Step of its
 	// item and nowhere else, so nothing is sealed or stored for it here. The caller destroys it.
 	if (len(req.Secrets) > 0) != d.SecretInput {
@@ -339,6 +346,8 @@ type run struct {
 	// persist: SubmitStore. The run writes the operation, its items and steps (rule 3), holds instead of
 	// failing ErrHeld, and holds a non-interactive caller's step-up instead of denying it.
 	persist bool
+	// approval is set when the run applies an approved operation; checked before every mint.
+	approval StandingClaim
 	// beforeCommit runs in the apply transaction after the last step (UndoStore marks the original undone).
 	beforeCommit func(ctx context.Context, tx store.Tx) error
 }
@@ -411,9 +420,7 @@ func (u *run) exec(ctx context.Context) (Result, error) {
 			// Without a persisted plan there is nothing for an approval to release (rule 8).
 			return Result{}, u.failed("held", ErrHeld)
 		}
-		if hold == HoldNone {
-			hold = HoldGate
-		}
+		hold = recordedHold(hold, route)
 		if err := u.persistHeld(ctx, steps, hold, route.Ref); err != nil {
 			return Result{}, err
 		}
@@ -490,9 +497,12 @@ func (u *run) routeOf(ctx context.Context, steps []StepPlan) (HoldReason, Route,
 			}
 		}
 		hold = kernelHold(holdInput{d: u.d, req: u.req, items: len(steps), worst: worst(steps), irrevSetting: irrev})
+	} else if u.req.Origin == OriginITSM {
+		hold = HoldITSMOrigin // never applied directly: without a persisted plan this is ErrHeld
 	}
 	route, err := u.r.cfg.Gate.Route(ctx, PlanSummary{Action: u.d, Steps: steps, PlanHash: u.planHash,
-		Irreversible: worst(steps) == Irreversible, HoldReason: hold, Origin: u.req.Origin, Requester: u.req.Actor.Requester})
+		Irreversible: worst(steps) == Irreversible, HoldReason: hold, Origin: u.req.Origin, Requester: u.req.Actor.Requester, LinkRef: u.req.LinkRef,
+		Items: len(steps), Tenant: u.req.Tenant, Operation: string(u.req.Operation), Chain: u.req.Actor, Plan: plannedItems(steps)})
 	if err != nil {
 		return HoldNone, Route{}, err
 	}
@@ -504,6 +514,12 @@ func (u *run) applyOne(ctx context.Context, tx store.Tx, idx int, sp StepPlan) (
 	ctx = u.pinnedFacts().StepCtx(ctx) // Apply, Verify and the re-check read on the handle (M2b-F4K P4c, H5)
 	key := step.Key{Operation: u.req.Operation, Item: idx, Step: 0}
 	u.failKey, u.failTgt = key, sp.Target
+	if err := r.checkStanding(ctx, tx, u.req.Tenant, u.approval); err != nil {
+		if errors.Is(err, ErrStandingUnavailable) {
+			return StepResult{}, err // a failed lookup is not a denial
+		}
+		return StepResult{}, u.denied(ReasonApprovalLapsed, err)
+	}
 	q := r.cfg.Authz.FactsQuery(u.req.Actor, u.d.Permission, sp.Target)
 	st, revoke, err := minter.Mint(step.Spec{
 		Key: key, Attempt: 1, Actor: u.req.Actor, NC: sp.Target.NC, Pins: u.req.Pins, DSAs: u.req.DSAs, Tx: tx, Query: q,

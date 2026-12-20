@@ -1,0 +1,1950 @@
+# Approval workflows, the Requests core (M2d-F1 S1; spec e2-8-approval-workflows.md; plan M2d-F1 section 7; ruling M2d-F1-c8-ruling.md;
+# ADR-0004 contract first). A Request wraps exactly one planned Operation held for approval (DM-65). The module package `workflow` owns the
+# store; the handlers only decode, call the Request entry points and encode (api-design: no domain logic in handlers).
+#
+# Party operations (TM-WF-PARTY, policy.yaml): listRequests, getRequest, listRequestItems, getRequestCounts, approveRequest and
+# rejectRequest are x-permission authenticated, session only (cookie + CSRF, no bearer scheme, so a token, automation or ITSM principal is
+# refused at the router). Visibility is by party (spec FR-25): the requester, a current or former assignee, or a workflow.admin holder.
+# workflow.request grants no visibility. A caller who is not a party gets a 404 byte-identical to the 404 of an id that does not exist; the
+# filter is applied in SQL, not only in the handler. A party who fails the kernel's approver rules gets 403 with the kernel's code
+# (not_approver, self_approval, step_up_required, assignee_changed). workflow.admin is a party for reading and never a basis to decide.
+#
+# Feature switch: while workflow.enabled is off (the default) every operation here except getWorkflowSettings and setWorkflowEnabled
+# answers 404 with errors[].code feature_disabled (plan section 14).
+#
+# Step-up for a decision is the authenticator code (TOTP), not a password (user, 2026-12-14). It is checked by the kernel on an
+# Irreversible or StepUp plan when the session's multi-factor time is stale; the answer is 403 with errors[].code step_up_required.
+#
+# Not here (later slices, same file): preview, archive, assignee resolution and manager admission of definitions (S2), passRequestReview, runRequest and reassignRequestStage (S3).
+paths:
+  /workflow/settings:
+    get:
+      tags: [workflow]
+      operationId: getWorkflowSettings
+      summary: Read the approval-workflow switch
+      description: >-
+        Returns whether approval workflows are on for the tenant, and the last change (direction, who, when, how many open Requests the
+        change drained). The console reads this for the "Approval workflows are off" state of /requests and for the 14-day settings-change
+        banner, because every other workflow operation answers 404 feature_disabled while the switch is off; this and setWorkflowEnabled are
+        the only two that always answer. Session principals only. Needs workflow.admin (control-plane: personal to an account, never carried
+        by a group, token or automation policy).
+      x-permission: workflow.admin
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-116]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      responses:
+        "200":
+          description: The switch and its last change
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/WorkflowSettings
+              examples:
+                off:
+                  summary: Never switched on
+                  value:
+                    enabled: false
+                on:
+                  summary: Switched on by an administrator
+                  value:
+                    enabled: true
+                    lastChange:
+                      direction: "on"
+                      at: "2026-12-14T09:30:00Z"
+                      actorAccountId: 6f1d2c4a-8b3e-4f57-9a10-2d5c7e8b9a01
+                      actorDisplayName: Priya Raman
+                      drainedCount: 0
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+    put:
+      tags: [workflow]
+      operationId: setWorkflowEnabled
+      summary: Turn approval workflows on or off
+      description: >-
+        A direct audited settings write. It is not an Action: it is not in the operation registry and never reaches the gate or a kernel hold,
+        so no definition can delay it. Step-up is required in both directions (a fresh authenticator code); a stale session is refused 403
+        with errors[].code step_up_required before anything is read for update. One transaction, in this order: lock the settings row; if the
+        value is unchanged answer 200 with no write and no event; when switching off, expire every open Request with reason feature_disabled
+        (kernel-held operations that carry a Request included; operations already queued or running, and kernel holds with no Request, are left
+        alone); write the setting; write the audit event workflow.settings.changed. Any error rolls everything back. A non-suppressible notice
+        goes to every other tenant-owner and workflow.admin holder, each drained requester gets the expiry notice, and the event goes to the SIEM
+        stream. There is no two-person rule. Needs workflow.admin (control-plane). Session principals only. No Idempotency-Key: setting the
+        value it already has is a no-op 200.
+      x-permission: workflow.admin
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 1024
+      x-activediq-parity: [ADM-116]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: modules/workflow.yaml#/components/schemas/SetWorkflowEnabledRequest
+            examples:
+              off:
+                summary: Switch off; open Requests are expired
+                value:
+                  enabled: false
+      responses:
+        "200":
+          description: The switch after the call, and what the call drained
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/WorkflowSettings
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "415":
+          $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+  /workflow/definitions:
+    get:
+      tags: [workflow]
+      operationId: listWorkflowDefinitions
+      summary: List workflow definitions
+      description: >-
+        One row per definition, whether it is a draft, published or only archived, by order then id, cursor paging, at most 50 rows a page. While approval workflows are off: 404 feature_disabled. Session principals only.
+      x-permission: workflow.define
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-116]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: shared/paging.yaml#/components/parameters/PageCursor
+        - $ref: modules/workflow.yaml#/components/parameters/RequestPageLimit
+      responses:
+        "200":
+          description: One page of definitions
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionPage
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+    post:
+      tags: [workflow]
+      operationId: createWorkflowDefinitionDraft
+      summary: Create a workflow definition draft
+      description: >-
+        Stores a new draft as the Action workflow.definition.create (permission check, diff, audit workflow.definition.created). With definitionId it starts the draft of the next version of that definition (409 when it already has a draft); published versions never change. A draft may be incomplete; publishing checks it. Needs workflow.define (control-plane). While approval workflows are off: 404 feature_disabled. Session principals only.
+      x-permission: workflow.define
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 65536
+      x-activediq-parity: [ADM-116]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: modules/workflow.yaml#/components/parameters/WorkflowIdempotencyKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionDraftCreate
+            examples:
+              managerApproves:
+                summary: A manager approves new group members
+                value:
+                  definition:
+                    name: Manager approves
+                    order: 10
+                    appliesTo:
+                      actions: [ad.group.addMember]
+                    stages:
+                      - kind: approval
+                        assignees:
+                          - kind: manager_of_target
+                        fallback:
+                          - kind: role
+                            id: tenant-owner
+                        quorum: all
+                    expireAfterSeconds: 1209600
+      responses:
+        "201":
+          description: The draft
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+                maxLength: 256
+            ETag:
+              required: true
+              description: The revision of the draft, or "0" when the definition has none.
+              schema:
+                type: string
+                maxLength: 32
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionDetail
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "415":
+          $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "422":
+          $ref: shared/problems.yaml#/components/responses/IdempotencyKeyReuse
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+  /workflow/definitions/{definitionId}:
+    get:
+      tags: [workflow]
+      operationId: getWorkflowDefinition
+      summary: Read a workflow definition
+      description: >-
+        The draft, if any, and the published version, if any. The ETag is the draft revision. While approval workflows are off: 404 feature_disabled. Session principals only.
+      x-permission: workflow.define
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-116]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - name: definitionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The definition
+          headers:
+            ETag:
+              required: true
+              description: The revision of the draft, or "0" when the definition has none.
+              schema:
+                type: string
+                maxLength: 32
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionDetail
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+  /workflow/definitions/{definitionId}/draft:
+    put:
+      tags: [workflow]
+      operationId: updateWorkflowDefinitionDraft
+      summary: Replace a workflow definition draft
+      description: >-
+        Replaces the draft read at the If-Match revision, as the Action workflow.definition.update (permission check, before and after diff, audit workflow.definition.updated). Published versions are not touched. Needs workflow.define (control-plane). While approval workflows are off: 404 feature_disabled. Session principals only.
+      x-permission: workflow.define
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 65536
+      x-activediq-parity: [ADM-116]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - name: definitionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: If-Match
+          in: header
+          required: true
+          description: The ETag of the draft being changed. A stale value answers precondition-failed.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 32
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionDraftUpdate
+            examples:
+              managerApproves:
+                summary: A manager approves new group members
+                value:
+                  definition:
+                    name: Manager approves
+                    order: 10
+                    appliesTo:
+                      actions: [ad.group.addMember]
+                    stages:
+                      - kind: approval
+                        assignees:
+                          - kind: manager_of_target
+                        fallback:
+                          - kind: role
+                            id: tenant-owner
+                        quorum: all
+                    expireAfterSeconds: 1209600
+      responses:
+        "200":
+          description: The definition after the change
+          headers:
+            ETag:
+              required: true
+              description: The revision of the draft, or "0" when the definition has none.
+              schema:
+                type: string
+                maxLength: 32
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionDetail
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "412":
+          $ref: shared/problems.yaml#/components/responses/PreconditionFailed
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "415":
+          $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "428":
+          $ref: shared/problems.yaml#/components/responses/PreconditionRequired
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+    delete:
+      tags: [workflow]
+      operationId: deleteWorkflowDefinitionDraft
+      summary: Delete a workflow definition draft
+      description: >-
+        Deletes the draft read at the If-Match revision, as the Action workflow.definition.delete (permission check, diff, audit workflow.definition.deleted). Only a draft can be deleted; published and archived versions stay. Needs workflow.define (control-plane). While approval workflows are off: 404 feature_disabled. Session principals only.
+      x-permission: workflow.define
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+      x-activediq-parity: [ADM-116]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - name: definitionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: If-Match
+          in: header
+          required: true
+          description: The ETag of the draft being changed. A stale value answers precondition-failed.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 32
+      responses:
+        "204":
+          description: The draft is deleted
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "412":
+          $ref: shared/problems.yaml#/components/responses/PreconditionFailed
+        "428":
+          $ref: shared/problems.yaml#/components/responses/PreconditionRequired
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+  /workflow/definitions/{definitionId}/publish:
+    post:
+      tags: [workflow]
+      operationId: publishWorkflowDefinition
+      summary: Publish a workflow definition draft
+      description: >-
+        Makes the draft read at the If-Match revision the next version and archives the version it supersedes, as the Action
+        workflow.definition.publish (ADR-0005 rule 10): permission check, step-up, before and after diff, audit
+        workflow.definition.published. Needs workflow.define (control-plane) and a fresh authenticator code (403 with errors[].code
+        step_up_required otherwise). Refused with 400 and one errors[].code per finding, nothing published, when the review finds any
+        refusal, including a final stage whose assignees cannot all hold operation.approve
+        (final_stage_cannot_release_kernel_hold). This version checks only account assignees and the tenant-owner role, counts only
+        tenant owners as holders of operation.approve, and refuses definitions that name actions, scopes, requester roles or
+        groups, or manager assignees. While approval workflows are off: 404 feature_disabled. Session principals only.
+      x-permission: workflow.define
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 1024
+      x-activediq-parity: [ADM-116]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - name: definitionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: If-Match
+          in: header
+          required: true
+          description: The revision of the draft that was reviewed. A stale value answers precondition-failed.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 32
+      responses:
+        "200":
+          description: The published version
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/PublishedWorkflowDefinition
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "412":
+          $ref: shared/problems.yaml#/components/responses/PreconditionFailed
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "428":
+          $ref: shared/problems.yaml#/components/responses/PreconditionRequired
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+  /requests:
+    get:
+      tags: [workflow]
+      operationId: listRequests
+      summary: List Requests in a box
+      description: >-
+        Pages the Requests the caller is a party to, in one box: to-approve (the caller is a current assignee), mine (the caller is the
+        requester) or all (needs workflow.admin, checked in the handler: without it 403 forbidden, because a box is not a resource). Sorted
+        by sort, newest first by default, stable order (the Request number breaks ties), cursor paging, at most 50 rows a page; a cursor
+        belongs to the sort it was issued for. q, kind, state and priority narrow the box, and total counts every match, not only the page. The party filter is part of the SQL, so a Request the caller is not a party to
+        never appears. Each row carries canDecide, canWithdraw and the like, set by the server; a client never derives them. While approval
+        workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
+      x-permission: authenticated
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-120]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: modules/workflow.yaml#/components/parameters/RequestBox
+        - $ref: modules/workflow.yaml#/components/parameters/RequestStateFilter
+        - $ref: modules/workflow.yaml#/components/parameters/RequestPriorityFilter
+        - $ref: modules/workflow.yaml#/components/parameters/RequestKindFilter
+        - $ref: modules/workflow.yaml#/components/parameters/RequestSearch
+        - $ref: modules/workflow.yaml#/components/parameters/RequestSort
+        - $ref: shared/paging.yaml#/components/parameters/PageCursor
+        - $ref: modules/workflow.yaml#/components/parameters/RequestPageLimit
+      responses:
+        "200":
+          description: One page of Requests
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/RequestPage
+              examples:
+                toApprove:
+                  summary: One Request waiting for the caller
+                  value:
+                    items:
+                      - requestId: 0d6b1c2e-4f3a-4b8e-9d21-7c5a8e1f3b90
+                        number: 112
+                        actionId: ad.user.bulkCreate
+                        state: in_approval
+                        priority: normal
+                        linkedOperationId: 3a9c7e51-1b2d-4c6f-8e40-5d7a9b0c2e11
+                        actionName: Create users (bulk)
+                        itemCount: 20
+                        requester:
+                          accountId: 6f1d2c4a-8b3e-4f57-9a10-2d5c7e8b9a01
+                          displayName: Priya Raman
+                        stage:
+                          index: 1
+                          name: Finance approval
+                          kind: approval
+                        assignees:
+                          - accountId: 9e2b4d6f-0a1c-4e3b-8d57-1f6a3c5e7b02
+                            displayName: Marcus Bell
+                        submittedAt: "2026-12-14T10:02:11Z"
+                        dueAt: "2026-12-28T10:02:11Z"
+                        planValidUntil: "2026-12-14T22:02:11Z"
+                        canDecide: true
+                        canWithdraw: false
+                        canResubmit: false
+                        canRetryFailedItems: false
+                    nextCursor: null
+                    total: 1
+                    kinds:
+                      - actionId: ad.user.bulkCreate
+                        actionName: Create users (bulk)
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+  /requests/counts:
+    get:
+      tags: [workflow]
+      operationId: getRequestCounts
+      summary: Count open Requests per box
+      description: >-
+        The number of open Requests in each box the caller may see: toApprove (current assignee) and mine (requester) always, all only for a
+        workflow.admin holder (the member is then present; otherwise it is absent). The same numbers drive the nav badge and the Home
+        "waiting for you" tile. Counted in SQL under the same party filter as listRequests. While approval workflows are off: 404
+        feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
+      x-permission: authenticated
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-120]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      responses:
+        "200":
+          description: Counts per visible box
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/RequestCounts
+              examples:
+                approver:
+                  value:
+                    toApprove: 3
+                    mine: 0
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+  /requests/{requestId}:
+    get:
+      tags: [workflow]
+      operationId: getRequest
+      summary: Read one Request
+      description: >-
+        The Request page: state, stage and assignees, the plan counts by effect with the Irreversible and blocked counts, the decisions with
+        their reasons, the plan's validity window, the linked Operation and, when the operation came from an ITSM ticket, that ticket reference
+        (read from the operation's write-once external reference, never copied). A caller who is not a party, and an id that does not exist, both
+        get the same 404 (FR-25). The server sets canDecide, canWithdraw, canResubmit and canRetryFailedItems from the caller's standing.
+        While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
+      x-permission: authenticated
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-120]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: modules/workflow.yaml#/components/parameters/RequestId
+      responses:
+        "200":
+          description: The Request
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/RequestDetail
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+  /requests/{requestId}/items:
+    get:
+      tags: [workflow]
+      operationId: listRequestItems
+      summary: Page the plan rows of a Request
+      description: >-
+        The recorded plan rows of the Request, as planned: no live directory read, so a row shows what the approver is asked to release, not
+        what the directory holds now. Cursor paging, at most 50 rows a page, stable order. An object link in a row goes through the objects
+        module's own permission: target scope still applies to item detail (FR-25). Filter by effect or by blocked. A non-party gets the 404 of a
+        missing id. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml,
+        TM-WF-PARTY).
+      x-permission: authenticated
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-120]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: modules/workflow.yaml#/components/parameters/RequestId
+        - $ref: modules/workflow.yaml#/components/parameters/RequestItemEffectFilter
+        - $ref: shared/paging.yaml#/components/parameters/PageCursor
+        - $ref: modules/workflow.yaml#/components/parameters/RequestPageLimit
+      responses:
+        "200":
+          description: One page of plan rows
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/RequestItemPage
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+  /requests/{requestId}/approve:
+    post:
+      tags: [workflow]
+      operationId: approveRequest
+      summary: Approve a Request
+      description: >-
+        Records the caller's approval of the current stage, bound to the plan hash the caller saw (planHash in the body). The handler resolves the
+        caller as a party first (a non-party gets the 404 of a missing id), calls the kernel's side-effect-free approver check for an early
+        refusal, and then reaches the kernel only through the Request entry point, which re-runs the approver rules, the assignee basis and the
+        coverage of the decision set. A party who fails a check gets 403 with errors[].code not_approver, self_approval, step_up_required or
+        assignee_changed; step-up is the authenticator code, never a password. workflow.admin is never a basis to decide. 409 for a concurrent
+        decision and 409 with errors[].code plan_changed when the plan changed since the caller read it (the Request page then reloads the new
+        diff). On the final approval the operation is queued; the answer is the Request as it stands, and its state follows the operation within
+        ten seconds. On a review stage the decision is recorded as a pass. The decision is recorded before the operation is released: if the
+        release is refused the answer is that refusal, the Request stays in approval, and the same call retries the release. The release needs
+        operation.approve over every item and counts only approvers whose account is active; with quorum all, every current assignee. 501 for a
+        definition with an execute stage, which cannot be run yet. Idempotency-Key is required. While approval workflows are off: 404 feature_disabled. Session principals only.
+        x-permission authenticated (policy.yaml, TM-WF-PARTY).
+      x-permission: authenticated
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 4096
+      x-activediq-parity: [ADM-116]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: modules/workflow.yaml#/components/parameters/RequestId
+        - $ref: modules/workflow.yaml#/components/parameters/WorkflowIdempotencyKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: modules/workflow.yaml#/components/schemas/ApproveRequestBody
+            examples:
+              approve:
+                value:
+                  planHash: 4f1c9a2b7d3e8a06b15c2d4e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192
+                  comment: Matches the hiring list for January.
+      responses:
+        "200":
+          description: The Request after the decision
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/RequestDetail
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "415":
+          $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "422":
+          $ref: shared/problems.yaml#/components/responses/IdempotencyKeyReuse
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+        "501":
+          $ref: shared/problems.yaml#/components/responses/NotImplemented
+  /requests/{requestId}/reject:
+    post:
+      tags: [workflow]
+      operationId: rejectRequest
+      summary: Reject a Request
+      description: >-
+        Rejects the Request at the current stage with a reason of 1 to 1,000 characters, shown to the requester. The operation ends rejected and
+        nothing is applied. The kernel rejects the operation first and needs operation.approve over every item; no step-up. Same party guard and
+        refusals as approveRequest (404 for a non-party, 403 not_approver, self_approval or assignee_changed, 409 on a concurrent decision or
+        when the caller already decided this stage, 409 plan_changed when the hash is stale). Idempotency-Key
+        is required. While approval workflows are off: 404 feature_disabled. Session principals only. x-permission authenticated (policy.yaml,
+        TM-WF-PARTY).
+      x-permission: authenticated
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 4096
+      x-activediq-parity: [ADM-116]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: modules/workflow.yaml#/components/parameters/RequestId
+        - $ref: modules/workflow.yaml#/components/parameters/WorkflowIdempotencyKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: modules/workflow.yaml#/components/schemas/RejectRequestBody
+            examples:
+              reject:
+                value:
+                  planHash: 4f1c9a2b7d3e8a06b15c2d4e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192
+                  reason: Three of the names are contractors; resubmit them under the contractor template.
+      responses:
+        "200":
+          description: The Request after the decision
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/RequestDetail
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "415":
+          $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "422":
+          $ref: shared/problems.yaml#/components/responses/IdempotencyKeyReuse
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+        "501":
+          $ref: shared/problems.yaml#/components/responses/NotImplemented
+  /requests/{requestId}/withdraw:
+    post:
+      tags: [workflow]
+      operationId: withdrawRequest
+      summary: Withdraw an open Request
+      description: >-
+        The requester withdraws their own open Request: the operation is cancelled and nothing is applied. A tenant-owner or workflow.admin holder
+        may withdraw any open Request (the operation is then rejected with reason withdrawn_by_admin and the requester is told); that standing is
+        checked in the handler, so the one declared permission is workflow.request. The caller must be a party, else 404 as for a missing id.
+        A Request that is no longer open answers 409. Withdrawal writes a state change, never a delete. Idempotency-Key is optional: the requester
+        repeating their own withdrawal (no reason in the body) gets 200 with the Request as it is, and nothing more is recorded. While approval
+        workflows are off: 404 feature_disabled.
+      x-permission: workflow.request
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 4096
+      x-activediq-parity: [ADM-120]
+      parameters:
+        - $ref: modules/workflow.yaml#/components/parameters/RequestId
+        - $ref: shared/scalars.yaml#/components/parameters/IdempotencyKey
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: modules/workflow.yaml#/components/schemas/WithdrawRequestBody
+      responses:
+        "200":
+          description: The Request after withdrawal
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/RequestDetail
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "415":
+          $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "422":
+          $ref: shared/problems.yaml#/components/responses/IdempotencyKeyReuse
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+        "501":
+          $ref: shared/problems.yaml#/components/responses/NotImplemented
+  /requests/{requestId}/resubmit:
+    post:
+      tags: [workflow]
+      operationId: resubmitRequest
+      summary: Edit and resubmit a rejected or expired Request
+      description: >-
+        Offered by the server (canResubmit) on a rejected or expired Request of the caller. It plans the same action again from the stored
+        input (the request has no body, so nothing is edited) and opens a new Request linked to this one (previousRequestId); this one is left as
+        it was. The new plan always goes through approval: it is held whatever the answer, and when no published definition covers it now the
+        call is refused 409 no_workflow_covers. A Request that already has a live resubmission, an ITSM or automation request, one with a secret
+        input and one larger than a single plan chunk are refused 409. 202 with the new Request. Idempotency-Key is required; a repeat with the
+        same key returns the same Request. Only the requester may resubmit; any other caller gets 404. While approval workflows are off: 404
+        feature_disabled.
+      x-permission: workflow.request
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 4096
+      x-activediq-parity: [ADM-120]
+      parameters:
+        - $ref: modules/workflow.yaml#/components/parameters/RequestId
+        - $ref: modules/workflow.yaml#/components/parameters/WorkflowIdempotencyKey
+      responses:
+        "202":
+          description: The new Request, linked to the one resubmitted
+          headers:
+            Location:
+              description: The new Request.
+              schema:
+                type: string
+                maxLength: 256
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/RequestDetail
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "422":
+          $ref: shared/problems.yaml#/components/responses/IdempotencyKeyReuse
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+        "501":
+          $ref: shared/problems.yaml#/components/responses/NotImplemented
+  /requests/{requestId}/retry-failed-items:
+    post:
+      tags: [workflow]
+      operationId: retryRequestFailedItems
+      summary: Retry the failed items of a partial or failed Request
+      description: >-
+        Offered by the server (canRetryFailedItems) on a closed Request whose operation ended partial or failed. It plans a new operation over the
+        failed items only, linked to this Request (the original is never edited), and sends it through the gate again, so it can be held and
+        approved afresh. 202 with the new Request. Idempotency-Key is required. Only the requester may retry; any other caller gets 404. While
+        approval workflows are off: 404 feature_disabled.
+      x-permission: workflow.request
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 4096
+      x-activediq-parity: [ADM-120]
+      parameters:
+        - $ref: modules/workflow.yaml#/components/parameters/RequestId
+        - $ref: modules/workflow.yaml#/components/parameters/WorkflowIdempotencyKey
+      responses:
+        "202":
+          description: The new Request, linked to this one
+          headers:
+            Location:
+              description: The new Request.
+              schema:
+                type: string
+                maxLength: 256
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/RequestDetail
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "422":
+          $ref: shared/problems.yaml#/components/responses/IdempotencyKeyReuse
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+        "501":
+          $ref: shared/problems.yaml#/components/responses/NotImplemented
+  /workflow/alert-settings:
+    get:
+      tags: [workflow]
+      operationId: getWorkflowAlertSettings
+      summary: Read the failed-change alert settings
+      description: >-
+        Who is told when an approved change does not fully land. Needs workflow.admin (control-plane). Session principals only. While
+        approval workflows are off: 404 feature_disabled.
+      x-permission: workflow.admin
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-123]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      responses:
+        "200":
+          description: The settings
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/WorkflowAlertSettings
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+    put:
+      tags: [workflow]
+      operationId: setWorkflowAlertSettings
+      summary: Change the failed-change alert settings
+      description: >-
+        A direct audited settings write. A change that tells fewer people (alertsEnabled, notifyAdmins or emailEnabled turned off) needs a fresh step-up,
+        else 403 with errors[].code step_up_required and nothing written; a change that tells more needs none. An unchanged value is 200 with
+        no write and no event. A change that tells fewer people also mails the other tenant-owners and workflow.admin holders when mail is
+        configured; emailEnabled does not switch that notice off. Audit: workflow.alert_settings.changed (before and after). Needs workflow.admin (control-plane). Session
+        principals only. While approval workflows are off: 404 feature_disabled.
+      x-permission: workflow.admin
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 1024
+      x-activediq-parity: [ADM-123]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: modules/workflow.yaml#/components/schemas/SetWorkflowAlertSettingsRequest
+      responses:
+        "200":
+          description: The settings after the call
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/WorkflowAlertSettings
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "415":
+          $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+  /requests/{requestId}/alert/acknowledge:
+    post:
+      tags: [workflow]
+      operationId: acknowledgeRequestAlert
+      summary: Acknowledge your own failed-change alert
+      description: >-
+        Marks the caller's own alert of the Request as seen. The account is the session's; no account or alert id is accepted. It changes no
+        other person's alert, the Request or the Operation. A caller who is not a party gets the 404 of a missing id; a party with no alert
+        gets 404. Acknowledging twice is 200 with no write and no second event. While approval workflows are off: 404 feature_disabled. Session principals
+        only. x-permission authenticated (policy.yaml, TM-WF-PARTY).
+      x-permission: authenticated
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+      x-activediq-parity: [ADM-123]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: modules/workflow.yaml#/components/parameters/RequestId
+        - $ref: shared/scalars.yaml#/components/parameters/IdempotencyKey
+      responses:
+        "200":
+          description: The caller's alert after the call
+          content:
+            application/json:
+              schema:
+                $ref: modules/workflow.yaml#/components/schemas/RequestAlert
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "422":
+          $ref: shared/problems.yaml#/components/responses/IdempotencyKeyReuse
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+components:
+  parameters:
+    RequestId:
+      name: requestId
+      in: path
+      required: true
+      description: The Request. A caller who is not a party gets the same 404 as for an id that does not exist.
+      schema:
+        type: string
+        format: uuid
+    RequestBox:
+      name: box
+      in: query
+      required: true
+      description: Which Requests to list. all needs workflow.admin.
+      schema:
+        $ref: modules/workflow.yaml#/components/schemas/RequestBox
+    RequestStateFilter:
+      name: state
+      in: query
+      required: false
+      description: Only Requests in this state.
+      schema:
+        $ref: modules/workflow.yaml#/components/schemas/RequestStateQuery
+    RequestPriorityFilter:
+      name: priority
+      in: query
+      required: false
+      description: Only Requests of this priority.
+      schema:
+        $ref: modules/workflow.yaml#/components/schemas/RequestPriorityQuery
+    RequestKindFilter:
+      name: kind
+      in: query
+      required: false
+      description: Only Requests of this kind (the planned Action's id).
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 200
+        pattern: ^[A-Za-z0-9._-]+$
+    RequestSearch:
+      name: q
+      in: query
+      required: false
+      description: >-
+        Case-insensitive text found in the Request number as shown (R-0112), in the kind's title as actionName shows it, or in the Action
+        id. Matched as plain text, never as a pattern.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 100
+    RequestSort:
+      name: sort
+      in: query
+      required: false
+      description: The order; a leading minus is descending. Default -submitted.
+      schema:
+        type: string
+        maxLength: 16
+        pattern: ^-?(submitted|number|kind|state)$
+    RequestItemEffectFilter:
+      name: effect
+      in: query
+      required: false
+      description: Only plan rows with this effect.
+      schema:
+        $ref: modules/workflow.yaml#/components/schemas/RequestItemEffectQuery
+    RequestPageLimit:
+      name: limit
+      in: query
+      required: false
+      description: The page size. Default 50, at most 50.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+    WorkflowIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Makes a retry safe. Honoured for 24 hours per principal and operation; the same key with a different body is refused 422.
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+        pattern: ^[A-Za-z0-9._~-]+$
+  schemas:
+    PublishedWorkflowDefinition:
+      type: object
+      required: [definitionId, version]
+      properties:
+        definitionId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+    WorkflowDefinitionPublishInput:
+      description: The input of the Action workflow.definition.publish.
+      type: object
+      required: [definitionId, revision]
+      additionalProperties: false
+      properties:
+        definitionId:
+          type: string
+          format: uuid
+        revision:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+    WorkflowAssignee:
+      type: object
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind:
+          description: account, role, group, manager_of_target or manager_of_requester.
+          type: string
+          maxLength: 32
+        id:
+          type: string
+          maxLength: 200
+        connection:
+          type: string
+          maxLength: 200
+    WorkflowStage:
+      type: object
+      required: [kind, assignees, quorum]
+      additionalProperties: false
+      properties:
+        kind:
+          description: review, approval or execute.
+          type: string
+          maxLength: 32
+        assignees:
+          type: array
+          maxItems: 50
+          items:
+            $ref: modules/workflow.yaml#/components/schemas/WorkflowAssignee
+        fallback:
+          type: array
+          maxItems: 50
+          items:
+            $ref: modules/workflow.yaml#/components/schemas/WorkflowAssignee
+        quorum:
+          description: any or all.
+          type: string
+          maxLength: 32
+    WorkflowScope:
+      type: object
+      required: [kind, connection]
+      additionalProperties: false
+      properties:
+        kind:
+          description: ou, group or connection.
+          type: string
+          maxLength: 32
+        connection:
+          type: string
+          maxLength: 200
+        object:
+          type: string
+          maxLength: 200
+    WorkflowAppliesTo:
+      description: An empty or absent criterion means any.
+      type: object
+      additionalProperties: false
+      properties:
+        actions:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+        scopes:
+          type: array
+          maxItems: 50
+          items:
+            $ref: modules/workflow.yaml#/components/schemas/WorkflowScope
+        requesterRoles:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+        requesterGroups:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+        origins:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+        holdReasons:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+        minItems:
+          type: integer
+          minimum: 0
+          maximum: 20000
+    WorkflowDefinitionBody:
+      type: object
+      required: [name, order, appliesTo, stages, expireAfterSeconds]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+        order:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+        appliesTo:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowAppliesTo
+        stages:
+          type: array
+          maxItems: 11
+          items:
+            $ref: modules/workflow.yaml#/components/schemas/WorkflowStage
+        expireAfterSeconds:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+    WorkflowDefinitionDraftCreate:
+      type: object
+      required: [definition]
+      additionalProperties: false
+      properties:
+        definitionId:
+          type: string
+          format: uuid
+        definition:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionBody
+    WorkflowDefinitionDraftUpdate:
+      type: object
+      required: [definition]
+      additionalProperties: false
+      properties:
+        definition:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionBody
+    WorkflowDefinitionCreateInput:
+      description: The input of the Action workflow.definition.create.
+      type: object
+      required: [definitionId, nextVersion, definition]
+      additionalProperties: false
+      properties:
+        definitionId:
+          type: string
+          format: uuid
+        nextVersion:
+          type: boolean
+        definition:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionBody
+    WorkflowDefinitionUpdateInput:
+      description: The input of the Action workflow.definition.update.
+      type: object
+      required: [definitionId, revision, definition]
+      additionalProperties: false
+      properties:
+        definitionId:
+          type: string
+          format: uuid
+        revision:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        definition:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionBody
+    WorkflowDefinitionDeleteInput:
+      description: The input of the Action workflow.definition.delete.
+      type: object
+      required: [definitionId, revision]
+      additionalProperties: false
+      properties:
+        definitionId:
+          type: string
+          format: uuid
+        revision:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+    WorkflowDefinitionDraftState:
+      type: object
+      required: [revision, definition]
+      additionalProperties: false
+      properties:
+        revision:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        definition:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionBody
+    WorkflowDefinitionVersionState:
+      type: object
+      required: [version, releasesHolds, definition]
+      additionalProperties: false
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        releasesHolds:
+          type: boolean
+        definition:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionBody
+    WorkflowDefinitionDetail:
+      type: object
+      required: [definitionId]
+      additionalProperties: false
+      properties:
+        definitionId:
+          type: string
+          format: uuid
+        draft:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionDraftState
+        published:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionVersionState
+    WorkflowDefinitionSummary:
+      type: object
+      required: [definitionId, name, order, hasDraft, latestVersion]
+      additionalProperties: false
+      properties:
+        definitionId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          maxLength: 200
+        order:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        hasDraft:
+          type: boolean
+        publishedVersion:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        latestVersion:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+    WorkflowDefinitionPage:
+      type: object
+      required: [items, nextCursor]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: modules/workflow.yaml#/components/schemas/WorkflowDefinitionSummary
+        nextCursor:
+          type: [string, "null"]
+          maxLength: 1024
+    RequestStateQuery:
+      description: >-
+        A state to filter by. Closed, so an unknown value is a 400. running is no Request state: it matches approved, awaiting_run and
+        executing together.
+      type: string
+      enum: [submitted, in_review, in_approval, approved, awaiting_run, executing, running, closed, rejected, cancelled, expired, withdrawn]
+    RequestPriorityQuery:
+      description: A priority to filter by. Closed, so an unknown value is a 400.
+      type: string
+      enum: [low, normal, high, urgent]
+    RequestItemEffectQuery:
+      description: A plan-row effect to filter by. Closed, so an unknown value is a 400.
+      type: string
+      enum: [create, modify, delete, move, enable, disable, reset, noop]
+    RequestBox:
+      type: string
+      enum: [to-approve, mine, all, attention]
+    RequestState:
+      description: Where a Request is. Clients ignore values they do not know.
+      type: string
+      x-activediq-enum: open
+      enum: [submitted, in_review, in_approval, approved, awaiting_run, executing, closed, rejected, cancelled, expired, withdrawn]
+    RequestPriority:
+      description: The Request's priority. Clients ignore values they do not know.
+      type: string
+      x-activediq-enum: open
+      enum: [low, normal, high, urgent]
+    RequestOutcome:
+      description: How a closed Request ended; it is omitted until the Request is closed. Clients ignore values they do not know.
+      type: string
+      x-activediq-enum: open
+      enum: [completed, partial, failed]
+    RequestStageKind:
+      type: string
+      x-activediq-enum: open
+      enum: [review, approval, execute]
+    RequestItemEffect:
+      description: What the plan row would do. Clients ignore values they do not know.
+      type: string
+      x-activediq-enum: open
+      enum: [create, modify, delete, move, enable, disable, reset, noop]
+    RequestDecisionKind:
+      type: string
+      x-activediq-enum: open
+      enum: [approve, reject, pass]
+    PersonRef:
+      description: An account, by id and the name to show. Never a DN.
+      type: object
+      required: [accountId, displayName]
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+          maxLength: 256
+    RequestStage:
+      type: object
+      required: [index, name, kind]
+      properties:
+        index:
+          type: integer
+          minimum: 1
+          maximum: 11
+        name:
+          type: string
+          maxLength: 256
+        kind:
+          $ref: modules/workflow.yaml#/components/schemas/RequestStageKind
+        whyAssigned:
+          type: string
+          maxLength: 512
+          description: One plain sentence on why these people were chosen for the stage (FR-17).
+    WorkflowSettings:
+      type: object
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+        attention:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          description: >-
+            Requests with a failed-change alert the caller has not acknowledged, answered whatever the switch says. A number only.
+        lastChange:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowSettingsChange
+    WorkflowSettingsChange:
+      description: The last change of the switch. WorkflowSettings omits it until the switch has been changed once.
+      type: object
+      required: [direction, at, actorAccountId, actorDisplayName, drainedCount]
+      properties:
+        direction:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowSwitchDirection
+        at:
+          type: string
+          format: date-time
+        actorAccountId:
+          type: string
+          format: uuid
+        actorDisplayName:
+          type: string
+          maxLength: 256
+        drainedCount:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          description: How many open Requests the change expired (0 when switching on).
+    WorkflowSwitchDirection:
+      type: string
+      x-activediq-enum: open
+      enum: ["on", "off"]
+    SetWorkflowEnabledRequest:
+      type: object
+      required: [enabled]
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+    RequestAlert:
+      description: >-
+        The caller's own failed-change alert. It carries a class, times and item counts, never a name or a value. counts is omitted unless
+        the caller may read the whole directory (tenant-wide directory.read), because a count of items the caller may not read is detail.
+      type: object
+      required: [class, raisedAt, acknowledged]
+      properties:
+        class:
+          $ref: modules/workflow.yaml#/components/schemas/RequestAlertClass
+        raisedAt:
+          type: string
+          format: date-time
+        acknowledged:
+          type: boolean
+        counts:
+          $ref: modules/workflow.yaml#/components/schemas/RequestAlertCounts
+    RequestAlertClass:
+      type: string
+      x-activediq-enum: open
+      enum: [item_failed, run_failed, not_executed, run_cancelled]
+    RequestAlertCounts:
+      type: object
+      required: [failed, total]
+      properties:
+        failed:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        total:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+    WorkflowAlertSettings:
+      type: object
+      required: [alertsEnabled, notifyAdmins, emailEnabled]
+      properties:
+        alertsEnabled:
+          type: boolean
+        notifyAdmins:
+          type: boolean
+        emailEnabled:
+          type: boolean
+        lastChange:
+          $ref: modules/workflow.yaml#/components/schemas/WorkflowAlertSettingsChange
+    WorkflowAlertSettingsChange:
+      description: Who last changed the alert settings and when. Absent while they were never changed.
+      type: object
+      required: [at, actorAccountId, actorDisplayName]
+      properties:
+        at:
+          type: string
+          format: date-time
+        actorAccountId:
+          type: string
+          format: uuid
+        actorDisplayName:
+          type: string
+          maxLength: 256
+    SetWorkflowAlertSettingsRequest:
+      type: object
+      required: [alertsEnabled, notifyAdmins, emailEnabled]
+      additionalProperties: false
+      properties:
+        alertsEnabled:
+          type: boolean
+        notifyAdmins:
+          type: boolean
+        emailEnabled:
+          type: boolean
+    RequestCounts:
+      type: object
+      required: [toApprove, mine]
+      properties:
+        toApprove:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        mine:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        all:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          description: Present only for a workflow.admin holder.
+        attention:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          description: Requests with a failed-change alert the caller has not acknowledged.
+    RequestSummary:
+      type: object
+      required: [requestId, number, actionId, state, priority, linkedOperationId, actionName, itemCount, requester, stage, assignees, submittedAt, dueAt, planValidUntil, canDecide, canWithdraw, canResubmit, canRetryFailedItems]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        number:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+          description: The Request's number, counted from 1 in the tenant. Shown as R-0112; never a key in a path.
+        actionId:
+          type: string
+          maxLength: 200
+          description: The kind of the Request, the planned Action's id. Pass it back as kind to filter.
+        state:
+          $ref: modules/workflow.yaml#/components/schemas/RequestState
+        outcome:
+          $ref: modules/workflow.yaml#/components/schemas/RequestOutcome
+        priority:
+          $ref: modules/workflow.yaml#/components/schemas/RequestPriority
+        linkedOperationId:
+          type: string
+          format: uuid
+          description: The linked Operation.
+        actionName:
+          type: string
+          maxLength: 256
+        itemCount:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        requester:
+          $ref: modules/workflow.yaml#/components/schemas/PersonRef
+        stage:
+          $ref: modules/workflow.yaml#/components/schemas/RequestStage
+        assignees:
+          type: array
+          maxItems: 100
+          items:
+            $ref: modules/workflow.yaml#/components/schemas/PersonRef
+        submittedAt:
+          type: string
+          format: date-time
+        dueAt:
+          type: [string, "null"]
+          format: date-time
+          description: When the Request expires. Null when no expiry applies.
+        planValidUntil:
+          type: [string, "null"]
+          format: date-time
+          description: Until when the approved plan may be released without a re-plan. Null when it does not lapse.
+        canDecide:
+          type: boolean
+          description: True when the caller may approve or reject now. Set by the server from the kernel's own check; never derived in the client.
+        canWithdraw:
+          type: boolean
+        canResubmit:
+          type: boolean
+        canRetryFailedItems:
+          type: boolean
+    RequestKind:
+      type: object
+      required: [actionId, actionName]
+      properties:
+        actionId:
+          type: string
+          maxLength: 200
+        actionName:
+          type: string
+          maxLength: 256
+    RequestPage:
+      type: object
+      required: [items, nextCursor, total, kinds]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: modules/workflow.yaml#/components/schemas/RequestSummary
+        nextCursor:
+          type: [string, "null"]
+          maxLength: 1024
+          description: Pass back as cursor for the next page; null on the last page.
+        total:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          description: How many Requests match the box and the filters, over all pages.
+        kinds:
+          type: array
+          maxItems: 200
+          description: The kinds present in the box, whatever the filters, for the kind filter.
+          items:
+            $ref: modules/workflow.yaml#/components/schemas/RequestKind
+    PlanCount:
+      type: object
+      required: [effect, count]
+      properties:
+        effect:
+          $ref: modules/workflow.yaml#/components/schemas/RequestItemEffect
+        count:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+    RequestDecision:
+      description: One recorded decision. The comment is shown to the requester; it is erasable and never appears in an audit event.
+      type: object
+      required: [decision, stageIndex, decider, decidedAt, planHash, comment]
+      properties:
+        decision:
+          $ref: modules/workflow.yaml#/components/schemas/RequestDecisionKind
+        stageIndex:
+          type: integer
+          minimum: 1
+          maximum: 11
+        decider:
+          $ref: modules/workflow.yaml#/components/schemas/PersonRef
+        decidedAt:
+          type: string
+          format: date-time
+        planHash:
+          type: string
+          maxLength: 128
+          description: The plan hash the decider saw.
+        comment:
+          type: [string, "null"]
+          maxLength: 1000
+    RequestDetail:
+      description: The Request page. request is the same row listRequests returns; the rest is what only the page needs.
+      type: object
+      required: [request, planHash, planCounts, irreversibleCount, blockedCount, definitionName, definitionVersion, previousRequestId, externalTicket, decisions]
+      properties:
+        alert:
+          $ref: modules/workflow.yaml#/components/schemas/RequestAlert
+        request:
+          $ref: modules/workflow.yaml#/components/schemas/RequestSummary
+        planHash:
+          type: string
+          maxLength: 128
+          description: Send this back as planHash in a decision. A decision on a changed plan is refused 409 plan_changed.
+        planCounts:
+          type: array
+          maxItems: 16
+          items:
+            $ref: modules/workflow.yaml#/components/schemas/PlanCount
+        irreversibleCount:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        blockedCount:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        outcome:
+          $ref: modules/workflow.yaml#/components/schemas/RequestOutcome
+        definitionName:
+          type: [string, "null"]
+          maxLength: 256
+        definitionVersion:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 2147483647
+        previousRequestId:
+          type: [string, "null"]
+          format: uuid
+          description: The Request this one was resubmitted or retried from.
+        externalTicket:
+          type: [string, "null"]
+          maxLength: 256
+          description: The ITSM ticket reference, read from the linked operation's write-once external reference.
+        decisions:
+          type: array
+          maxItems: 200
+          items:
+            $ref: modules/workflow.yaml#/components/schemas/RequestDecision
+    RequestItem:
+      description: One recorded plan row.
+      type: object
+      required: [index, effect, irreversible, blocked, blockedReason, targetName, targetObjectGuid, connectionId, userPrincipalName, container]
+      properties:
+        index:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        effect:
+          $ref: modules/workflow.yaml#/components/schemas/RequestItemEffect
+        irreversible:
+          type: boolean
+        blocked:
+          type: boolean
+        blockedReason:
+          type: [string, "null"]
+          maxLength: 512
+        targetName:
+          type: string
+          maxLength: 512
+          description: The name to show for the target as planned. A label, never a key.
+        userPrincipalName:
+          type: [string, "null"]
+          maxLength: 1024
+          description: The userPrincipalName the recorded plan sets for the target; null when the plan does not set one.
+        container:
+          type: [string, "null"]
+          maxLength: 2048
+          description: >-
+            The distinguished name of the container a create is planned into, resolved from the plan's parent objectGUID in the synced
+            inventory; null for any other row, or when the parent is not known there.
+        targetObjectGuid:
+          type: [string, "null"]
+          format: uuid
+          description: The target's objectGUID when it already exists; null for a create. A link built from it goes through the objects module's permission.
+        connectionId:
+          type: [string, "null"]
+          format: uuid
+    RequestItemPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: modules/workflow.yaml#/components/schemas/RequestItem
+        nextCursor:
+          type: [string, "null"]
+          maxLength: 1024
+          description: Pass back as cursor for the next page; null on the last page.
+    ApproveRequestBody:
+      type: object
+      required: [planHash]
+      additionalProperties: false
+      properties:
+        planHash:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The plan hash of the Request as the caller read it.
+        comment:
+          type: string
+          minLength: 1
+          maxLength: 1000
+    RejectRequestBody:
+      type: object
+      required: [planHash, reason]
+      additionalProperties: false
+      properties:
+        planHash:
+          type: string
+          minLength: 1
+          maxLength: 128
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          description: Shown to the requester.
+    WithdrawRequestBody:
+      type: object
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          description: Shown to the requester when a tenant-owner or workflow.admin holder withdraws someone else's Request.

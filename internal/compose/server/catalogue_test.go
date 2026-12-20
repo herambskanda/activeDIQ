@@ -8,6 +8,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/compose/config"
 	"github.com/skenzeriq/activediq/internal/directory"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/store/owners"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -16,7 +17,7 @@ import (
 // Every permission a built-in role holds and every module-declared one is in the catalogue, sorted and unique.
 func TestPermissionCatalogueIsComplete(t *testing.T) {
 	c := bootedCatalogue()
-	for _, p := range append([]string{"directory.read", "siem.destination.read", "operation.approve", "objects.user.delete"}, "connections.takeover.attest", "reports.run", "reports.export", "reports.schedule", "reports.schedule.manage_all", "reports.deliver.external", "bitlocker.key.read", "notify.settings.read") {
+	for _, p := range append([]string{"directory.read", "siem.destination.read", "operation.approve", "objects.user.delete"}, "connections.takeover.attest", "reports.run", "reports.export", "reports.schedule", "reports.schedule.manage_all", "reports.deliver.external", "bitlocker.key.read", "workflow.request", "workflow.define", "workflow.admin", "notify.settings.read") {
 		if !c.Has(p) {
 			t.Errorf("catalogue lacks %q", p)
 		}
@@ -31,6 +32,17 @@ func TestPermissionCatalogueIsComplete(t *testing.T) {
 	}
 	if checkCatalogue(nil) == nil || checkCatalogue(apihost.Permissions{"a", ""}) == nil {
 		t.Error("an empty catalogue or an empty name must fail")
+	}
+}
+
+// Every control-plane entry is a family ("x.") or one exact catalogued permission name, so a name is
+// never written as a prefix that would also capture another.
+func Test_control_plane_prefixes_are_families_or_catalogued_names(t *testing.T) {
+	c := bootedCatalogue()
+	for _, p := range authz.NeverCrossPrefixes() {
+		if !strings.HasSuffix(p, ".") && p != "inventory.tier0_" && !c.Has(p) {
+			t.Errorf("%q is neither a family nor a catalogued permission", p)
+		}
 	}
 }
 

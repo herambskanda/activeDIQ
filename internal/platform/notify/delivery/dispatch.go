@@ -20,6 +20,8 @@ const (
 	CodeRecipientExternal = "recipient_external" // RequireInternal and the address is outside the allowed domains (SX-5)
 	CodeInvalidAddress    = "invalid_address"
 	CodeNoAddress         = "no_address" // the account has no mail address
+	// CodeMailNotConfigured: there was no relay when the message was due, so it is never sent.
+	CodeMailNotConfigured = "mail_not_configured"
 	CodeNoRenderer        = "no_renderer"
 	CodeRenderFailed      = "render_failed"
 	CodeCredentials       = "credentials_unavailable" // the relay's sealed AUTH password could not be opened (transient: the key provider may be down)

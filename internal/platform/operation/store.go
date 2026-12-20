@@ -340,6 +340,10 @@ func (u *run) persistHeld(ctx context.Context, steps []StepPlan, hold HoldReason
 		if err := setOperationState(ctx, tx, u.req.Tenant, string(u.req.Operation), OpPlanned, OpAwaitingApproval); err != nil {
 			return err
 		}
+		if err := u.r.onHeld(ctx, tx, HeldOperation{Tenant: u.req.Tenant, Operation: string(u.req.Operation), Action: u.d.ID,
+			PlanHash: u.planHash, Hold: hold, Origin: u.req.Origin, Chain: u.req.Actor, LinkRef: u.req.LinkRef, Items: len(steps)}, ref); err != nil {
+			return err
+		}
 		return u.r.emit(ctx, tx, audit.Event{ID: u.eventID, Kind: KindOperationHeld, Actor: u.req.Actor,
 			Key: step.Key{Operation: u.req.Operation}, Outcome: audit.Success, Reason: string(hold), PlanHash: u.planHash,
 			Details: detail("hold", string(hold))})

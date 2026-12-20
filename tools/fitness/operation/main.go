@@ -50,6 +50,12 @@ func main() {
 		os.Exit(2)
 	}
 	rep.Violations = append(rep.Violations, o4...)
+	pv, err := CheckProvenance(*root)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fitness-operation:", err)
+		os.Exit(2)
+	}
+	rep.Violations = append(rep.Violations, pv...)
 	o3, o3rep, err := CheckO3(*root, *adr)
 	if err != nil {
 		// Fail closed, as for the type-aware half of O1: a tree O3 cannot load or type-check never

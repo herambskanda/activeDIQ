@@ -3,6 +3,7 @@ package rbac
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -112,6 +113,63 @@ func TestGroupSubjectNeverCarriesControlPlane(t *testing.T) {
 	b := newAz(t, fakeSrc{sub: []Assignment{owner}}, WithMembership(fakeMembers{g: member}))
 	if err := b.Authorize(ctxT(), human(acct), del, userTarget, userFacts); !errors.Is(err, ErrDenied) {
 		t.Fatalf("tenant-owner through a group: %v", err)
+	}
+}
+
+// K9: workflow.admin and workflow.define are personal. CheckGrantable is the refusal Grant applies.
+func Test_workflow_admin_define_control_plane(t *testing.T) {
+	for _, p := range []authz.Permission{"workflow.admin", WorkflowDefine} {
+		role := RoleView{Name: "custom", Tier: Tier1, Permissions: []authz.Permission{p}}
+		for _, s := range []SubjectRef{
+			{Kind: SubjectGroup, Connection: conn, Group: grpGUID},
+			{Kind: SubjectAutomation, Automation: policy},
+		} {
+			if err := CheckGrantable(role, s); !errors.Is(err, ErrControlPlanePersonal) {
+				t.Errorf("%s to %s: got %v, want ErrControlPlanePersonal", p, s.Kind, err)
+			}
+		}
+		if err := CheckGrantable(role, SubjectRef{Kind: SubjectAccount, Account: acct}); err != nil {
+			t.Errorf("%s to an account: %v", p, err)
+		}
+		if !authz.NeverCrosses(p) {
+			t.Errorf("%s must not cross a correlation", p)
+		}
+	}
+}
+
+func Test_workflow_request_stays_ordinary(t *testing.T) {
+	const p authz.Permission = "workflow.request"
+	role := RoleView{Name: "custom", Tier: Tier2, Permissions: []authz.Permission{p}}
+	for _, s := range []SubjectRef{
+		{Kind: SubjectGroup, Connection: conn, Group: grpGUID},
+		{Kind: SubjectAutomation, Automation: policy},
+	} {
+		if err := CheckGrantable(role, s); err != nil {
+			t.Errorf("%s to %s: %v", p, s.Kind, err)
+		}
+	}
+	if authz.NeverCrosses(p) {
+		t.Errorf("%s must stay ordinary", p)
+	}
+}
+
+// Decision K9 grants. The tenant owner holds every permission by rule, so it lists none of them.
+func Test_workflow_built_in_grants(t *testing.T) {
+	want := map[authz.Permission][]string{
+		"workflow.request": {"platform-administrator", "helpdesk-operator"},
+		"workflow.admin":   {"platform-administrator"},
+		WorkflowDefine:     nil,
+	}
+	for p, roles := range want {
+		var got []string
+		for _, r := range BuiltInRoles() {
+			if slices.Contains(r.Permissions, p) {
+				got = append(got, r.Name)
+			}
+		}
+		if !slices.Equal(got, roles) {
+			t.Errorf("%s held by %v, want %v", p, got, roles)
+		}
 	}
 }
 

@@ -24,7 +24,16 @@ const (
 	HoldStepUp         HoldReason = "step_up"
 	HoldUndoNeededAppr HoldReason = "undo_needed_approval"
 	HoldGate           HoldReason = "gate"
+	// HoldITSMOrigin holds every ITSM-originated write no gate definition claimed (K8).
+	HoldITSMOrigin HoldReason = "itsm_origin"
+	// HoldLinkedRequest holds every operation that resubmits a workflow Request, so a new plan no
+	// definition matches is never run unapproved. A gate allow does not release it.
+	HoldLinkedRequest HoldReason = "linked_request"
 )
+
+// HoldReasons lists every recorded hold reason. The operations_hold_reason_check constraint must list
+// exactly these (migrations.TestHoldReasonCheckMatchesKernel).
+var HoldReasons = []HoldReason{HoldBlastRadius, HoldIrreversible, HoldStepUp, HoldUndoNeededAppr, HoldGate, HoldITSMOrigin, HoldLinkedRequest}
 
 // PermApprove is the permission the kernel's single approval requires over every item (rule 8).
 const PermApprove authz.Permission = "operation.approve"
@@ -39,10 +48,12 @@ const (
 	OriginReport     = "report_results"
 	OriginUndo       = "undo"
 	OriginMigration  = "migration"
+	OriginITSM       = "itsm"
 )
 
 var validOrigins = map[string]bool{OriginConsole: true, OriginAPI: true, OriginCSV: true, OriginWorkflow: true,
-	OriginAutomation: true, OriginReport: true, OriginUndo: true, OriginMigration: true}
+	OriginAutomation: true, OriginReport: true, OriginUndo: true, OriginMigration: true,
+	OriginITSM: true}
 
 // Settings are the tenant settings the kernel's hold rules read.
 type Settings interface {
@@ -72,10 +83,14 @@ func kernelHold(in holdInput) HoldReason {
 		return HoldUndoNeededAppr
 	case !in.req.FreshStepUp && !canStepUp(chain) && in.d.NeedsStepUp(in.input):
 		return HoldStepUp
-	case in.req.MaxObjects > 0 && in.items > in.req.MaxObjects && in.req.Origin == OriginAutomation:
+	case in.req.MaxObjects > 0 && in.items > in.req.MaxObjects && (in.req.Origin == OriginAutomation || in.req.Origin == OriginITSM):
 		return HoldBlastRadius
 	case in.worst == Irreversible && in.irrevSetting:
 		return HoldIrreversible
+	case in.req.Origin == OriginITSM: // last: any other kernel reason keeps its own rules
+		return HoldITSMOrigin
+	case in.req.LinkRef != "": // last: any other kernel reason keeps its own rules
+		return HoldLinkedRequest
 	}
 	return HoldNone
 }
@@ -111,7 +126,13 @@ type Approval struct {
 // kernel asks in both directions.
 type Provenance interface {
 	// Tied reports whether `actor` did any of (a) to (e) to `subject` since `since`, through activeDIQ.
-	Tied(ctx context.Context, actor, subject authority.PrincipalID, since time.Time) (bool, error)
+	// The kinds matter: only an API token or an automation policy may have no account; for any other
+	// principal a missing account is an error, never "not tied".
+	Tied(ctx context.Context, t tenant.ID, actor, subject authority.Principal, since time.Time) (bool, error)
+	// Unexplained reports whether the approver joined a group through which it holds operation.approve
+	// since `since`, by inventory history, with no add made through activeDIQ. That approval is allowed
+	// but alerts the tenant-owners.
+	Unexplained(ctx context.Context, t tenant.ID, approver authority.Principal, since time.Time) (bool, error)
 }
 
 // Alerter records a security alert for the tenant-owner accounts, in the transaction that decides what

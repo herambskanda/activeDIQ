@@ -66,7 +66,7 @@ var o8Manifest = []o8Clause{
 	{ID: "O8.approval-refusals", Rule: "an approval with a stale plan_hash, by the initiator, by an API token, without step-up for an Irreversible operation, or by a sock-puppet account in either direction is refused", Needs: "pg",
 		Tests: []o8Test{{opDir, "TestApprovals"}}},
 	{ID: "O8.approver-credential-change", Rule: "an approver whose password or sign-in binding the initiator changed is refused", Needs: "pg",
-		Gap: "the runner asks Provenance.Tied in both directions (TestApprovals, sock puppet); the production Provenance implementation that answers (e) does not exist on main yet, so only the port contract is pinned — follow-up T-0831"},
+		Tests: []o8Test{{"internal/compose/server", "TestProvenanceDirectory"}}},
 	{ID: "O8.clearance-replay", Rule: "a Clearance replayed for a different step or operation is refused", Needs: "fake",
 		Tests: []o8Test{{stepD, "TestClearanceReplayRefused"}, {stepD, "TestRevokedStepAndClearanceDie"}}},
 	{ID: "O8.approval-accepted", Rule: "an approval by a directory-admitted account not tied to the initiator is accepted", Needs: "pg",
