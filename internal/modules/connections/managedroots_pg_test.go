@@ -75,6 +75,10 @@ func (routesProvenance) Tied(context.Context, tenant.ID, authority.Principal, au
 	return false, nil
 }
 
+func (routesProvenance) Unexplained(context.Context, tenant.ID, authority.Principal, time.Time) (bool, error) {
+	return false, nil
+}
+
 func rootsBody(roots ...string) string {
 	b, _ := json.Marshal(map[string]any{"roots": append([]string{}, roots...)})
 	return string(b)
