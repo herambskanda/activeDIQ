@@ -23,6 +23,8 @@ type HeldOperation struct {
 	Chain     authority.Chain
 	// LinkRef is the Request this operation resubmits, or empty.
 	LinkRef string
+	// RetryOf is the operation whose failed items this plans again, or empty (set with LinkRef).
+	RetryOf string
 	// Items is the number of items in the plan held.
 	Items int
 }

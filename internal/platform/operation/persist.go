@@ -64,6 +64,8 @@ type opRecord struct {
 	PinExact bool
 	// LinkRef is the Request this operation resubmits, or empty (write-once).
 	LinkRef string
+	// RetryOf is the operation whose failed items this one plans again, or empty (write-once).
+	RetryOf string
 }
 
 type chainJSON struct {
@@ -73,7 +75,7 @@ type chainJSON struct {
 const opColumns = `id::text, action_id, action_version, origin, requester_id, requester_kind, via, state,
   COALESCE(plan_hash, ''), plan_revision, plan_valid_until, pins, dsa_guids, input, COALESCE(hold_reason, ''),
   COALESCE(request_ref, ''), COALESCE(max_objects, 0), step_up_fresh, COALESCE(approved_by, ''),
-  COALESCE(approved_plan_hash, ''), chunk_size, pin_exact, COALESCE(link_ref::text, '')`
+  COALESCE(approved_plan_hash, ''), chunk_size, pin_exact, COALESCE(link_ref::text, ''), COALESCE(retry_of::text, '')`
 
 const selectOp = `SELECT ` + opColumns + ` FROM public.operations WHERE tenant_id = $1::uuid AND id = $2::uuid`
 const selectOpLocked = selectOp + ` FOR UPDATE`
@@ -84,7 +86,7 @@ func scanOp(row interface{ Scan(...any) error }) (opRecord, error) {
 	var kind, state, action, hold string
 	err := row.Scan(&o.ID, &action, &o.Version, &o.Origin, &o.Chain.Requester.ID, &kind, &via, &state,
 		&o.PlanHash, &o.Revision, &o.ValidUntil, &pins, &dsas, &o.Input, &hold, &o.RequestRef, &o.MaxObjects,
-		&o.StepUpFresh, &o.ApprovedBy, &o.ApprovedHash, &o.ChunkSize, &o.PinExact, &o.LinkRef)
+		&o.StepUpFresh, &o.ApprovedBy, &o.ApprovedHash, &o.ChunkSize, &o.PinExact, &o.LinkRef, &o.RetryOf)
 	if err != nil {
 		if store.IsNoRows(err) {
 			return opRecord{}, ErrNotFound
