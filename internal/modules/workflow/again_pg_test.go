@@ -11,6 +11,7 @@ import (
 func TestAgainByANonRequesterIsNotFound(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		r := newWriteRig(t, s)
+		r.h.Kernel = &fakeKernel{} // the replay calls need the decision kernel present; the refusal comes before it is used
 		count := func() string { return r.text(`SELECT count(*)::text FROM public.workflow_requests`) }
 		before := count()
 		for _, user := range []string{bob, admin} {
