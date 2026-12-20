@@ -151,7 +151,7 @@ func draftDefine[In any](id operation.ActionID, kind audit.Kind, input operation
 	return operation.Define(operation.Typed[In, draftPayload, draftOutcome]{
 		Descriptor: operation.Descriptor{
 			ID: id, Version: 1, Permission: rbac.WorkflowDefine, ScopeClass: authz.ScopeTenant, Input: input,
-			Target: operation.TargetStore, Reversibility: operation.Lossy, AuditKind: kind, ControlPlane: true,
+			Target: operation.TargetStore, TargetClass: targetClassDefinition, Reversibility: operation.Lossy, AuditKind: kind, ControlPlane: true,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in In) ([]operation.TypedStep[draftPayload], error) {
 			tenant, err := planTenant(ctx, pc.Tx)

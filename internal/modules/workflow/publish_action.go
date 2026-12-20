@@ -107,7 +107,7 @@ func publishAction(status rbac.OwnerStatus) (operation.Action, error) {
 		Descriptor: operation.Descriptor{
 			ID: PublishActionID, Version: 1, Permission: rbac.WorkflowDefine, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/WorkflowDefinitionPublishInput",
-			Target: operation.TargetStore, Reversibility: operation.Lossy, AuditKind: AuditPublished,
+			Target: operation.TargetStore, TargetClass: targetClassDefinition, Reversibility: operation.Lossy, AuditKind: AuditPublished,
 			StepUp: true, ControlPlane: true,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in publishInput) ([]operation.TypedStep[publishPayload], error) {
