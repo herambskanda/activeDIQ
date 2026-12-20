@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -33,6 +34,8 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitest"
+	"github.com/skenzeriq/activediq/internal/platform/authn"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
@@ -48,6 +51,19 @@ const (
 )
 
 var rootsLabKeys atomic.Int64
+
+// rootsDoor is the report tests' door with the real session the lab made, so the module's own step-up check
+// reads a genuinely fresh session.
+type rootsDoor struct {
+	rptDoor
+	sid string
+}
+
+func (d rootsDoor) Authenticate(r *http.Request) (apihost.Principal, error) {
+	p, err := d.rptDoor.Authenticate(r)
+	p.SessionID = d.sid
+	return p, err
+}
 
 // rootsLab is one booted lab with the connections module's route over it.
 type rootsLab struct {
@@ -102,9 +118,36 @@ func newRootsLab(t *testing.T, s *storetest.Server) *rootsLab {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The route needs a real fresh step-up (the module reads it from the session store): one active local
+	// account with a session whose MFA time is now. Nothing in the module is stubbed.
+	sess, err := authn.New(authn.Config{DB: l.db, Audit: l.ch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	accts, err := authn.NewAccounts(l.db, sess, rbac.Owners{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acct, err := accts.Create(l.started, authn.NewAccount{Tenant: l.tid, Kind: authn.KindLocal, DisplayName: "roots-lab", CreatedBy: "system"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accts.SetState(l.started, l.tid, acct.ID, authn.AccountActive, authority.Chain{Requester: authority.Principal{ID: "system", Kind: authority.System}}); err != nil {
+		t.Fatal(err)
+	}
+	ep, err := sess.Epoch(l.started, l.tid, acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mfa := time.Now()
+	made, err := sess.Create(l.started, authn.CreateInput{Tenant: l.tid, Account: acct.ID, Methods: []string{"password", "totp"},
+		MFAAt: &mfa, AuthorityFactorAt: &mfa, ClientIP: netip.MustParseAddr("192.0.2.7"), Epoch: ep})
+	if err != nil {
+		t.Fatal(err)
+	}
 	late := &connection.LateService{}
 	late.Bind(l.svc)
-	contrib, _, err := bootModules(l.started, platform.Deps{DB: l.db, Jobs: jreg, Audit: l.ch, Authz: overrideOnly{},
+	contrib, _, err := bootModules(l.started, platform.Deps{DB: l.db, Jobs: jreg, Audit: l.ch, Authz: overrideOnly{}, StepUp: &authn.StepUp{Sessions: sess},
 		ReadScopes: &rbac.LateReadScopes{}, Runner: runner}, capability.NewSet(capability.DirectoryAD),
 		directory.Services{Connection: l.conns, Lifecycle: late, Roots: probe, Inventory: inventory.NewReader(l.db, nil)}, owners.Lookup)
 	if err != nil {
@@ -130,7 +173,7 @@ func newRootsLab(t *testing.T, s *storetest.Server) *rootsLab {
 	if err != nil {
 		t.Fatal(err)
 	}
-	door := rptDoor{}
+	door := rootsDoor{rptDoor{}, made.Session.ID}
 	api, err := apihost.Build(doc, tags, pol, apitest.Catalogue(doc), apihost.Ports{Authn: door, Authz: door, Limits: door, StepUp: door})
 	if err != nil {
 		t.Fatal(err)
