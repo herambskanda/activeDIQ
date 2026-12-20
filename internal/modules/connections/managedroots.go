@@ -119,7 +119,7 @@ func checkRoots(ctx context.Context, tid tenant.ID, id connection.ID, set []stri
 
 func managedRootsDescriptor(id operation.ActionID) operation.Descriptor {
 	return operation.Descriptor{
-		ID: id, Version: 1, Permission: ManagePermission, ScopeClass: authz.ScopeTenant,
+		ID: id, Version: 1, Permission: ManagePermission, ScopeClass: authz.ScopeTenant, TargetClass: rbac.TargetClassTenant,
 		Input: "#/components/schemas/ConnectionManagedRootsSet", Target: operation.TargetStore,
 		// An undo cannot probe the previous roots; the way back is a new set.
 		Reversibility: operation.Irreversible,
