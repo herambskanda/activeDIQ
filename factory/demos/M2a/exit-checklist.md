@@ -1,6 +1,6 @@
 ---
 title: M2a exit checklist
-date: 2026-12-16
+date: 2026-12-20
 status: draft
 owner: factory-director
 ---
@@ -9,12 +9,12 @@ owner: factory-director
 
 Runs in order. **NEEDS NIGHT LOCK** = needs Docker or dc1, so it takes `flock /home/khushi/AD/workflow/.docker.lock` (dc1 also `lab/windows/bin/with-dc1-lock`), in the controller's slot. Daytime Docker runs are banned. dc1 power-on needs the user's yes relayed by the controller. Never start containers or `go run ./tools/fitness/*` outside the lock. Run commands in the demo tree (detached worktree of main; record its `git rev-parse HEAD`).
 
-State on 16 Dec: main `1decf9867` (plus roadmap docs); `make ci` passed during the landing (`logs/m2a-land8.log`); 31/34 pieces; candidate `.leads/m2a-land5` not landed. F1 dc1 (network cut not run) and F4 dc1 PASS. The 15 Dec report truth test and 50k speed test both **FAILED**. Exit not done; see "Acceptance evidence" below.
+State on 20 Dec: batch 2 landed (`c2c5b2d41`); main is `48de49892` with M2b, M2c 1A and M2d on top. Steps 2 and 3 are done (known-limitations has no `?` rows). Open: steps 4, 4b, 8 (report proof, night), 9 (rehearsal), 10-12. No lab run without a `queue-run.sh` slot and a controller go; M2b holds the lab first. State on 16 Dec: main `1decf9867` (plus roadmap docs); `make ci` passed during the landing (`logs/m2a-land8.log`); 31/34 pieces; candidate `.leads/m2a-land5` not landed. F1 dc1 (network cut not run) and F4 dc1 PASS. The 15 Dec report truth test and 50k speed test both **FAILED**. Exit not done; see "Acceptance evidence" below.
 
 | # | Step | Who | Command / action | Docker or dc1? | Evidence to keep |
 |---|---|---|---|---|---|
 | 1 | Pin the demo SHA | director | `git -C <demo tree> rev-parse HEAD`; write it into `demo-script.md` | no | SHA in demo-script |
-| 2 | Land F2 S5 and S3 (candidate tree `.leads/m2a-land5`); S3 profile is done, S4 is a follow-up, not built | director | prescreen and land with the next batch | no | `factory/demos/evidence/T-2627/first-sync-profile.md` |
+| 2 | DONE (landed `0bfb17706`, `c2c5b2d41`): Land F2 S5 and S3 (candidate tree `.leads/m2a-land5`); S3 profile is done, S4 is a follow-up, not built | director | prescreen and land with the next batch | no | `factory/demos/evidence/T-2627/first-sync-profile.md` |
 | 3 | Each deferral names a milestone | director | fill the `?` rows in `known-limitations.md` | no | the file |
 | 4 | `make ci` on main | night runner | `flock /home/khushi/AD/workflow/.docker.lock make ci` (landings use `ACTIVEDIQ_CI_HEADROOM=12`) | NEEDS NIGHT LOCK | `logs/m2a-exit-ci.log`, last line and EXIT |
 | 4b | Fitness nightly on main | night runner | `flock .../.docker.lock make fitness-nightly` | NEEDS NIGHT LOCK | `logs/m2a-exit-fitness-nightly.log` |

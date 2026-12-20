@@ -1,13 +1,13 @@
 ---
 title: M2a demo script, Find and report
-date: 2026-12-15
+date: 2026-12-20
 status: draft
 owner: factory-director
 ---
 
 # M2a demo: Find and report (draft, written from the tracker and logs, not yet rehearsed)
 
-**Build:** main `1decf9867` (tree `aaa93f2bde3c`; the S7 lab proofs below ran on earlier proof trees: add-a-directory `2c267ab71`, history `7c6484462`, mail `e3a7f56ff`; see `exit-checklist.md`, "Acceptance evidence"). Set the final demo SHA to the exact `git rev-parse HEAD` of the demo tree before the sitting.
+**Build:** main `48de49892` (20 Dec; M2a batch 2 `c2c5b2d41`, M2b/M2c `4a2ca28b6` and M2d `57ef78dea` are all in it; the SHA is not final until the sitting day). The S7 lab proofs below ran on earlier proof trees: add-a-directory `2c267ab71`, history `7c6484462`, mail `e3a7f56ff`; see `exit-checklist.md`, "Acceptance evidence"). Set the final demo SHA to the exact `git rev-parse HEAD` of the demo tree before the sitting.
 **Where:** the build host desktop, production build (CEO Q2), Samba lab for the directory; dc1 only for scene 1.
 **Evidence paths** below are under `/home/khushi/AD/workflow/logs/` unless stated. "NOT YET PROVEN" means no passing log exists for that claim.
 Nothing here was run by the writer; each line points at a log someone else produced.
