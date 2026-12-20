@@ -25,12 +25,7 @@ import { t } from "./messages";
 import { requestPath, REQUESTS_PATH } from "./paths";
 import { RequestTimeline } from "./timeline";
 import { effectText, isOpen, isPolled, isRunning, requestNumber, StateChip } from "./status";
-import {
-  type RequestAlert,
-  type RequestDetail,
-  type RequestItem,
-  WorkflowError,
-} from "./types";
+import { type RequestAlert, type RequestDetail, type RequestItem, WorkflowError } from "./types";
 import { asWorkflowError, useAsync } from "./use-async";
 
 /** A running request re-reads itself so the page follows the result. */

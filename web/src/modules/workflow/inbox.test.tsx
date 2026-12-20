@@ -42,7 +42,10 @@ const page = (items: RequestSummary[], over: Partial<RequestPage> = {}): Request
 });
 
 const apiWith = (listRequests: WorkflowApi["listRequests"]) =>
-  ({ listRequests, getCounts: vi.fn(async () => ({ toApprove: 0, mine: 0 })) }) as unknown as WorkflowApi;
+  ({
+    listRequests,
+    getCounts: vi.fn(async () => ({ toApprove: 0, mine: 0 })),
+  }) as unknown as WorkflowApi;
 
 let host: HTMLElement;
 let root: Root;

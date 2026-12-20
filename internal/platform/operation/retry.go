@@ -32,9 +32,9 @@ func (r *Runner) RetryDirectory(ctx context.Context, t tenant.ID, actor authorit
 // step, else the GUID of its target.
 func coverageKey(sp StepPlan) string {
 	if !sp.Subject.IsZero() {
-		return "subject:" + sp.Subject.String()
+		return "composite/" + sp.Subject.String()
 	}
-	return "target:" + sp.Target.GUID
+	return "target/" + sp.Target.GUID
 }
 
 // retryFilter keeps, from a fresh plan of a retry, only the steps whose coverage key belongs to an item of

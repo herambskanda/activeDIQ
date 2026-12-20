@@ -25,7 +25,9 @@ export function timelineEvents(d: RequestDetail): readonly TimelineEvent[] {
       : [{ kind: "follows", requestId: d.previousRequestId } as const]),
     { kind: "submitted", at: r.submittedAt, by: r.requester.displayName },
     ...decisions.map((x) => ({ kind: "decision", at: x.decidedAt, decision: x }) as const),
-    ...(isOpen(r.state) ? [] : [{ kind: "finished", state: stateText(r.state, d.outcome) } as const]),
+    ...(isOpen(r.state)
+      ? []
+      : [{ kind: "finished", state: stateText(r.state, d.outcome) } as const]),
   ];
 }
 

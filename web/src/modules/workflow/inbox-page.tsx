@@ -116,9 +116,7 @@ export function InboxBody({
     return (
       <StatePanel
         title={ti("emptyTitle")}
-        actions={
-          <Link to={REQUESTS_PATH}>{ti("emptyAction")}</Link>
-        }
+        actions={<Link to={REQUESTS_PATH}>{ti("emptyAction")}</Link>}
       >
         <p>{ti("emptyBody")}</p>
       </StatePanel>

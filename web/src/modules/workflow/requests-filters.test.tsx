@@ -54,7 +54,11 @@ afterEach(async () => {
 function api(listRequests: WorkflowApi["listRequests"]): WorkflowApi {
   return {
     getSettings: vi.fn(async () => ({ enabled: true })),
-    getAlertSettings: vi.fn(async () => ({ alertsEnabled: true, notifyAdmins: true, emailEnabled: true })),
+    getAlertSettings: vi.fn(async () => ({
+      alertsEnabled: true,
+      notifyAdmins: true,
+      emailEnabled: true,
+    })),
     getCounts: vi.fn(async () => ({ toApprove: 0, mine: 0 })),
     listRequests,
   } as unknown as WorkflowApi;
@@ -90,7 +94,11 @@ describe("Requests list paging and filters", () => {
     expect(next).toBeDefined();
     await act(async () => next?.click());
     await flush();
-    expect(list.mock.calls.at(-1)?.[0]).toMatchObject({ state: "closed", q: "users", cursor: "c2" });
+    expect(list.mock.calls.at(-1)?.[0]).toMatchObject({
+      state: "closed",
+      q: "users",
+      cursor: "c2",
+    });
     expect(host.textContent).toContain("Create 2 users");
     expect(window.location.search).toContain("cursor=c2");
   });
