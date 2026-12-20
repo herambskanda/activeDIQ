@@ -1328,4 +1328,6 @@ A closed Request whose operation ended `partially_succeeded` or `failed` is retr
 - **Ownership and sources.** `RetryDirectory` has the preconditions of `ResubmitDirectory` (requester of the source operation; `linkRef` is that operation's `request_ref`; origin, secret-input, composite and size refusals), with source state `partially_succeeded` or `failed` in place of `rejected`. The idempotency hash is over `retry`, the source Request and the client key, so a resubmit and a retry never share a key.
 - **No new authority.** The filter only removes steps from a plan the kernel built under the requester's current scope. It cannot add a target, and the held operation is approved over the filtered plan's hash.
 
+- **Residual risk.** Only items in state `failed` are retried: skipped, blocked and cancelled items are not. The retry plan is a fresh diff against live state, so the approver approves that plan, not the original one. A failed item that shares a coverage key with a non-failed item makes the whole retry fail closed (`plan_failed`). A chunked input is refused (`ErrLinkedTooLarge`).
+
 Behaviour is enforced by `TestRetryFilter*` (`internal/platform/operation`) and `TestRetryFailedItemsRegates` (`internal/modules/workflow`). Migration 0144.

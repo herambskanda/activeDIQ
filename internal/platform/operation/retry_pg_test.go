@@ -58,6 +58,30 @@ func TestRetryFilter(t *testing.T) {
 				t.Fatal("retry_of was cleared")
 			}
 		})
+		notHeld := func(t *testing.T, key string) {
+			t.Helper()
+			sub, _ := p.r.RetryDirectory(ctx, p.tn, alice, id, retrySourceRequest, key, false, nil)
+			if sub.State == OpAwaitingApproval || sub.State == OpApproved || sub.State == OpQueued {
+				t.Fatalf("a retry that must fail closed reached %s", sub.State)
+			}
+		}
+		stepPlan := func(item int) string {
+			return p.owner(`SELECT plan::text FROM public.operation_steps WHERE operation_id = $1::uuid AND item_no = $2`, id, item)[0]
+		}
+		t.Run("a failed item sharing its key with a finished item fails the whole retry", func(t *testing.T) {
+			finished := stepPlan(2)
+			defer p.exec(`UPDATE public.operation_steps SET plan = $3::jsonb WHERE operation_id = $1::uuid AND item_no = $2`, id, 2, finished)
+			// Item 2 succeeded but now covers the same target as the failed item 1.
+			p.exec(`UPDATE public.operation_steps SET plan = $3::jsonb WHERE operation_id = $1::uuid AND item_no = $2`, id, 2, stepPlan(1))
+			notHeld(t, "k-shared")
+		})
+		t.Run("a failed item whose key is missing from the new plan fails the whole retry", func(t *testing.T) {
+			failed := stepPlan(1)
+			defer p.exec(`UPDATE public.operation_steps SET plan = $3::jsonb WHERE operation_id = $1::uuid AND item_no = $2`, id, 1, failed)
+			// The failed item now covers a target the stored input no longer plans.
+			p.exec(`UPDATE public.operation_steps SET plan = jsonb_set(plan, '{Target,GUID}', '"gone"') WHERE operation_id = $1::uuid AND item_no = $2`, id, 1)
+			notHeld(t, "k-missing")
+		})
 		t.Run("nothing failed, nothing planned", func(t *testing.T) {
 			p.exec(`UPDATE public.operation_items SET state = 'succeeded' WHERE operation_id = $1::uuid`, id)
 			sub, _ := p.r.RetryDirectory(ctx, p.tn, alice, id, retrySourceRequest, "k2", false, nil)
