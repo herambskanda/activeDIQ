@@ -1,7 +1,7 @@
 ---
 title: "Domain model v0"
 date: 2026-10-02
-updated: 2026-10-31
+updated: 2026-12-16
 status: review
 owner: heramb
 author: solution-architect
@@ -1712,7 +1712,9 @@ one is `cancelled`. Every pre-running state may go to `cancelled`.
 one Action applied to that target.
 **Key attributes:** `item_no` · `target` (GUID, or "to be created" with a planned display DN) ·
 `input_row` · `planned_diff` (attribute: before → after) · `steps[]` (`action_id`, `dc`,
-`state`, `outcome`, `read_back`, `inverse_input`, `reversibility`) · `state`.
+`state`, `outcome`, `read_back`, `inverse_input`, `reversibility`) · `state`. The object a verified
+create, move or restore step produced is recorded per step (`operation_directory_refs`: connection,
+naming context, GUID, container GUID, class; ADR-0005 amendment M2b-F4K).
 **Invariants.** I1 The idempotency key is `(operation, item, step)`; each claim carries an
 `attempt` fence (ADR-0005 rule 6). I2 The before-state captured at plan is re-checked at apply,
 inside `applying`. If it changed, the step fails `stale_state` and is never overwritten. I3 Verify reads back from the pinned DC that applied. If that DC stays unavailable past the verify window, it reads back from another DC, which the step records by name, or the step is `verify_failed` with reason `dc_unavailable` when the Tier-0 facts were read clean on some DC but the read-back could not be completed. Tier-0 facts still unreadable on every DC after the window are `tier0_after_write` instead (I5, fail closed) (ADR-0005 rules 5 and 7). I4 Inverse inputs contain no secrets,
@@ -2171,6 +2173,21 @@ migration importer (default off; no row means off). Every importer operation tha
 **Key attributes:** `importer_enabled` · `updated_at`.
 **Invariants.** I1 the runtime role can only read it until the settings Action lands (F5 S15).
 
+### DM-96 SecurityAlert · T · owner `platform/operation/opalert`
+**Definition.** One alert the operation kernel raises for the tenant owners (ADR-0005 rules 7 and 8,
+ADR-0009 §6), written in the transaction that decides what it is about.
+**Key attributes:** `alert_id` · `dedupe_key` · `reason` · `severity` (`high`, `critical`) · operation,
+item, step and attempt · initiator and subject principal IDs · `dc` · `source` · `findings` ·
+`created_at` · `delivered_at` · `pending_audited_at` · `settled_at`.
+**Invariants.** I1 one per (tenant, `dedupe_key`). I2 only the three delivery stamps change, each once
+(trigger). I3 the runtime role cannot delete. I4 it holds identifiers and reason codes, never names or values.
+
+### DM-97 SecurityAlertAck · T · insert-only · owner `platform/securityalerts`
+**Definition.** One tenant owner hiding one alert from their own view. It names a DM-96 row or an AN-8
+given-up notice, so it has no foreign key to either.
+**Key attributes:** `alert_id` · `principal_id` · `step_up` · `acked_at`.
+**Invariants.** I1 one per (tenant, alert, principal). I2 the runtime role can neither update nor delete.
+
 ---
 
 ## 9. ManageEngine concepts → activeDIQ entities
@@ -2415,6 +2432,7 @@ AC2 was re-checked by script: every ADM ID in scope lock §3.3 (123 IDs) appears
 
 ## Changelog
 
+- 2026-12-16 · M2b. DM-96 SecurityAlert and DM-97 SecurityAlertAck added; DM-42 names `operation_directory_refs`.
 - 2026-11-04 · T-0224. ENH-09 §9 applied: DM-37 gains `cooling_off_until`, `notice_state` (incl. `abandoned`), `last_used_step`, `failed_attempts`, `replaces`, I8-I11 and the directory-user principal kind; DM-38 factor enum `email_otp|sms_otp|totp`, new attributes, I5-I9, `consumed`; the ENH-09 audit event names are listed in full under DM-80.
 - 2026-10-27 · T-0388. DM-30.I7 lists the guarded classes of threat model §6.9 rule 5 (TM-D28) instead of the five original changes, and names the fitness function that forces Actions to declare the permission.
 - 2026-10-28 · T-0283. DM-37 authority factor (TM-D19 rules 1-2): `authn_webauthn_credentials.purpose` (`second_factor` for AN-10, `authority`; at most one active authority credential per account; AN-10 never reads `authority`). Anchor is recorded as the audit reason of `authn.authority.enrolled` (`ad_proof` or `owner_approval`, approval id on `authn.authority.approved`) rather than a column. New tenant tables `authn_authority_challenges`, `authn_authority_approvals` (15 min, single-use, approver is never the account) and `authn_authority_notices` (outbox: the account and every tenant-owner, per enrolment/reset/removal). DM-31.I3 is derived: a session's factor counts only while `authority_factor_at >= mfa_at` (`Session.AuthorityCurrent`), so a TOTP step-up ends it until the credential is used again; reset/remove clear it in every session of the account. Carried to authz as `Principal.AuthorityFactor` (deny by default; `authority_factor_missing` refusal in the hybrid gate).

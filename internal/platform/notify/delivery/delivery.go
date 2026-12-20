@@ -253,6 +253,53 @@ func (s *Deliveries) Enqueue(ctx context.Context, tx store.Tx, nd NewDelivery, b
 	return d, nil
 }
 
+// EnqueueEach queues one Delivery of nd to each account, in tx. nd names no recipient; each Delivery's
+// dedup key is nd.DedupKey + ":" + account, so a repeated fan-out queues nothing again.
+func (s *Deliveries) EnqueueEach(ctx context.Context, tx store.Tx, nd NewDelivery, accounts []string, by authority.Chain) error {
+	if nd.Recipient != (Recipient{}) {
+		return ErrInvalid
+	}
+	for _, a := range accounts {
+		one := nd
+		one.DedupKey, one.Recipient = nd.DedupKey+":"+a, Recipient{Account: a}
+		if _, err := s.Enqueue(ctx, tx, one, by); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// EnqueueEachNotSent records, in tx, that one message of nd was due to each account and is not sent: the
+// Delivery is stored already given up with code, so it is visible and audited, and configuring mail later
+// sends nothing. A Delivery that already exists under the dedup key and was attempted or finished is left.
+func (s *Deliveries) EnqueueEachNotSent(ctx context.Context, tx store.Tx, nd NewDelivery, accounts []string, by authority.Chain, code string) error {
+	if nd.Recipient != (Recipient{}) {
+		return ErrInvalid
+	}
+	for _, a := range accounts {
+		one := nd
+		one.DedupKey, one.Recipient = nd.DedupKey+":"+a, Recipient{Account: a}
+		d, err := s.Enqueue(ctx, tx, one, by)
+		if err != nil {
+			return err
+		}
+		if d.State != Queued || d.Attempts != 0 {
+			continue
+		}
+		upd, err := scan(tx.QueryRow(ctx, sqlRecordNotSent, d.ID, code))
+		if store.IsNoRows(err) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("delivery: record not sent: %w", err)
+		}
+		if err := s.audit.Append(ctx, tx, s.event(upd, KindGivenUp, by, audit.Failure, code, "account", time.Now().UTC())); err != nil {
+			return fmt.Errorf("delivery: audit not sent: %w", err)
+		}
+	}
+	return nil
+}
+
 func recipientKind(r Recipient) string {
 	if r.Account != "" {
 		return "account"

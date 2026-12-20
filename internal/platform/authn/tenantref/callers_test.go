@@ -32,6 +32,7 @@ var permitted = map[string]string{
 	"internal/modules/connections/tier0override.go":  "runner payload tenant, set in Plan from app.tenant_id of the runner transaction; handed to the activation hook (M2a-F3 S2)",
 	"internal/modules/connections/summary.go":        "p.Tenant (authenticated principal from apihost.PrincipalFrom; count runs inside WithTenant; security-reviewed in T-1923)",
 	"internal/modules/directory/handlers.go":         "p.Tenant (authenticated principal from apihost.PrincipalFrom)",
+	"internal/modules/directory/explorer.go":         "p.Tenant (authenticated session principal from apihost.PrincipalFrom, in explorerCall(), the only tenant source of the three Explorer handlers; token principals refused, every refusal returns the zero tenant; same rule as search.go; needs security review in M2b-F10)",
 	"internal/modules/directory/search.go":           "p.Tenant (authenticated session principal from apihost.PrincipalFrom; security-reviewed in T-1096)",
 	"internal/modules/directory/object.go":           "p.Tenant (authenticated session principal from apihost.PrincipalFrom; token principals refused; same rule as search.go; needs security review in M2a-F4 S2)",
 	"internal/modules/directory/object_history.go":   "p.Tenant (authenticated session principal from apihost.PrincipalFrom; token principals refused; same rule as object.go; needs security review in M2a-F4 S3)",
@@ -39,6 +40,10 @@ var permitted = map[string]string{
 	"internal/modules/migration/handlers.go":         "p.Tenant (authenticated session principal from apihost.PrincipalFrom, in caller(); token principals refused first, every refusal returns the zero tenant; both handlers resolve the tenant only via caller())",
 	"internal/modules/notify/credentials.go":         "runner payload tenant, set in Plan from PlanContext.Tenant (the runner's, never input); SetCredentials seals under it and the row is matched by app.tenant_id (T-1002)",
 	"internal/modules/notify/handlers.go":            "p.Tenant (authenticated console session principal from apihost.PrincipalFrom; token principals refused; security-reviewed in T-1003)",
+	"internal/modules/workflow/handlers.go":          "p.Tenant (authenticated session principal from apihost.PrincipalFrom, in viewer(); non-session principals refused first, every refusal is Forbidden with the zero tenant; admin permission then checked against that tenant)",
+	"internal/modules/workflow/publish.go":           "app.tenant_id of the runner transaction (parseTenant is only fed current_setting('app.tenant_id') in Plan; never request input)",
+	"internal/modules/workflow/alerts/mail.go":       "app.tenant_id of the delivery renderer transaction, never the Delivery's own tenant; unparseable fails closed with errRender",
+	"internal/modules/workflow/alerts/settings.go":   "tenantID handed in by SetWorkflowAlertSettings from the session tid (viewer(), same tx WithTenant); unparseable fails closed before any holder lookup",
 	"internal/modules/reports/handlers.go":           "p.Tenant (authenticated session principal from apihost.PrincipalFrom, in caller(); token principals refused first, every refusal returns the zero tenant; all 10 handlers resolve the tenant only via caller())",
 	"internal/modules/reports/schedule/render.go":    "app.tenant_id of the delivery renderer transaction (tenant-scoped tx setting)",
 	"internal/platform/audit/read/handlers.go":       "p.Tenant (authenticated principal from apihost.PrincipalFrom; audit-read permission enforced before search)",
@@ -48,6 +53,7 @@ var permitted = map[string]string{
 	"internal/platform/fleet/fleetsql/withdraw.go":   "p.Tenant (authenticated principal) compared to the tid argument",
 	"internal/platform/notify/syslog/http.go":        "p.Tenant (session principal)",
 	"internal/platform/rbac/grants.go":               "app.tenant_id set by store.WithTenant",
+	"internal/platform/securityalerts/http.go":       "p.Tenant (authenticated console session principal from apihost.PrincipalFrom; token principals refused, every refusal returns the zero tenant; both handlers resolve it only via caller(); security-reviewed in M2b)",
 }
 
 // scanRoots are the trees the T5 fitness check walks (tools/fitness/tenancy/static/run.go); cmd/ may

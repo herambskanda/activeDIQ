@@ -14,20 +14,28 @@ export function Banner({
   title,
   children,
   actions,
+  announce = "all",
 }: {
   readonly tone: BannerTone;
   readonly title?: string;
   readonly children?: ReactNode;
   /** Buttons or links; shown after the text, wrapping below it on a narrow screen. */
   readonly actions?: ReactNode;
+  /** "title": only the title is a live region, for a banner that holds lists and forms. */
+  readonly announce?: "all" | "title";
 }) {
+  const role = tone === "crit" ? "alert" : "status";
   return (
-    <div className={`diq-banner diq-banner--${tone}`} role={tone === "crit" ? "alert" : "status"}>
+    <div className={`diq-banner diq-banner--${tone}`} {...(announce === "all" ? { role } : {})}>
       <span className="diq-banner__glyph" aria-hidden="true">
         {GLYPH[tone]}
       </span>
       <div className="diq-banner__body">
-        {title !== undefined && <p className="diq-banner__title">{title}</p>}
+        {title !== undefined && (
+          <p className="diq-banner__title" {...(announce === "title" ? { role } : {})}>
+            {title}
+          </p>
+        )}
         {children !== undefined && <div className="diq-banner__text">{children}</div>}
       </div>
       {actions !== undefined && <div className="diq-banner__actions">{actions}</div>}

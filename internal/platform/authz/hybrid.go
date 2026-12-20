@@ -1,6 +1,9 @@
 package authz
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Hybrid gate (threat model §6.8, TM-D17 rules 1, 4 (g) and 5 (h)).
 //
@@ -60,7 +63,9 @@ type Derivation struct {
 }
 
 // neverCrossPrefixes name the permission families that administer RBAC, delegation scopes or
-// connections. Rule 5 (h): they are assigned only to the console account itself.
+// connections. Rule 5 (h): they are assigned only to the console account itself. An entry ends in "."
+// (a family) or is one exact permission name. The database guard holds the same list in
+// public.authz_control_plane_prefixes(): change both together (control_plane_prefixes_db_parity).
 var neverCrossPrefixes = []string{"rbac.", "authz.", "delegation.", "scope.", "connections.", "tenant.",
 	// inventory.tier0_ administers the Tier-0 designation itself (TM-D2, rule 5 (h)).
 	"inventory.tier0_",
@@ -76,9 +81,21 @@ var neverCrossPrefixes = []string{"rbac.", "authz.", "delegation.", "scope.", "c
 	// agentfleet. changes the policy every DC agent of the tenant enforces and the key that signs it
 	// (ADR-0007): configuration of the platform itself, assigned only to the console account.
 	"agentfleet.",
+	// compliance. places and lifts legal holds; lifting one lets retention destroy evidence: assigned only to
+	// the console account.
+	"compliance.",
+	// security. reads and hides the alerts about misuse of the platform itself (M2b): a correlated
+	// directory account must never see or silence them.
+	"security.",
 	// fleet. issues the tokens and certificates that admit a connector or agent to the tenant (ADR-0008):
 	// platform configuration, assigned only to the console account.
-	"fleet."}
+	"fleet.",
+	// workflow.admin and workflow.define: each configures the tenant's approval control, assigned only to the
+	// console account. Exact names, not the family: workflow.request is ordinary.
+	"workflow.admin", "workflow.define"}
+
+// NeverCrossPrefixes returns a copy of the entries NeverCrosses matches.
+func NeverCrossPrefixes() []string { return slices.Clone(neverCrossPrefixes) }
 
 // NeverCrosses reports whether permission p is one that never carries across a correlation.
 func NeverCrosses(p Permission) bool {

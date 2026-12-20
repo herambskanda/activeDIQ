@@ -180,7 +180,7 @@ func TestLabDirectoryReadsOverTheSharedFleetHub(t *testing.T) {
 			t.Fatal(err)
 		}
 		ch := audit.NewChainer(db)
-		tidA, err := bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, db, ch, kek, jobs.NewRegistry())
+		tidA, err := bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, db, ch, kek, jobs.NewRegistry(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}

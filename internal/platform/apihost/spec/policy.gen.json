@@ -145,6 +145,41 @@
       "operation": "getConnectionSummary",
       "reason": "Tenant-wide connection count (a number, no identity) so Home first-run renders for an administrator whose grant covers no connection; it reads no other principal and returns no connection detail.",
       "ref": "TM-F-SESSION"
+    },
+    {
+      "operation": "listRequests",
+      "reason": "Party read (FR-25). Session only. Rows are filtered in SQL to the caller's Requests; a non-party gets a 404 identical to a missing id.",
+      "ref": "TM-WF-PARTY"
+    },
+    {
+      "operation": "getRequest",
+      "reason": "Party read (FR-25). Session only. Rows are filtered in SQL to the caller's Requests; a non-party gets a 404 identical to a missing id.",
+      "ref": "TM-WF-PARTY"
+    },
+    {
+      "operation": "listRequestItems",
+      "reason": "Party read (FR-25). Session only. Rows are filtered in SQL to the caller's Requests; a non-party gets a 404 identical to a missing id.",
+      "ref": "TM-WF-PARTY"
+    },
+    {
+      "operation": "getRequestCounts",
+      "reason": "Party read (FR-25). Session only. Rows are filtered in SQL to the caller's Requests; a non-party gets a 404 identical to a missing id.",
+      "ref": "TM-WF-PARTY"
+    },
+    {
+      "operation": "acknowledgeRequestAlert",
+      "reason": "Acknowledges the caller's own failed-change alert row (spec FR-42). Session only. The account is taken from the session; party guard first, non-party 404 byte-equal to a missing id; changes no other row, Request or Operation.",
+      "ref": "TM-WF-PARTY"
+    },
+    {
+      "operation": "approveRequest",
+      "reason": "Workflow decision by assignment (spec K9, FR-27). Session only. The handler answers 404 to a non-party (FR-25), calls CheckDecision (K3), and the kernel re-checks every decision and the coverage (K4) and, with no approver basis, operation.approve over every item.",
+      "ref": "TM-WF-PARTY"
+    },
+    {
+      "operation": "rejectRequest",
+      "reason": "Workflow decision by assignment (spec K9, FR-27). Session only. The handler answers 404 to a non-party (FR-25) and checks the assignee and plan hash; the kernel rejects only with operation.approve over every item.",
+      "ref": "TM-WF-PARTY"
     }
   ],
   "largeBodies": [],

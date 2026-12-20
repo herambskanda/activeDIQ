@@ -5,7 +5,6 @@ package server
 import (
 	"context"
 	"io"
-	"slices"
 	"sync"
 	"testing"
 
@@ -20,8 +19,6 @@ import (
 )
 
 var ioEOF = io.EOF
-
-func contains(s []string, v string) bool { return slices.Contains(s, v) }
 
 func connectionIdentity(nc string) connection.DirectoryIdentity {
 	return connection.DirectoryIdentity(nc)
@@ -96,22 +93,22 @@ func itemReason(t *testing.T, e *bkEnv, op step.OperationID) string {
 	return *reason
 }
 
-// auditOutcomes returns the outcome of every chained event written by component, oldest first.
-func auditOutcomes(t *testing.T, e *bkEnv, cp *audit.Checkpointer, ctx context.Context, component string) []string {
+// auditEvents returns every chained event written by component, oldest first.
+func auditEvents(t *testing.T, e *bkEnv, cp *audit.Checkpointer, ctx context.Context, component string) []chain.Envelope {
 	t.Helper()
 	human := authority.Chain{Requester: authority.Principal{ID: "auditor", Kind: authority.Human}}
 	b, err := audit.NewExporter(cp).Export(ctx, e.db, e.ten, human, 0, 0)
 	if err != nil {
 		t.Fatalf("audit export: %v", err)
 	}
-	var out []string
+	var out []chain.Envelope
 	for _, ev := range b.Events {
 		env, err := chain.ParseEnvelope(ev.Envelope)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if env.Component == component {
-			out = append(out, env.Outcome)
+			out = append(out, env)
 		}
 	}
 	return out

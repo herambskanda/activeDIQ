@@ -29,6 +29,7 @@ const (
 )
 
 type bkEnv struct {
+	d      *storetest.Database
 	db     *store.DB
 	ten    tenant.ID
 	ad, en string
@@ -42,7 +43,7 @@ func bkSetup(t *testing.T, s *storetest.Server) *bkEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	e := &bkEnv{db: db, ten: tenanttest.Seed(t, d.ExecOwner, "A")}
+	e := &bkEnv{d: d, db: db, ten: tenanttest.Seed(t, d.ExecOwner, "A")}
 	mk := func(k connection.Kind, tr connection.Transport) string {
 		c, err := connection.NewRegistry(db).Create(context.Background(), e.ten, connection.New{Kind: k, DisplayName: "c", CredentialID: bkCred, Transport: tr})
 		if err != nil {
@@ -238,6 +239,7 @@ func TestComposedAuthorizerRefusesResetOfBackingObject(t *testing.T) {
 			helpdsk = "c0000000-0000-4000-8000-0000000000b1"
 			admin   = "c0000000-0000-4000-8000-0000000000b2"
 		)
+		e.local(t, helpdsk, "active")
 		e.account(t, admin, "directory", e.ad, backer, "", "active")
 		assign := func(role, acct string, roots ...rbac.Root) {
 			t.Helper()

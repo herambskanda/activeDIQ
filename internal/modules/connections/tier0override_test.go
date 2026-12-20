@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/skenzeriq/activediq/internal/directory/attr/secretattr"
+	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
 	"os"
 	"slices"
 	"sync"
@@ -336,7 +337,7 @@ VALUES ($1::uuid, $2::uuid, 0, false, 'tenant', $1::uuid, $1::uuid)`, tid.String
 			if err != nil {
 				t.Fatal(err)
 			}
-			az, err := rbac.New(src)
+			az, err := rbac.New(src, rbac.WithAccountStatus(rbactest.ActiveAccounts{}))
 			if err != nil {
 				t.Fatal(err)
 			}

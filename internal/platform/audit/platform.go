@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -45,6 +46,11 @@ var (
 	// ErrPlatformChanges is returned for a platform event that carries attribute values: the platform
 	// chain holds digests and identifiers only (ADR-0009 PS-11).
 	ErrPlatformChanges = errors.New("audit: a platform event carries no attribute values")
+	// ErrExportRange is returned by ExportPlatform for a from beyond what the export's checkpoint covers.
+	ErrExportRange = errors.New("audit: the export range starts after the last signed event")
+	// ErrPlatformKeyLost is returned by InitPlatform when the chain has checkpoints or an introduced key
+	// but no key row (a partial restore, or a database owner's edit). A new key is never put in its place.
+	ErrPlatformKeyLost = errors.New("audit: the platform chain has been signed but its checkpoint key is missing: restore platform_audit_checkpoint_key from a backup")
 )
 
 // AppendPlatform requests ev on the platform chain inside tx. It refuses an invalid event and one that
@@ -75,6 +81,11 @@ func platformScope() [16]byte {
 func (c *Chainer) chainPlatform(ctx context.Context, tx store.Tx, events []Event) error {
 	return chainEvents(ctx, tx, platformChainScope(), events, nil)
 }
+
+// InstallationReasonDetail is the public detail of an installation-key event that names the consumer the
+// key was opened for (keys.InstallationEvent.Reason). Whoever records those events on the platform chain
+// writes it under this key.
+const InstallationReasonDetail = "reason"
 
 // InstallationKeySource gives the installation data key (T-0715) under which the platform checkpoint
 // private key is sealed. keys.InstallationKeys implements it; the caller destroys the key.
@@ -109,75 +120,102 @@ func platformKeyContext(keyID string, version uint32) keys.Context {
 	return keys.Context{Tenant: platformTenantID(), Table: platformKeyTable, Row: keyID, Column: platformKeyColumn, Version: version}
 }
 
-// InitHead creates the genesis head and nothing else; an existing head is left alone. An installation
-// key source that records on the platform chain needs the head committed before its first use, so the
-// composition root commits this first and then runs InitPlatform.
-func (c *PlatformCheckpointer) InitHead(ctx context.Context, tx store.Tx) error {
+// InitPlatform gives the installation's platform chain its genesis head and first checkpoint key, appends
+// audit.checkpoint_key.created and audit.platform.initialised, and returns the fingerprint (key id) of the
+// current checkpoint key. It runs at every boot and is safe to run again, on several nodes at once, or
+// after a crash.
+//
+// It takes two platform transactions, in this order: the installation key's use is recorded on this chain
+// by a transaction of its own (keys.InstallationAuditor), which needs the head committed. A head with no
+// key is repaired only while nothing has ever been signed or introduced; otherwise ErrPlatformKeyLost.
+func (c *PlatformCheckpointer) InitPlatform(ctx context.Context, db *store.DB) (keyID string, err error) {
 	g := chain.Genesis(platformScope())
-	if _, err := tx.Exec(ctx, `INSERT INTO platform_audit_head (scope_id, seq, hash, at) VALUES ($1::uuid, 0, $2, now()) ON CONFLICT (scope_id) DO NOTHING`, PlatformScopeID, g[:]); err != nil {
-		return fmt.Errorf("audit: create platform chain head: %w", err)
+	if err := db.WithPlatform(ctx, "audit: create the platform chain head", func(ctx context.Context, tx store.Tx) error {
+		_, e := tx.Exec(ctx, `INSERT INTO platform_audit_head (scope_id, seq, hash, at) VALUES ($1::uuid, 0, $2, now()) ON CONFLICT (scope_id) DO NOTHING`, PlatformScopeID, g[:])
+		return e
+	}); err != nil {
+		return "", fmt.Errorf("audit: create platform chain head: %w", err)
 	}
-	return nil
+	err = db.WithPlatform(ctx, "audit: create the platform chain's first checkpoint key", func(ctx context.Context, tx store.Tx) error {
+		if e := lockSigner(ctx, tx, platformChainScope()); e != nil {
+			return e
+		}
+		e := tx.QueryRow(ctx, `SELECT key_id FROM platform_audit_checkpoint_key WHERE scope_id = $1::uuid ORDER BY ordinal DESC LIMIT 1`, PlatformScopeID).Scan(&keyID)
+		if !store.IsNoRows(e) {
+			return e
+		}
+		var used bool
+		if e := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM platform_audit_checkpoint WHERE scope_id = $1::uuid)
+			OR EXISTS (SELECT 1 FROM platform_audit_event WHERE scope_id = $1::uuid AND kind = $2)`, PlatformScopeID, string(chain.KindKeyCreated)).Scan(&used); e != nil {
+			return e
+		}
+		if used {
+			return ErrPlatformKeyLost
+		}
+		keyID, e = c.firstKey(ctx, tx)
+		return e
+	})
+	if err != nil {
+		return "", fmt.Errorf("audit: initialise the platform chain: %w", err)
+	}
+	return keyID, nil
 }
 
-// InitPlatform creates the genesis head, the first checkpoint key and appends audit.checkpoint_key.created
-// and audit.platform.initialised. Idempotent: an installation that has a checkpoint key is left alone. Run it in a
-// platform transaction (store.DB.WithPlatform) at first-run setup.
-func (c *PlatformCheckpointer) InitPlatform(ctx context.Context, tx store.Tx) error {
-	if err := c.InitHead(ctx, tx); err != nil {
-		return err
-	}
-	// Two nodes starting at once make one checkpoint key. An advisory lock, not the head's row lock: the
-	// installation key source records on this chain, in its own transaction, while this one is open.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "audit.platform.init"); err != nil {
-		return fmt.Errorf("audit: lock platform chain initialisation: %w", err)
-	}
-	var done bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM platform_audit_checkpoint_key WHERE scope_id = $1::uuid)`, PlatformScopeID).Scan(&done); err != nil {
-		return fmt.Errorf("audit: read platform checkpoint key: %w", err)
-	}
-	if done {
-		return nil
-	}
+// firstKey creates the chain's first checkpoint key and appends the two genesis events.
+func (c *PlatformCheckpointer) firstKey(ctx context.Context, tx store.Tx) (string, error) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		return fmt.Errorf("audit: generate platform checkpoint key: %w", err)
+		return "", fmt.Errorf("generate platform checkpoint key: %w", err)
 	}
+	defer clear(priv)
 	seed := priv.Seed()
 	defer clear(seed)
 	dek, err := c.ks.DEK(ctx, tx, 0, platformKeyReason)
 	if err != nil {
-		return fmt.Errorf("audit: installation data key: %w", err)
+		return "", fmt.Errorf("installation data key: %w", err)
 	}
 	defer dek.Destroy()
 	keyID := chain.Fingerprint(pub)
 	sealed, err := keys.Seal(dek, platformKeyContext(keyID, dek.Version), seed)
 	if err != nil {
-		return fmt.Errorf("audit: seal platform checkpoint key: %w", err)
+		return "", fmt.Errorf("seal platform checkpoint key: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO platform_audit_checkpoint_key (scope_id, key_id, public_key, sealed_private_key, key_version, ordinal)
 		VALUES ($1::uuid, $2, $3, $4, $5, 1)`, PlatformScopeID, keyID, []byte(pub), sealed, int32(dek.Version)); err != nil {
-		return fmt.Errorf("audit: store platform checkpoint key: %w", err)
+		return "", fmt.Errorf("store platform checkpoint key: %w", err)
 	}
 	if err := c.chainer.AppendPlatform(ctx, tx, Event{ID: "audit.key.created." + keyID, Kind: chain.KindKeyCreated, At: time.Now(),
 		Actor: systemActor, Component: "audit", Outcome: Success,
 		Details: []chain.Detail{{Key: "key_id", Value: keyID}, {Key: "public_key", Value: hex.EncodeToString(pub)}}}); err != nil {
-		return err
+		return "", err
 	}
-	return c.chainer.AppendPlatform(ctx, tx, Event{ID: string(KindPlatformInited), Kind: KindPlatformInited, At: time.Now(),
+	return keyID, c.chainer.AppendPlatform(ctx, tx, Event{ID: string(KindPlatformInited), Kind: KindPlatformInited, At: time.Now(),
 		Actor: systemActor, Component: "audit", Outcome: Success})
 }
 
 // Sign signs the platform chain's head if anything was appended since the last checkpoint and hands the
 // checkpoint to every anchor after the commit. recorded is false when there was nothing new to sign.
 func (c *PlatformCheckpointer) Sign(ctx context.Context, db *store.DB) (cp chain.Checkpoint, recorded bool, err error) {
+	return c.sign(ctx, db, nil)
+}
+
+// sign is Sign for a caller with no due policy. With one (the cadence job) the head is signed only when
+// due, and never for this checkpointer's own unseals alone: signing opens the key, which appends an
+// event, so an idle chain would otherwise be signed for ever.
+func (c *PlatformCheckpointer) sign(ctx context.Context, db *store.DB, due duePolicy) (cp chain.Checkpoint, recorded bool, err error) {
 	sc := c.scope()
 	err = db.WithPlatform(ctx, "audit: sign the platform chain head", func(ctx context.Context, tx store.Tx) error {
 		if e := lockSigner(ctx, tx, sc); e != nil {
 			return e
 		}
+		if due != nil {
+			idle, e := onlyOwnUnseals(ctx, tx, sc)
+			if e != nil || idle {
+				return e
+			}
+		}
 		var e error
-		cp, recorded, e = signHeadInTx(ctx, tx, sc, nil)
+		cp, recorded, e = signHeadInTx(ctx, tx, sc, due)
 		return e
 	})
 	if err != nil || !recorded {
@@ -192,6 +230,40 @@ func (c *PlatformCheckpointer) Sign(ctx context.Context, db *store.DB) (cp chain
 		return cp, true, fmt.Errorf("%w: %v", ErrAnchor, err)
 	}
 	return cp, true, nil
+}
+
+// onlyOwnUnseals reports that the chain has been signed and everything appended since is a successful
+// opening of the installation key for this checkpointer. A failed one is signed like any other event.
+func onlyOwnUnseals(ctx context.Context, tx store.Tx, sc chainScope) (bool, error) {
+	last, haveLast, err := latestCheckpoint(ctx, tx, sc)
+	if err != nil || !haveLast {
+		return false, err
+	}
+	var head uint64
+	if err := sc.readHead(ctx, tx, sc.id).Scan(&head, new([]byte)); err != nil {
+		return false, fmt.Errorf("audit: read head: %w", err)
+	}
+	rows, err := sc.eventsInRange(ctx, tx, sc.id, last.Seq+1, head)
+	if err != nil {
+		return false, fmt.Errorf("audit: read unsigned events: %w", err)
+	}
+	defer rows.Close()
+	own := chain.Detail{Key: InstallationReasonDetail, Value: platformKeyReason}
+	for rows.Next() {
+		var seq uint64
+		var envelope, prev, hash []byte
+		if err := rows.Scan(&seq, &envelope, &prev, &hash); err != nil {
+			return false, fmt.Errorf("audit: read unsigned event: %w", err)
+		}
+		ev, err := chain.ParseEnvelope(envelope)
+		if err != nil {
+			return false, fmt.Errorf("audit: read unsigned event: %w", err)
+		}
+		if ev.Kind != keys.ActionUnseal || ev.Outcome != string(Success) || !slices.Contains(ev.Details, own) {
+			return false, nil
+		}
+	}
+	return true, rows.Err()
 }
 
 // scope is the platform chain scope with this checkpointer's key opener. Opening the key differs from the
@@ -230,14 +302,23 @@ func ListPlatformCheckpoints(ctx context.Context, tx store.Tx, after, upTo uint6
 }
 
 // ExportPlatform builds an adq-audit-export/1 bundle of the platform chain for from <= seq <= to (0, 0: all
-// up to the head), ending at a fresh checkpoint, and records audit.platform.exported. Operator-only and
+// of it), and records audit.platform.exported. It signs first and ends no later than that checkpoint (to 0
+// or beyond it means the checkpoint). A to below the checkpoint leaves the events after the last checkpoint at or
+// below it unsigned in the bundle. Operator-only and
 // step-up are the caller's gates (ADR-0009 section 6). Verify it with cmd/auditverify.
 func (c *PlatformCheckpointer) ExportPlatform(ctx context.Context, db *store.DB, actor authority.Chain, from, to uint64) (chain.Bundle, error) {
-	if _, _, err := c.Sign(ctx, db); err != nil && !errors.Is(err, ErrAnchor) {
+	cp, _, err := c.Sign(ctx, db)
+	if err != nil && !errors.Is(err, ErrAnchor) {
 		return chain.Bundle{}, err
 	}
+	if to == 0 || to > cp.Seq {
+		to = cp.Seq
+	}
+	if from > to {
+		return chain.Bundle{}, fmt.Errorf("%w: from %d, signed up to %d", ErrExportRange, from, to)
+	}
 	var b chain.Bundle
-	err := db.WithPlatform(ctx, "audit: export the platform chain", func(ctx context.Context, tx store.Tx) error {
+	err = db.WithPlatform(ctx, "audit: export the platform chain", func(ctx context.Context, tx store.Tx) error {
 		var e error
 		b, from, to, e = exportRange(ctx, tx, platformChainScope(), from, to)
 		if e != nil {

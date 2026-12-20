@@ -55,6 +55,10 @@ func (scParents) ParentOf(context.Context, tenant.ID, inventory.Ref) (inventory.
 	return "", false, nil
 }
 
+func (scLinks) EntraHasHybridLink(context.Context, tenant.ID, connection.ID) (bool, error) {
+	return false, nil
+}
+
 type scRev struct{}
 
 func (scRev) Tier0Revision(context.Context, tenant.ID) (uint64, error) { return 7, nil }

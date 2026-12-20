@@ -8,6 +8,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
+	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
@@ -23,7 +24,16 @@ const (
 	HoldStepUp         HoldReason = "step_up"
 	HoldUndoNeededAppr HoldReason = "undo_needed_approval"
 	HoldGate           HoldReason = "gate"
+	// HoldITSMOrigin holds every ITSM-originated write no gate definition claimed (K8).
+	HoldITSMOrigin HoldReason = "itsm_origin"
+	// HoldLinkedRequest holds every operation that resubmits a workflow Request, so a new plan no
+	// definition matches is never run unapproved. A gate allow does not release it.
+	HoldLinkedRequest HoldReason = "linked_request"
 )
+
+// HoldReasons lists every recorded hold reason. The operations_hold_reason_check constraint must list
+// exactly these (migrations.TestHoldReasonCheckMatchesKernel).
+var HoldReasons = []HoldReason{HoldBlastRadius, HoldIrreversible, HoldStepUp, HoldUndoNeededAppr, HoldGate, HoldITSMOrigin, HoldLinkedRequest}
 
 // PermApprove is the permission the kernel's single approval requires over every item (rule 8).
 const PermApprove authz.Permission = "operation.approve"
@@ -38,10 +48,12 @@ const (
 	OriginReport     = "report_results"
 	OriginUndo       = "undo"
 	OriginMigration  = "migration"
+	OriginITSM       = "itsm"
 )
 
 var validOrigins = map[string]bool{OriginConsole: true, OriginAPI: true, OriginCSV: true, OriginWorkflow: true,
-	OriginAutomation: true, OriginReport: true, OriginUndo: true, OriginMigration: true}
+	OriginAutomation: true, OriginReport: true, OriginUndo: true, OriginMigration: true,
+	OriginITSM: true}
 
 // Settings are the tenant settings the kernel's hold rules read.
 type Settings interface {
@@ -71,10 +83,14 @@ func kernelHold(in holdInput) HoldReason {
 		return HoldUndoNeededAppr
 	case !in.req.FreshStepUp && !canStepUp(chain) && in.d.NeedsStepUp(in.input):
 		return HoldStepUp
-	case in.req.MaxObjects > 0 && in.items > in.req.MaxObjects && in.req.Origin == OriginAutomation:
+	case in.req.MaxObjects > 0 && in.items > in.req.MaxObjects && (in.req.Origin == OriginAutomation || in.req.Origin == OriginITSM):
 		return HoldBlastRadius
 	case in.worst == Irreversible && in.irrevSetting:
 		return HoldIrreversible
+	case in.req.Origin == OriginITSM: // last: any other kernel reason keeps its own rules
+		return HoldITSMOrigin
+	case in.req.LinkRef != "": // last: any other kernel reason keeps its own rules
+		return HoldLinkedRequest
 	}
 	return HoldNone
 }
@@ -110,29 +126,37 @@ type Approval struct {
 // kernel asks in both directions.
 type Provenance interface {
 	// Tied reports whether `actor` did any of (a) to (e) to `subject` since `since`, through activeDIQ.
-	Tied(ctx context.Context, actor, subject authority.PrincipalID, since time.Time) (bool, error)
+	// The kinds matter: only an API token or an automation policy may have no account; for any other
+	// principal a missing account is an error, never "not tied".
+	Tied(ctx context.Context, t tenant.ID, actor, subject authority.Principal, since time.Time) (bool, error)
+	// Unexplained reports whether the approver joined a group through which it holds operation.approve
+	// since `since`, by inventory history, with no add made through activeDIQ. That approval is allowed
+	// but alerts the tenant-owners.
+	Unexplained(ctx context.Context, t tenant.ID, approver authority.Principal, since time.Time) (bool, error)
 }
 
-// Alerter raises a security alert to the tenant-owner accounts and the EP-9 sinks.
+// Alerter records a security alert for the tenant-owner accounts, in the transaction that decides what
+// the alert is about. It only inserts: delivery is somebody else's job, and no owner is looked up here.
+// An alert whose Key is already recorded is not an error.
 type Alerter interface {
-	Alert(ctx context.Context, a Alert)
+	Alert(ctx context.Context, tx store.Tx, t tenant.ID, a Alert) error
 }
 
 // Alert is one security alert. It carries identifiers and reason codes, never values.
 type Alert struct {
-	Severity  string // "high", "critical"
+	Key       string // dedupe key: one row per key
+	Severity  string // SeverityHigh, SeverityCritical
 	Reason    string
 	Operation string
-	Principal authority.PrincipalID
-	// Tenant is the tenant the alert is about; the alerter reaches that tenant's owners (platform_action).
-	Tenant tenant.ID
+	Principal authority.PrincipalID // the refused approver, or who ran the operation
 	// The fields below are set by the tier0_after_write alert (ADR-0005 rule 7): the objects with
 	// their bases (empty = unclassified), which source found them, the DC the finding was read on,
-	// the step, and the initiator chain behind the write.
+	// the step and its attempt, and the initiator chain behind the write.
 	Objects   []step.Tier0Finding
 	Source    string // Tier0SourceConnector, Tier0SourceServer or Tier0SourceAction
 	DC        string
 	Step      step.Key
+	Attempt   int
 	Initiator authority.Chain
 }
 

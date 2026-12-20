@@ -369,6 +369,16 @@ def generate(tier: str, seed: int, now: int, user_pw: str, svc_pw: str) -> tuple
         counts["users"] += 1
         manifest["edge_users"].append({"cn": cn, "sam": sam, "dn": dn})
 
+    # ---- contact (object-page proof): mail-only, no account; a comma in its CN. No rng draw. -----
+    contact = {"cn": "Supplier, Nadia", "mail": f"nadia.supplier@{MAIL_DOMAIN}", "company": "Example Supplies"}
+    contact["dn"] = f"CN={esc_dn(contact['cn'])},{edge_ou}"
+    objs.entry(contact["dn"], [
+        ("objectClass", "top"), ("objectClass", "person"), ("objectClass", "organizationalPerson"),
+        ("objectClass", "contact"), ("cn", contact["cn"]), ("sn", "Supplier"), ("displayName", contact["cn"]),
+        ("mail", contact["mail"]), ("company", contact["company"]),
+    ])
+    manifest["contacts"] = [contact]
+
     # ---- computers --------------------------------------------------------------------------
     comp_state = {"stale": 0, "disabled": 0}
     comp_dns: list[str] = []
@@ -551,6 +561,7 @@ def generate(tier: str, seed: int, now: int, user_pw: str, svc_pw: str) -> tuple
         "generated_users": cfg["users"],
         "edge_users": len(edge_specs),
         "computers": counts["computers"],
+        "contacts": len(manifest["contacts"]),
         "printers": len(manifest["printers"]),
         "groups": counts["groups"],
         "ous": counts["ous"],

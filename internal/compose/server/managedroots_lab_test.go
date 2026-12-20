@@ -95,13 +95,14 @@ func newRootsLab(t *testing.T, s *storetest.Server) *rootsLab {
 	}
 	// Permission and step-up are not under test: every actor passes the runner's authorizer (the
 	// activation-grant tests do the same). The route's own checks run through the door below.
-	ok, err := buildOperation(operation.HoldsMinter, l.db, directoryFacts(nil), overrideOnly{}, areg, nil, nil)
+	jreg := jobs.NewRegistry()
+	ok, err := buildOperation(operation.HoldsMinter, l.db, directoryFacts(nil), overrideOnly{}, areg, nil, nil, jreg, fixedKeys{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	late := &connection.LateService{}
 	late.Bind(l.svc)
-	contrib, _, err := bootModules(l.started, platform.Deps{DB: l.db, Jobs: jobs.NewRegistry(), Audit: ok.Chainer, Authz: overrideOnly{},
+	contrib, _, err := bootModules(l.started, platform.Deps{DB: l.db, Jobs: jreg, Audit: ok.Chainer, Authz: overrideOnly{},
 		ReadScopes: &rbac.LateReadScopes{}, Runner: ok.Runner}, capability.NewSet(capability.DirectoryAD),
 		directory.Services{Connection: l.conns, Lifecycle: late, Roots: probe, Inventory: inventory.NewReader(l.db, nil)}, owners.Lookup)
 	if err != nil {

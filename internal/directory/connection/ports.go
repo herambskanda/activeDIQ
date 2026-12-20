@@ -81,4 +81,7 @@ type HybridLinks interface {
 	// HasHybridLink reports whether the AD connection has any link that is not removed (proposed or
 	// confirmed), in any domain and to any tenant.
 	HasHybridLink(ctx context.Context, tid tenant.ID, adConn ID) (bool, error)
+	// EntraHasHybridLink is HasHybridLink from the other side: any link that is not removed to this
+	// Entra tenant connection.
+	EntraHasHybridLink(ctx context.Context, tid tenant.ID, entraConn ID) (bool, error)
 }

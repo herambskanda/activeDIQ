@@ -42,6 +42,7 @@ const (
 	endRevokeAccount
 	endRevokeSession
 	endRevokeToken
+	endCapPassword
 )
 
 // sessionRows is what endRows reads from a statement's result.
@@ -64,6 +65,8 @@ func (e endStmt) query(ctx context.Context, tx store.Tx, args []any) (sessionRow
 		return tx.Query(ctx, sqlRevokeSession, args...)
 	case endRevokeToken:
 		return tx.Query(ctx, sqlRevokeToken, args...)
+	case endCapPassword:
+		return tx.Query(ctx, sqlCapPassword, args...)
 	}
 	return nil, errors.New("authn: unknown session statement")
 }

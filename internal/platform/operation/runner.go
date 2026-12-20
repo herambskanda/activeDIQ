@@ -78,10 +78,14 @@ type Config struct {
 	Keys        DEKSource        // seals transient secrets
 	Credentials CredentialSource // names the DM-11 credential of a connection for step audit events; required with Pinner
 	Pinner      Pinner           // pins one writable DC per naming context (rule 5)
-	Sites       SiteHints        // optional: AD sites to prefer when pinning (ADM-133); nil: none
-	Settings    Settings         // tenant settings read by the kernel hold rules
-	Provenance  Provenance       // the sock-puppet check of rule 8
-	Alerts      Alerter
+	// Scope answers which objects the requester may touch from the synced inventory, for preauth (P4). A
+	// directory Action that names objects is refused without it (fail closed).
+	Scope      ScopeReader
+	Sites      SiteHints  // optional: AD sites to prefer when pinning (ADM-133); nil: none
+	Settings   Settings   // tenant settings read by the kernel hold rules
+	Provenance Provenance // the sock-puppet check of rule 8
+	Standing   Standing   // approvers still active at execution time; nil refuses every approved write
+	Alerts     Alerter
 	// Consent is the profile's tenant-consent check (ADR-0009 §7.3); nil for self-hosted, where
 	// RequiresTenantConsent is inert. PlatformAudit records PlatformAudit Actions on the platform chain
 	// (ADR-0009 §6); a PlatformAudit Action fails closed on a runner without one.
@@ -96,6 +100,14 @@ type Config struct {
 	// re-drives it; AbandonAfter is how long an unsubmitted plan lives. Defaults 5 minutes and 7 days.
 	StallWindow  time.Duration
 	AbandonAfter time.Duration
+	// SweepEvery is the cadence of operation.sweep (ADR-0005 amendment M2b-F4K P5); default DefaultSweepEvery.
+	// A seeded chain (SeedSweep) must use the same value as the running Runner.
+	SweepEvery time.Duration
+	// PlanTimeout cuts an inline plan (preauth, Plan and the per-target checks); default DefaultPlanTimeout.
+	// PlanDeadline is when the sweeper fails a row still planning; default DefaultPlanDeadline. It must
+	// exceed the longest a live plan can run by a margin (ADR-0005 amendment M2b-F4K P6).
+	PlanTimeout  time.Duration
+	PlanDeadline time.Duration
 
 	// OnApplied, when set, is called in the transaction that records a step as applied, with what the step
 	// wrote (T-2591: the change history links an observed change to the operation behind it). It sees names
@@ -174,6 +186,18 @@ func NewRunner(cfg Config) (*Runner, error) {
 	if cfg.AbandonAfter <= 0 {
 		cfg.AbandonAfter = 7 * 24 * time.Hour
 	}
+	if cfg.SweepEvery <= 0 {
+		cfg.SweepEvery = DefaultSweepEvery
+	}
+	if cfg.PlanTimeout <= 0 {
+		cfg.PlanTimeout = DefaultPlanTimeout
+	}
+	if cfg.PlanDeadline <= 0 {
+		cfg.PlanDeadline = DefaultPlanDeadline
+	}
+	if least := max(cfg.PlanTimeout, planJobTimeout) + planDeadlineMargin; cfg.PlanDeadline < least {
+		return nil, fmt.Errorf("%w: PlanDeadline must be at least %s, or a live plan could be failed", ErrInvalid, least)
+	}
 	rn := &Runner{cfg: cfg, sleep: time.Sleep}
 	if cfg.Jobs != nil {
 		if err := rn.registerJobs(cfg.Jobs); err != nil {
@@ -230,6 +254,9 @@ type Request struct {
 	Confirmed []Confirmation
 	// UndoOf is the operation this one undoes; set only by UndoStore.
 	UndoOf string
+	// LinkRef is the id of the workflow Request this operation resubmits; set only by ResubmitDirectory.
+	// An operation that has one is held by the kernel (HoldLinkedRequest) and can never run unapproved.
+	LinkRef string
 	// JobOrigin names the job that submitted this request; zero means interactive. Nothing persists it
 	// yet.
 	JobOrigin JobOrigin
@@ -288,6 +315,9 @@ func (r *Runner) RunStore(ctx context.Context, req Request) (Result, error) {
 	if err := storePathTarget(d); err != nil {
 		return Result{}, err
 	}
+	if req.LinkRef != "" {
+		return Result{}, fmt.Errorf("%w: a Store action cannot resubmit a request", ErrInvalid)
+	}
 	// A Store Action's secret input (rule 9) never leaves memory: it is handed to the minted Step of its
 	// item and nowhere else, so nothing is sealed or stored for it here. The caller destroys it.
 	if (len(req.Secrets) > 0) != d.SecretInput {
@@ -316,6 +346,8 @@ type run struct {
 	// persist: SubmitStore. The run writes the operation, its items and steps (rule 3), holds instead of
 	// failing ErrHeld, and holds a non-interactive caller's step-up instead of denying it.
 	persist bool
+	// approval is set when the run applies an approved operation; checked before every mint.
+	approval StandingClaim
 	// beforeCommit runs in the apply transaction after the last step (UndoStore marks the original undone).
 	beforeCommit func(ctx context.Context, tx store.Tx) error
 }
@@ -326,6 +358,10 @@ func (u *run) denied(reason string, err error) error {
 }
 
 func (u *run) failed(reason string, err error) error {
+	var refused *NotUndoableError
+	if errors.As(err, &refused) {
+		reason = refused.Code // a lost undo race is a refusal, not a persistence failure
+	}
 	u.reason, u.outcome = reason, audit.Failure
 	return fmt.Errorf("%s: %w", reason, err)
 }
@@ -372,21 +408,19 @@ func (u *run) exec(ctx context.Context) (Result, error) {
 	// Gate: fails closed.
 	hold, route, err := u.routeOf(ctx, steps)
 	if err != nil {
-		return Result{}, u.failed("gate_error", errors.Join(errGate, err))
+		return Result{}, u.failed(ReasonGateError, errors.Join(errGate, err))
 	}
 	switch {
 	case route.Kind == RouteDeny:
 		return Result{}, u.denied("gate_denied", ErrDenied)
 	case route.Kind != RouteAllow && route.Kind != RouteHold:
-		return Result{}, u.failed("gate_error", errGate)
+		return Result{}, u.failed(ReasonGateError, errGate)
 	case hold != HoldNone || route.Kind == RouteHold:
 		if !u.persist {
 			// Without a persisted plan there is nothing for an approval to release (rule 8).
 			return Result{}, u.failed("held", ErrHeld)
 		}
-		if hold == HoldNone {
-			hold = HoldGate
-		}
+		hold = recordedHold(hold, route)
 		if err := u.persistHeld(ctx, steps, hold, route.Ref); err != nil {
 			return Result{}, err
 		}
@@ -394,7 +428,7 @@ func (u *run) exec(ctx context.Context) (Result, error) {
 		return res, nil
 	}
 	// Apply: one transaction for every step, so the state change and the success events commit together.
-	err = r.cfg.DB.WithTenant(ctx, u.req.Tenant, func(ctx context.Context, tx store.Tx) error {
+	err = r.alerted(ctx, u.req.Tenant, r.txFor(u.req.Tenant), func(ctx context.Context, tx store.Tx, raise raiser) error {
 		res.Steps = res.Steps[:0]
 		u.changes = nil
 		for i, sp := range steps {
@@ -410,9 +444,11 @@ func (u *run) exec(ctx context.Context) (Result, error) {
 			}
 		}
 		if u.persist {
-			return u.persistSucceeded(ctx, tx, steps, res.Steps)
+			if err := u.persistSucceeded(ctx, tx, steps, res.Steps); err != nil {
+				return err
+			}
 		}
-		return nil
+		return u.platformAlert(ctx, tx, raise)
 	})
 	if err != nil {
 		return Result{}, err
@@ -420,7 +456,6 @@ func (u *run) exec(ctx context.Context) (Result, error) {
 	if u.persist {
 		res.State = OpSucceeded
 	}
-	u.alertOwners(ctx)
 	return res, nil
 }
 
@@ -462,9 +497,12 @@ func (u *run) routeOf(ctx context.Context, steps []StepPlan) (HoldReason, Route,
 			}
 		}
 		hold = kernelHold(holdInput{d: u.d, req: u.req, items: len(steps), worst: worst(steps), irrevSetting: irrev})
+	} else if u.req.Origin == OriginITSM {
+		hold = HoldITSMOrigin // never applied directly: without a persisted plan this is ErrHeld
 	}
 	route, err := u.r.cfg.Gate.Route(ctx, PlanSummary{Action: u.d, Steps: steps, PlanHash: u.planHash,
-		Irreversible: worst(steps) == Irreversible, HoldReason: hold, Origin: u.req.Origin, Requester: u.req.Actor.Requester})
+		Irreversible: worst(steps) == Irreversible, HoldReason: hold, Origin: u.req.Origin, Requester: u.req.Actor.Requester, LinkRef: u.req.LinkRef,
+		Items: len(steps), Tenant: u.req.Tenant, Operation: string(u.req.Operation), Chain: u.req.Actor, Plan: plannedItems(steps)})
 	if err != nil {
 		return HoldNone, Route{}, err
 	}
@@ -473,8 +511,15 @@ func (u *run) routeOf(ctx context.Context, steps []StepPlan) (HoldReason, Route,
 
 func (u *run) applyOne(ctx context.Context, tx store.Tx, idx int, sp StepPlan) (StepResult, error) {
 	r := u.r
+	ctx = u.pinnedFacts().StepCtx(ctx) // Apply, Verify and the re-check read on the handle (M2b-F4K P4c, H5)
 	key := step.Key{Operation: u.req.Operation, Item: idx, Step: 0}
 	u.failKey, u.failTgt = key, sp.Target
+	if err := r.checkStanding(ctx, tx, u.req.Tenant, u.approval); err != nil {
+		if errors.Is(err, ErrStandingUnavailable) {
+			return StepResult{}, err // a failed lookup is not a denial
+		}
+		return StepResult{}, u.denied(ReasonApprovalLapsed, err)
+	}
 	q := r.cfg.Authz.FactsQuery(u.req.Actor, u.d.Permission, sp.Target)
 	st, revoke, err := minter.Mint(step.Spec{
 		Key: key, Attempt: 1, Actor: u.req.Actor, NC: sp.Target.NC, Pins: u.req.Pins, DSAs: u.req.DSAs, Tx: tx, Query: q,
@@ -504,6 +549,7 @@ func (u *run) applyOne(ctx context.Context, tx store.Tx, idx int, sp StepPlan) (
 		return StepResult{}, u.failed("apply_failed", err)
 	}
 	v, err := u.act.Verify(ctx, st, sp, out)
+	v.Reason = cleanReason(v.Reason)
 	if err != nil {
 		return StepResult{}, u.failed("verify_error", err)
 	}
@@ -518,6 +564,9 @@ func (u *run) applyOne(ctx context.Context, tx store.Tx, idx int, sp StepPlan) (
 	if idx > 0 {
 		ev.ID = u.eventID + fmt.Sprintf("-%d", idx)
 	}
+	if u.d.PlatformAudit {
+		ev.Details = mergeDetails(ev.Details, alertDetails(SeverityHigh, ReasonPlatformAction))
+	}
 	if err := u.appendBoth(ctx, tx, ev); err != nil {
 		return StepResult{}, u.failed("audit_failed", err)
 	}
@@ -526,7 +575,7 @@ func (u *run) applyOne(ctx context.Context, tx store.Tx, idx int, sp StepPlan) (
 
 func (r *Runner) recheck(ctx context.Context, t tenant.ID, chain authority.Chain, perm authz.Permission, tr authority.TargetRef, f authority.Facts) error {
 	if f.Tier0 {
-		return errors.New("tier0 target") // no role touches tier0 (rule 7)
+		return fmt.Errorf("%w: tier0 target", authority.ErrDenied) // no role touches tier0 (rule 7)
 	}
 	return r.cfg.Authz.Authorize(authority.WithTenant(ctx, t.String()), chain, perm, tr, f)
 }
@@ -538,36 +587,11 @@ func (u *run) liveFacts(ctx context.Context, q authority.FactsQuery, t authority
 	return u.pinnedFacts().Facts(ctx, q)
 }
 
-func (u *run) pinnedFacts() PinnedFacts {
-	return pinnedReader{port: u.r.cfg.Facts, ad: u.d.Target == TargetAD, store: u.d.Target == TargetStore, pins: maps.Clone(u.req.Pins), dsas: maps.Clone(u.req.DSAs), tenant: u.req.Tenant}
-}
-
-// pinnedReader binds a LiveFacts port to one operation's pins.
-type pinnedReader struct {
-	port LiveFacts
-	ad   bool
-	// store: a Store Action, which reads no directory facts, so a nil port is legitimate.
-	store  bool
-	pins   authority.Pins
-	dsas   authority.DSAPins
-	tenant tenant.ID
-}
-
-func (p pinnedReader) Facts(ctx context.Context, q authority.FactsQuery) (authority.Facts, error) {
-	if p.port == nil {
-		if p.store {
-			return authority.Facts{}, nil
-		}
-		return authority.Facts{}, fmt.Errorf("%w: directory target with no Facts port", ErrInvalid)
+func (u *run) pinnedFacts() Pinned {
+	if u.d.Target == TargetStore {
+		return u.r.storePinned(u.req.Tenant)
 	}
-	if p.ad {
-		if nc := q.Target.NC; nc == "" || p.pins[nc] == "" {
-			return authority.Facts{}, fmt.Errorf("%w: no DC pin for the target's naming context", ErrInvalid)
-		}
-	}
-	// The read adapter resolves the connection under the tenant and pins the DC by DSA GUID.
-	ctx = authority.WithDSAPins(authority.WithTenant(ctx, p.tenant.String()), maps.Clone(p.dsas))
-	return p.port.Facts(ctx, maps.Clone(p.pins), q)
+	return u.r.pinnedOf(u.d, u.req.Tenant, u.req.Pins, u.req.DSAs, false)
 }
 
 // authoriseAlso authorises the objects an AlsoAuthorizer Action names besides the step's target.
@@ -592,7 +616,7 @@ func (u *run) authorise(ctx context.Context, t authority.TargetRef) (authority.F
 	if err != nil {
 		return f, u.denied("facts_unavailable", err)
 	}
-	if err := u.r.recheck(ctx, u.req.Tenant, u.req.Actor, u.d.Permission, t, f); err != nil {
+	if err := u.r.recheck(u.pinnedFacts().StepCtx(ctx), u.req.Tenant, u.req.Actor, u.d.Permission, t, f); err != nil {
 		return f, u.denied("denied", err)
 	}
 	return f, nil
@@ -698,10 +722,17 @@ func (u *run) recordFailure(ctx context.Context, cause error) error {
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
 	defer cancel()
 	ev := u.event(u.outcome, u.reason, u.failKey, u.failTgt)
+	gate := u.reason == ReasonGateError
+	if gate {
+		ev.Details = alertDetails(SeverityHigh, ReasonGateError)
+	}
 	var last error
 	for attempt := 0; attempt < recordAttempts; attempt++ {
-		last = u.r.cfg.DB.WithTenant(rctx, u.req.Tenant, func(ctx context.Context, tx store.Tx) error {
-			return u.appendBoth(ctx, tx, ev)
+		last = u.r.alerted(rctx, u.req.Tenant, u.r.txFor(u.req.Tenant), func(ctx context.Context, tx store.Tx, raise raiser) error {
+			if err := u.appendBoth(ctx, tx, ev); err != nil || !gate {
+				return err
+			}
+			return raise(ctx, tx, u.r.gateAlert(u.req.Tenant, string(u.req.Operation)))
 		})
 		if last == nil {
 			return cause

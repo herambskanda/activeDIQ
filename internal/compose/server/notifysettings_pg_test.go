@@ -260,7 +260,7 @@ func TestSettingsSaves_RealAuthorizer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ok, err := buildOperation(operation.HoldsMinter, r.db, directoryFacts(nil), az, reg, nil, nil)
+		ok, err := buildOperation(operation.HoldsMinter, r.db, directoryFacts(nil), az, reg, nil, nil, jobs.NewRegistry(), fixedKeys{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -310,7 +310,7 @@ func TestNotifyRelayLogin_Delivers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ok, err := buildOperation(operation.HoldsMinter, r.db, directoryFacts(nil), allowAuthz{}, reg, nil, nil)
+		ok, err := buildOperation(operation.HoldsMinter, r.db, directoryFacts(nil), allowAuthz{}, reg, nil, nil, jobs.NewRegistry(), ks.KeySource())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -337,7 +337,7 @@ func TestNotifyRelayLogin_Delivers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := startNotifyDispatch(r.ctx, r.db, j, r.a); err != nil {
+		if err := r.db.WithTenant(r.ctx, r.a, func(ctx context.Context, tx store.Tx) error { return j.Schedule(ctx, tx, r.a) }); err != nil {
 			t.Fatal(err)
 		}
 		w, err := jobs.NewWorker(r.db, r.reg, jobs.WorkerConfig{Holder: "n1", PollMin: 10 * time.Millisecond, PollMax: 50 * time.Millisecond})

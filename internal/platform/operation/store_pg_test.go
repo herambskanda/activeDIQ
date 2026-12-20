@@ -217,7 +217,8 @@ func newSRig(t *testing.T, s *storetest.Server) *srig {
 	az.grants["carol/thing.write"], az.grants["carol/thing.base"] = true, true // no thing.restore
 	az.grants["dave/operation.approve"] = true
 	gate := &swapGate{g: PermissionOnly{}}
-	rn, err := NewRunner(Config{SecretAttr: testSecretAttr, DB: db, Audit: ch, Authz: az, Registry: reg, Gate: gate, Component: "test", Provenance: provFake{}})
+	rn, err := NewRunner(Config{SecretAttr: testSecretAttr, DB: db, Audit: ch, Authz: az, Registry: reg, Gate: gate, Component: "test", Provenance: provFake{},
+		Standing: &standingFake{}})
 	if err != nil {
 		t.Fatal(err)
 	}

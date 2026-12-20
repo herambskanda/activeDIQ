@@ -2,6 +2,7 @@ package run_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/modules/reports/run"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/report"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
@@ -42,16 +44,30 @@ type fakeDCs struct {
 	batches     []int
 	onRead      func(call int)
 	countErr    error
+	wantTenant  string // the tenant the ctx of every call must carry, as client.TunnelSource requires
 }
 
-func (f *fakeDCs) DCsInScope(_ context.Context, _, _ authz.ObjectID, _ report.PerDCScope) (int, error) {
+// tenantOK is false when the call's ctx lacks the tenant: the per-DC reader on the connector tunnel then
+// answers client.ErrReadTenant, so the run would fail connection_unavailable.
+func (f *fakeDCs) tenantOK(ctx context.Context) bool {
+	got, ok := authority.TenantFrom(ctx)
+	return ok && (f.wantTenant == "" || got == f.wantTenant)
+}
+
+func (f *fakeDCs) DCsInScope(ctx context.Context, _, _ authz.ObjectID, _ report.PerDCScope) (int, error) {
+	if !f.tenantOK(ctx) {
+		return 0, errors.New("per-dc read: no tenant on the context")
+	}
 	if f.countErr != nil {
 		return 0, f.countErr
 	}
 	return len(f.dcs), nil
 }
 
-func (f *fakeDCs) Read(_ context.Context, _, _ authz.ObjectID, objs []authz.ObjectID, attrs []report.PerDCAttr, _ report.PerDCScope) ([]report.PerDCObject, report.PerDCSummary, error) {
+func (f *fakeDCs) Read(ctx context.Context, _, _ authz.ObjectID, objs []authz.ObjectID, attrs []report.PerDCAttr, _ report.PerDCScope) ([]report.PerDCObject, report.PerDCSummary, error) {
+	if !f.tenantOK(ctx) {
+		return nil, report.PerDCSummary{}, errors.New("per-dc read: no tenant on the context")
+	}
 	f.mu.Lock()
 	f.reads++
 	call := f.reads
@@ -107,6 +123,7 @@ func (f *fakeDCs) snapshot() (reads, objectReads, maxInflight int, batches []int
 }
 
 func (e *env) perDC(f *fakeDCs) {
+	f.wantTenant = e.tid.String()
 	e.svc.PerDC, e.svc.PerDCDCs = f, f
 }
 

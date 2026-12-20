@@ -138,10 +138,10 @@ This reveals to a caller *allowed in* a container that many of its children are 
 that is the same class as ADR-0011 TM-TB1-T8a and is **accepted pending security-architect review**
 (§9, Q4). A caller not admitted to the container gets 404, never this signal.
 
-**Cursor.** Opaque, HMAC-SHA256, using the same codec and key custody as the search cursor (no
-second cursor implementation). It binds: parent GUID, `view`, sort position
-`(isLeaf, lower(rdn), objectGuid)`, and `ReadScope.Fingerprint()`. Any mismatch is `400
-cursor_invalid` and reads nothing.
+**Cursor.** Opaque and encrypted (AES-256-GCM, with a key derived under its own label from the search
+cursor's key custody): the sort position `(isLeaf, lower(rdn), objectGuid)` may be that of a hidden row,
+so signing alone would disclose it. It binds: tenant, principal, parent GUID, connection, `view` and
+`ReadScope.Fingerprint()`. Any mismatch is `400 cursor_invalid` and reads nothing.
 
 **Sort.** Containers first, then `lower(rdn)` in `COLLATE "C"`, then `objectGuid`. Chosen for an
 index (below), not for locale taste; the console may sort the loaded page client-side by other
@@ -298,7 +298,7 @@ tests, and cannot prove Windows-only classes (stated, not hidden).
 
 | ID | Fails the build when |
 | --- | --- |
-| EX1 | any package other than `internal/directory/inventory` calls `reportsql.CompileTree`; `modules/explorer` contains SQL, calls `ReadScope.Admits`/`.Terms`/`.Token`, or defines a second scope function (go/types: exported `reportsql` funcs reaching `planScope`/`scopeSQL` are exactly `Compile`, `CompileCount`, `CompileSearch`, `CompileTree`; definitions count one each; no scope fragment emitted outside them); inventory Explorer files or `modules/explorer` hold SQL naming `ancestry`, `parent_guid` or `directory_objects`; `inventory.Explorer` or its result types expose ancestry or an unadmitted ancestor GUID by the ADR-0011 E3 deny-list (names, uuid slice shapes, `ExplorerPathItem` built only in `scanPathItem`) |
+| EX1 | any package other than `internal/directory/inventory` calls `reportsql.CompileTree`; `modules/explorer` contains SQL, calls `ReadScope.Admits`/`.Terms`/`.Token`, or defines a second scope function (go/types: exported `reportsql` funcs reaching `planScope`/`scopeSQL` are exactly `Compile`, `CompileCount`, `CompileSearch`, `CompileTree`, `CompileObjectHistory` (ADR-0011 E4); definitions count one each; no scope fragment emitted outside them); inventory Explorer files or `modules/explorer` hold SQL naming `ancestry`, `parent_guid` or `directory_objects`; `inventory.Explorer` or its result types expose ancestry or an unadmitted ancestor GUID by the ADR-0011 E3 deny-list (names, uuid slice shapes, `ExplorerPathItem` built only in `scanPathItem`) |
 | EX2 | the oracle property test fails: for random forests and scopes (subtree, one-level, naming context, exclusions) a walk from `roots` through `children` reaches exactly the live, admitted, container-reachable objects `AuthorizeRead` admits, and `view=all` pages union to the admitted children, with no duplicates and none missing |
 | EX3 | the OpenAPI Explorer schemas contain a `dn` property, a non-uuid path identifier, or a cursor that decodes to a DN |
 | EX4 | the move-in-flight test fails: a move between pages 1 and 2 yields a row under the wrong parent, a child under both parents, or a descendant displaying a stale name path; after repair the subtree is under the new parent only |

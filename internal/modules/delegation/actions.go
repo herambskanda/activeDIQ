@@ -178,7 +178,7 @@ func roleCreate(g *rbac.Grants) (operation.Action, error) {
 		Descriptor: operation.Descriptor{
 			ID: RoleCreateID, Version: 1, Permission: PermRoleCreate, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/RoleCreate",
-			Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: AuditRoleCreated, StepUp: true, ControlPlane: true,
+			Target: operation.TargetStore, TargetClass: TargetClassRole, Reversibility: operation.Irreversible, AuditKind: AuditRoleCreated, StepUp: true, ControlPlane: true,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in RoleCreateInput) ([]operation.TypedStep[RoleCreateInput], error) {
 			if g == nil {
@@ -241,7 +241,7 @@ func roleUpdate(g *rbac.Grants) (operation.Action, error) {
 		Descriptor: operation.Descriptor{
 			ID: RoleUpdateID, Version: 1, Permission: PermRoleUpdate, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/RoleUpdate",
-			Target: operation.TargetStore, Reversibility: operation.Reversible, AuditKind: AuditRoleUpdated, StepUp: true, ControlPlane: true,
+			Target: operation.TargetStore, TargetClass: TargetClassRole, Reversibility: operation.Reversible, AuditKind: AuditRoleUpdated, StepUp: true, ControlPlane: true,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in RoleUpdateInput) ([]operation.TypedStep[roleUpdatePayload], error) {
 			if g == nil {
@@ -329,7 +329,7 @@ func grant(g *rbac.Grants) (operation.Action, error) {
 		Descriptor: operation.Descriptor{
 			ID: GrantID, Version: 1, Permission: PermGrant, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/AssignmentGrant",
-			Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: AuditGranted, StepUp: true, ControlPlane: true,
+			Target: operation.TargetStore, TargetClass: TargetClassAssignment, Reversibility: operation.Irreversible, AuditKind: AuditGranted, StepUp: true, ControlPlane: true,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in GrantInput) ([]operation.TypedStep[GrantInput], error) {
 			if g == nil {
@@ -399,7 +399,7 @@ func revoke(g *rbac.Grants) (operation.Action, error) {
 		Descriptor: operation.Descriptor{
 			ID: RevokeID, Version: 1, Permission: PermRevoke, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/AssignmentRevoke",
-			Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: AuditRevoked, StepUp: true, ControlPlane: true,
+			Target: operation.TargetStore, TargetClass: TargetClassAssignment, Reversibility: operation.Irreversible, AuditKind: AuditRevoked, StepUp: true, ControlPlane: true,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in RevokeInput) ([]operation.TypedStep[RevokeInput], error) {
 			if g == nil {

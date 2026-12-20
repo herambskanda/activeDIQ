@@ -34,16 +34,20 @@ func TestMain(m *testing.M) { os.Exit(storetest.Main(m)) }
 // ---- fakes: a directory, a pinner, settings, provenance, alerts, keys, a gate ----
 
 type dirFake struct {
+	// planHook, when set, runs first inside Plan.
+	planHook   func(ctx context.Context) error
 	tpl        string                    // when set, Plan asks pc.Templates about this Template first
 	stepUpWhen func(Input) (bool, error) // optional TM-D30 predicate for the action it builds
 	mu         sync.Mutex
 	val        map[string]string
 	pwdSet     map[string]time.Time
 	applies    map[string]int
-	mode       map[string]string // guid -> behaviour of Apply
-	touch      map[string]string // guid -> a second object the step's change touches (the Toucher hook)
+	mode       map[string]string   // guid -> behaviour of Apply
+	found      []step.Tier0Finding // the objects the "tier0" Verify names; none means it names nothing
+	touch      map[string]string   // guid -> a second object the step's change touches (the Toucher hook)
 	secret     string
 	noNC       bool          // plan AD targets without a naming context
+	creates    bool          // the Action is a create: it has the Created and Refs hooks and Verify answers the object
 	badNC      string        // set by Apply when the Step's NC/pin disagree with the plan
 	kept       secret.Secret // the Step's secret as the Action saw it
 	conn       string        // connection ID of planned targets; "c1" when empty
@@ -97,7 +101,19 @@ func (d *dirFake) action(t *testing.T, id ActionID, stepUp, secretIn bool, class
 	a, err := Define(Typed[dirIn, dirPayload, dirOut]{
 		Descriptor: Descriptor{ID: id, Version: 1, Permission: "ad.user.set", ScopeClass: authz.ScopeTenant, Input: "#/components/schemas/Dir", Target: TargetAD,
 			Reversibility: class, AuditKind: "directory.user.changed", StepUp: stepUp, StepUpWhen: d.stepUpWhen, SecretInput: secretIn},
+		Addressed: func(in dirIn) []AddressedRef {
+			refs := make([]AddressedRef, 0, len(in.Items))
+			for _, it := range in.Items {
+				refs = append(refs, AddressedRef{Ref: authority.TargetRef{Connection: d.connID(), GUID: it.GUID, Class: "user", NC: "dc=example"}})
+			}
+			return refs
+		},
 		Plan: func(ctx context.Context, pc PlanContext, in dirIn) ([]TypedStep[dirPayload], error) {
+			if d.planHook != nil {
+				if err := d.planHook(ctx); err != nil {
+					return nil, err
+				}
+			}
 			if d.tpl != "" {
 				if err := pc.Templates.CheckTemplate(ctx, "ad.user.set", d.tpl); err != nil {
 					return nil, err
@@ -190,12 +206,12 @@ func (d *dirFake) action(t *testing.T, id ActionID, stepUp, secretIn bool, class
 				return Verdict{}, errors.New("read-back failed")
 			}
 			if d.mode[p.Payload.GUID] == "tier0" {
-				return Verdict{Reason: ReasonTier0AfterWrite}, nil
+				return Verdict{Reason: ReasonTier0AfterWrite, Tier0: d.found}, nil
 			}
 			if d.get(p.Payload.GUID) != p.Payload.Want {
 				return Verdict{Reason: "mismatch"}, nil
 			}
-			return Verdict{OK: true}, nil
+			return Verdict{OK: true, Object: d.located(p.Payload.GUID)}, nil
 		},
 		Touched: func(p TypedStep[dirPayload]) []authority.TargetRef {
 			if g := d.touch[p.Payload.GUID]; g != "" {
@@ -204,6 +220,8 @@ func (d *dirFake) action(t *testing.T, id ActionID, stepUp, secretIn bool, class
 			return nil
 		},
 		Tier0:   func(o dirOut) []step.Tier0Finding { return o.Report },
+		Created: d.createdHook(),
+		Refs:    d.refsHook(),
 		Inverse: func(TypedStep[dirPayload], dirOut) (dirIn, error) { return dirIn{}, ErrIrreversible },
 		Observe: func(ctx context.Context, _ authority.Pins, p TypedStep[dirPayload], claimedAt time.Time) (Observation, error) {
 			d.seeTenant(ctx, "observe")
@@ -290,12 +308,17 @@ func (s settingsFake) ApprovalForIrreversible(context.Context) (bool, error) {
 }
 
 type provFake struct {
-	tied map[[2]authority.PrincipalID]bool
-	err  error
+	tied        map[[2]authority.PrincipalID]bool
+	err         error
+	unexplained bool
 }
 
-func (p provFake) Tied(_ context.Context, actor, subject authority.PrincipalID, _ time.Time) (bool, error) {
-	return p.tied[[2]authority.PrincipalID{actor, subject}], p.err
+func (p provFake) Tied(_ context.Context, _ tenant.ID, actor, subject authority.Principal, _ time.Time) (bool, error) {
+	return p.tied[[2]authority.PrincipalID{actor.ID, subject.ID}], p.err
+}
+
+func (p provFake) Unexplained(context.Context, tenant.ID, authority.Principal, time.Time) (bool, error) {
+	return p.unexplained, p.err
 }
 
 type alertsFake struct {
@@ -303,10 +326,11 @@ type alertsFake struct {
 	got []Alert
 }
 
-func (a *alertsFake) Alert(_ context.Context, x Alert) {
+func (a *alertsFake) Alert(_ context.Context, _ store.Tx, _ tenant.ID, x Alert) error {
 	a.mu.Lock()
 	a.got = append(a.got, x)
 	a.mu.Unlock()
+	return nil
 }
 func (a *alertsFake) reasons() []string {
 	a.mu.Lock()
@@ -342,6 +366,7 @@ type prig struct {
 	dir    *dirFake
 	alerts *alertsFake
 	prov   *provFake
+	gone   *standingFake
 	tn     tenant.ID
 }
 
@@ -359,6 +384,7 @@ type rigOpt struct {
 	ref        string
 	cred       CredentialSource
 	chunked    bool                         // the Action plans in chunks (ChunkPlanner)
+	creates    bool                         // the Action is a create (dirFake.creates)
 	mix        func(item int) Reversibility // chunked only: per-item reversibility override
 	onApplied  func(context.Context, store.Tx, AppliedStep) error
 }
@@ -378,11 +404,12 @@ func newPRig(t *testing.T, s *storetest.Server, o rigOpt) *prig {
 	if err := db.WithTenant(ctx, tn, func(ctx context.Context, tx store.Tx) error { return cp.InitTenant(ctx, tx, tn) }); err != nil {
 		t.Fatal(err)
 	}
-	p := &prig{t: t, d: d, db: db, dir: newDir(), alerts: &alertsFake{}, prov: &provFake{tied: map[[2]authority.PrincipalID]bool{}}, tn: tn}
+	p := &prig{t: t, d: d, db: db, dir: newDir(), alerts: &alertsFake{}, prov: &provFake{tied: map[[2]authority.PrincipalID]bool{}}, tn: tn,
+		gone: &standingFake{}}
 	if o.class == "" {
 		o.class = Reversible
 	}
-	p.dir.stepUpWhen = o.stepUpWhen
+	p.dir.stepUpWhen, p.dir.creates = o.stepUpWhen, o.creates
 	act := p.dir.action(t, "ad.user.set", o.stepUp, o.secretIn, o.class)
 	if o.chunked {
 		act = chunkedDir{Action: act, mix: o.mix}
@@ -391,8 +418,8 @@ func newPRig(t *testing.T, s *storetest.Server, o rigOpt) *prig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{SecretAttr: testSecretAttr, DB: db, Audit: ch, Authz: &authzFake{}, Registry: reg, Facts: factsFake{}, Gate: o.gate, Jobs: jobs.NewRegistry(),
-		Keys: keySrc{}, Pinner: cmpPinner(o.pinner), Credentials: cmpCreds(o.cred), Sites: o.sites, Settings: settingsFake{irreversible: o.irrev}, Provenance: p.prov, Alerts: p.alerts,
+	cfg := Config{SecretAttr: testSecretAttr, DB: db, Audit: ch, Authz: &authzFake{}, Registry: reg, Facts: factsFake{}, Scope: scopeFake{}, Gate: o.gate, Jobs: jobs.NewRegistry(),
+		Keys: keySrc{}, Pinner: cmpPinner(o.pinner), Credentials: cmpCreds(o.cred), Sites: o.sites, Settings: settingsFake{irreversible: o.irrev}, Provenance: p.prov, Standing: p.gone, Alerts: p.alerts,
 		OnApplied: o.onApplied, Attempts: o.attempts, Slots: o.slots, Backoff: time.Millisecond, Lease: time.Minute}
 	if p.r, err = NewRunner(cfg); err != nil {
 		t.Fatal(err)
@@ -718,11 +745,9 @@ func TestBadDSAPinFailsPlanAndIsNotPersisted(t *testing.T) {
 			if !errors.Is(err, ErrInvalid) {
 				t.Fatalf("%s: err = %v, want ErrInvalid", name, err)
 			}
-			if st := p.opState(sub.Operation); st != "plan_failed" {
-				t.Fatalf("%s: state = %s, want plan_failed", name, st)
-			}
-			if n := p.owner(`SELECT count(*)::text FROM public.operation_steps WHERE operation_id = $1::uuid`, string(sub.Operation))[0]; n != "0" {
-				t.Fatalf("%s: %s steps persisted for a bad pin", name, n)
+			// The DC is pinned before the row is inserted (ADR-0005 amendment M2b-F4K P4): nothing is persisted.
+			if n := p.owner(`SELECT count(*)::text FROM public.operations`)[0]; sub.Operation != "" || n != "0" {
+				t.Fatalf("%s: operation %q, %s rows persisted for a bad pin", name, sub.Operation, n)
 			}
 		})
 	}
@@ -1051,7 +1076,7 @@ func TestPlanRefusalAuditOutcome(t *testing.T) {
 		wantTarget  string
 	}{
 		{"scope denied", func(p *prig) {
-			p.r.cfg.Authz.(*authzFake).deny = map[authority.PrincipalID]bool{"alice": true}
+			p.r.cfg.Authz.(*authzFake).denyAt.Store(2) // role lost between preauth (call 1) and plan
 		}, "denied", "denied", "a"},
 		{"tier0", func(p *prig) { p.r.cfg.Facts = factsFake{tier0: true} }, "denied", "tier0", "a"},
 		{"facts unavailable", func(p *prig) { p.r.cfg.Facts = factsFake{errOn: map[string]bool{"a": true}} }, "failure", "plan_failed", ""},
@@ -1352,6 +1377,17 @@ func TestApprovals(t *testing.T) {
 				t.Fatalf("err = %v", err)
 			}
 		})
+		t.Run("an unexplained group membership is allowed and alerts", func(t *testing.T) {
+			p, sub := held(t, rigOpt{})
+			p.prov.unexplained = true
+			got, err := p.r.Approve(ctx, p.tn, string(sub.Operation), sub.PlanHash, human)
+			if err != nil || got.State != OpQueued {
+				t.Fatalf("%+v %v", got, err)
+			}
+			if a := p.alerts.reasons(); len(a) == 0 || a[len(a)-1] != "approver_membership_unexplained" {
+				t.Fatalf("alerts = %v", a)
+			}
+		})
 		t.Run("an approver outside the scope is refused", func(t *testing.T) {
 			p, sub := held(t, rigOpt{})
 			p.r.cfg.Authz.(*authzFake).deny = map[authority.PrincipalID]bool{"bob": true}
@@ -1388,17 +1424,16 @@ func TestApprovals(t *testing.T) {
 		})
 		t.Run("a re-plan that unblocks an item clears the approval", func(t *testing.T) {
 			p := newPRig(t, s, rigOpt{gate: holdGate{route: Route{Kind: RouteHold}}})
-			az := p.r.cfg.Authz.(*authzFake)
-			az.denyAt2 = map[[2]string]bool{{"alice", "b"}: true} // the initiator may not touch b
+			p.r.cfg.Facts = factsFake{errOn: map[string]bool{"b": true}} // b cannot be read at plan: blocked
 			sub, err := p.r.SubmitDirectory(ctx, p.req(itemIn{GUID: "a", Want: "n"}, itemIn{GUID: "b", Want: "n"}))
 			if err != nil || sub.State != OpAwaitingApproval || sub.Blocked != 1 {
 				t.Fatalf("%+v %v", sub, err)
 			}
+			p.r.cfg.Facts = factsFake{} // readable again: the approver is authorised over every item
 			if _, err := p.r.Approve(ctx, p.tn, string(sub.Operation), sub.PlanHash, human); err != nil {
 				t.Fatal(err)
 			}
 			p.exec(`UPDATE public.operations SET state = 'approved'`)
-			az.denyAt2 = nil // b is now authorised for the initiator; the hash is unchanged
 			again, err := p.r.Replan(ctx, p.tn, string(sub.Operation))
 			if err != nil || again.PlanHash != sub.PlanHash || again.State != OpAwaitingApproval {
 				t.Fatalf("%+v %v", again, err)
@@ -1416,10 +1451,10 @@ func TestApprovals(t *testing.T) {
 			if err := p.r.Reject(ctx, p.tn, id, human); !errors.Is(err, ErrApprovalByRequest) {
 				t.Fatalf("direct reject: %v", err)
 			}
-			if _, err := p.r.ApproveRequest(ctx, p.tn, id, sub.PlanHash, "REQ-2", human); !errors.Is(err, ErrApprovalByRequest) {
+			if _, err := p.r.ApproveRequest(ctx, p.tn, id, sub.PlanHash, "REQ-2", p.set(sub, human)); !errors.Is(err, ErrApprovalByRequest) {
 				t.Fatalf("wrong request: %v", err)
 			}
-			if got, err := p.r.ApproveRequest(ctx, p.tn, id, sub.PlanHash, "REQ-1", human); err != nil || got.State != OpQueued {
+			if got, err := p.r.ApproveRequest(ctx, p.tn, id, sub.PlanHash, "REQ-1", p.set(sub, human)); err != nil || got.State != OpQueued {
 				t.Fatalf("%+v %v", got, err)
 			}
 		})
@@ -1496,7 +1531,8 @@ func TestPlanRefusalsKeepEachReason(t *testing.T) {
 		storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 			p := newPRig(t, s, rigOpt{})
 			p.r.cfg.Facts = factsFake{tier0On: map[string]bool{"a": true}}
-			p.r.cfg.Authz.(*authzFake).denyAt2 = map[[2]string]bool{{"alice", "b"}: true}
+			// Calls 1 and 2 are preauth; a is Tier-0 and never reaches Authorize, so call 3 is b at plan.
+			p.r.cfg.Authz.(*authzFake).denyAt.Store(3)
 			var items []itemIn
 			for _, g := range order {
 				items = append(items, itemIn{GUID: g, Want: "n"})
@@ -1592,7 +1628,7 @@ func TestTier0AfterWriteOnSettledOperationIsOnlyAudited(t *testing.T) {
 		}
 		c := &claimed{key: step.Key{Operation: sub.Operation}}
 		err := p.r.txFor(p.tn)(context.Background(), func(ctx context.Context, q store.Tx) error {
-			return p.r.cancelOnTier0(ctx, q, p.tn, c, false)
+			return p.r.cancelOnTier0(ctx, q, p.tn, c, nil, false, func(context.Context, store.Tx, Alert) error { return nil })
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -1787,8 +1823,8 @@ func TestSitePreferenceReachesPinner(t *testing.T) {
 	})
 }
 
-// A hint that cannot be read fails the plan: the setting is not silently dropped.
-func TestSitePreferenceReadFailureFailsPlan(t *testing.T) {
+// A hint that cannot be read fails the submit: the setting is not silently dropped.
+func TestSitePreferenceReadFailureFailsSubmit(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		p := newPRig(t, s, rigOpt{sites: &siteHints{err: errors.New("db down")}})
 		p.dir.set("g1", "old")
@@ -1796,8 +1832,9 @@ func TestSitePreferenceReadFailureFailsPlan(t *testing.T) {
 		if err == nil {
 			t.Fatal("want an error")
 		}
-		if st := p.opState(sub.Operation); st != "plan_failed" {
-			t.Fatalf("state = %s, want plan_failed", st)
+		// The DC is pinned before the row is inserted (ADR-0005 amendment M2b-F4K P4): nothing is persisted.
+		if n := p.owner(`SELECT count(*)::text FROM public.operations`)[0]; sub.Operation != "" || n != "0" {
+			t.Fatalf("operation %q, %s rows persisted after a failed hint read", sub.Operation, n)
 		}
 	})
 }
@@ -1901,4 +1938,15 @@ func TestSubmitBindsTemplateGateAndAuditsRefusal(t *testing.T) {
 			t.Fatalf("nil authz: sub=%+v err=%v", sub, err)
 		}
 	})
+}
+
+// scopeFake is an inventory that knows every object, in "dc=example", with a complete ancestry.
+type scopeFake struct{}
+
+func (scopeFake) InventoryFacts(_ context.Context, _ store.Tx, _ tenant.ID, qs []authority.FactsQuery) ([]InventoryFacts, error) {
+	out := make([]InventoryFacts, len(qs))
+	for i := range qs {
+		out[i] = InventoryFacts{Found: true, NC: "dc=example", Facts: authority.Facts{Exists: true, AncestorsComplete: true}}
+	}
+	return out, nil
 }

@@ -6,6 +6,7 @@ import { directoryModule } from "../modules/directory";
 import { migrationModule } from "../modules/migration";
 import { reportsModule } from "../modules/reports";
 import { settingsModule } from "../modules/settings";
+import { workflowModule } from "../modules/workflow";
 import type { WebModule } from "./modules";
 
 export const webModules: readonly WebModule[] = [
@@ -14,4 +15,5 @@ export const webModules: readonly WebModule[] = [
   migrationModule,
   connectionsModule,
   settingsModule,
+  workflowModule,
 ];

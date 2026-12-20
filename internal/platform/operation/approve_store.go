@@ -62,6 +62,9 @@ func (r *Runner) approveStore(ctx context.Context, t tenant.ID, opID, planHash, 
 	case planHash == "" || planHash != op.PlanHash:
 		return Result{}, ErrStalePlanHash
 	}
+	if err := refuseUnclaimedITSM(op); err != nil {
+		return Result{}, err
+	}
 	act, d, err := r.storeAction(op.Action)
 	if err != nil {
 		return Result{}, err
@@ -133,8 +136,11 @@ func (u *run) applyApproved(ctx context.Context, op opRecord, ap Approval) (Resu
 		}
 	}
 	t, opID := u.req.Tenant, string(u.req.Operation)
+	// The row does not carry this approval yet: the run does, for the check before each mint.
+	u.approval = claimOf(op)
+	u.approval.Operation, u.approval.ApprovedBy = opID, string(ap.Principal.ID)
 	res := Result{Operation: u.req.Operation, PlanHash: u.planHash, Action: u.d.ID}
-	err = u.r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+	err = u.r.alerted(ctx, t, u.r.txFor(t), func(ctx context.Context, tx store.Tx, raise raiser) error {
 		res.Steps = res.Steps[:0]
 		cur, err := loadOp(ctx, tx, t, opID, true)
 		if err != nil {
@@ -185,9 +191,12 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, string(ap.Princ
 		if err := setOperationState(ctx, tx, t, opID, OpRunning, OpSucceeded); err != nil {
 			return err
 		}
-		return u.r.emit(ctx, tx, audit.Event{ID: "op-" + opID + "-approved-" + op.PlanHash[:12], Kind: KindOperationApproved,
+		if err := u.r.emit(ctx, tx, audit.Event{ID: "op-" + opID + "-approved-" + op.PlanHash[:12], Kind: KindOperationApproved,
 			Actor: authority.Chain{Requester: ap.Principal}, Key: step.Key{Operation: u.req.Operation},
-			Outcome: audit.Success, PlanHash: op.PlanHash, Details: detail("hold_reason", string(cur.Hold), "initiator", string(cur.Chain.Requester.ID))})
+			Outcome: audit.Success, PlanHash: op.PlanHash, Details: detail("hold_reason", string(cur.Hold), "initiator", string(cur.Chain.Requester.ID))}); err != nil {
+			return err
+		}
+		return u.platformAlert(ctx, tx, raise)
 	})
 	if err != nil {
 		return Result{}, err

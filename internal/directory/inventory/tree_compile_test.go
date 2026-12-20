@@ -38,6 +38,7 @@ type tnode struct {
 	anc            []int
 	kind, rdn      string
 	state          string
+	class          string
 	nc, complete   bool
 	connection     inventory.ConnectionID
 	noParentColumn bool
@@ -61,9 +62,17 @@ func (e *env) insertTree(t *testing.T, ns ...tnode) {
 		if state == "" {
 			state = "live"
 		}
+		// object_class decides what is a container; a case may name it (a domain head has kind 'other').
+		class := n.class
+		if class == "" {
+			class = n.kind
+			if class == "ou" {
+				class = "organizationalUnit"
+			}
+		}
 		if err := e.exec(e.a, `INSERT INTO public.directory_objects (tenant_id, connection_id, object_guid, nc_guid, kind, object_class, parent_guid, ancestry, ancestry_complete, rdn, display_name, observed_at, state)
-			VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2::uuid, $3::uuid, $4, $4, $5::uuid, $6::uuid[], $7, $8, $8, now(), $9)`,
-			string(n.connection), tg(n.id), nc, n.kind, parent, anc, n.complete, n.rdn, state); err != nil {
+			VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2::uuid, $3::uuid, $4, $10, $5::uuid, $6::uuid[], $7, $8, $8, now(), $9)`,
+			string(n.connection), tg(n.id), nc, n.kind, parent, anc, n.complete, n.rdn, state, class); err != nil {
 			t.Fatalf("insert %s: %v", n.rdn, err)
 		}
 	}
@@ -73,7 +82,7 @@ func (e *env) treeSource(t *testing.T) reportsql.TreeSource {
 	t.Helper()
 	src, err := reportsql.NewTreeSource(e.catalog(t), report.Anchor{ID: "t", Table: "directory_objects", Mode: report.RowAnchor,
 		Project: []report.Ident{"object_guid"}, Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid",
-		Ancestry: "ancestry", Complete: "ancestry_complete"}, "kind", "state", "rdn", "display_name")
+		Ancestry: "ancestry", Complete: "ancestry_complete"}, "kind", "object_class", "state", "rdn", "display_name")
 	if err != nil {
 		t.Fatal(err)
 	}

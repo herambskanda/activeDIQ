@@ -30,6 +30,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 	"github.com/skenzeriq/activediq/internal/testlab"
 )
@@ -136,6 +137,9 @@ func resetAction(t *testing.T, conn, nc string) operation.Action {
 	a, err := operation.Define(operation.Typed[resetIn, resetPayload, resetOut]{
 		Descriptor: operation.Descriptor{ID: "objects.user.reset_password", Version: 1, Permission: "objects.user.reset_password", ScopeClass: authz.ScopeTenant,
 			Input: "#/components/schemas/ResetPassword", Target: operation.TargetAD, Reversibility: operation.Irreversible, AuditKind: "directory.user.password_reset"},
+		Addressed: func(in resetIn) []operation.AddressedRef {
+			return []operation.AddressedRef{{Ref: authority.TargetRef{Connection: conn, GUID: in.GUID, Class: "user", NC: authority.NamingContextID(nc)}}}
+		},
 		Plan: func(_ context.Context, _ operation.PlanContext, in resetIn) ([]operation.TypedStep[resetPayload], error) {
 			return []operation.TypedStep[resetPayload]{{Plan: operation.StepPlan{
 				Target: authority.TargetRef{Connection: conn, GUID: in.GUID, Class: "user", NC: authority.NamingContextID(nc)},
@@ -283,7 +287,10 @@ func newLabRigWith(t *testing.T, s *storetest.Server, actions func(*testing.T, l
 		}
 		jr := jobs.NewRegistry()
 		runner, err := operation.NewRunner(operation.Config{SecretAttr: secretattr.IsStatic, DB: e.db, Audit: ch, Authz: az, Registry: areg, Facts: facts, Jobs: jr, Credentials: connectionCredentials{reg},
-			Keys: fixedKeys{}, Pinner: labPin, Settings: labSettings{}, Component: "lab"})
+			Keys: fixedKeys{}, Pinner: labPin, Settings: labSettings{}, Component: "lab", Scope: labScope{nc: nc, chains: map[string][]string{
+				plain:  {kid, broad, nc},
+				backer: {kid, broad, nc},
+			}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -371,31 +378,57 @@ func TestLabRule5LiveFactsDecideBackingObject(t *testing.T) {
 }
 
 // T-0421 acceptance 1: through SubmitDirectory, an ordinary in-scope reset plans and a reset of a
-// backing object is refused at plan, blocked denied and audited outcome denied (T-0477).
+// backing object is refused by rule 5 at preauth (ADR-0005 amendment M2b-F4K P4): a uniform not-found, no
+// operation, item or job, and an event audited outcome denied (T-0477).
 func TestLabRule5ResetOfBackingObjectIsRefusedThroughTheRunner(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		r := newLabRig(t, s)
 		failf := func(f string, a ...any) { t.Errorf(f, a...) }
-		submit := func(target string) operation.Submission {
-			sub, err := r.runner.SubmitDirectory(r.ctx, operation.Request{Tenant: r.e.ten, Action: "objects.user.reset_password",
+		submit := func(target string) (operation.Submission, error) {
+			return r.runner.SubmitDirectory(r.ctx, operation.Request{Tenant: r.e.ten, Action: "objects.user.reset_password",
 				Input: operation.Input(fmt.Sprintf(`{"GUID":%q}`, target)), Actor: r.human()})
+		}
+		// written counts what a submit leaves behind that could lead to a directory write.
+		written := func() (ops, items int) {
+			err := r.e.db.WithTenant(r.ctx, r.e.ten, func(ctx context.Context, tx store.Tx) error {
+				return tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM public.operations WHERE tenant_id = $1::uuid),
+					(SELECT count(*) FROM public.operation_items WHERE tenant_id = $1::uuid)`, r.e.ten.String()).Scan(&ops, &items)
+			})
 			if err != nil {
-				failf("submit %s: %v", target, err)
+				t.Fatalf("counting operations: %v", err)
 			}
-			return sub
+			return ops, items
 		}
-		ok := submit(r.plain)
-		if ok.Blocked != 0 || ok.Planned != 1 {
-			failf("ordinary user in scope: %+v (item reason %q); want one planned, none blocked", ok, itemReason(t, r.e, ok.Operation))
+		ok, err := submit(r.plain)
+		if err != nil || ok.Blocked != 0 || ok.Planned != 1 {
+			t.Fatalf("ordinary user in scope: %+v, %v; want one planned, none blocked", ok, err)
 		}
-		bad := submit(r.backer)
-		if bad.Blocked != 1 || bad.Planned != 0 {
-			failf("backing object: %+v; want blocked at plan", bad)
-		} else if reason := itemReason(t, r.e, bad.Operation); reason != "denied" {
-			failf("backing object blocked as %q, want denied", reason)
+		ops, items := written()
+		bad, err := submit(r.backer)
+		if !errors.Is(err, operation.ErrNotFound) || bad.Operation != "" || bad.Planned != 0 {
+			failf("backing object: %+v, %v; want %v and no operation", bad, err, operation.ErrNotFound)
 		}
-		if got := auditOutcomes(t, r.e, r.cp, r.ctx, "lab"); !contains(got, "denied") {
-			failf("audit outcomes %v: none is denied", got)
+		if o, i := written(); o != ops || i != items {
+			failf("backing object left operations/items %d/%d, want %d/%d", o, i, ops, items)
+		}
+		var denials int
+		for _, ev := range auditEvents(t, r.e, r.cp, r.ctx, "lab") {
+			if ev.TargetGUID == r.backer && ev.Outcome == "denied" && ev.Reason == "preauth_refused" {
+				denials++
+			}
+		}
+		if denials != 1 {
+			failf("denied preauth_refused events for the backing object = %d, want 1", denials)
+		}
+		// The not-found is uniform, so prove the cause: the same requester, permission and target over the
+		// live facts is refused by rule 5.
+		pc := r.pinnedCtx()
+		f, err := directoryFacts(r.rd).Facts(pc, authority.Pins{authority.NamingContextID(r.nc): "localhost"}, r.az.FactsQuery(r.human(), resetPerm, r.target(r.backer)))
+		if err != nil {
+			t.Fatalf("live facts of the backing object: %v", err)
+		}
+		if err := r.az.Authorize(pc, r.human(), resetPerm, r.target(r.backer), f); !errors.Is(err, rbac.ErrDenied) || !strings.Contains(err.Error(), string(rbac.ReasonBackingObject)) {
+			failf("reset of the backing object = %v, want a %s denial", err, rbac.ReasonBackingObject)
 		}
 	})
 }
@@ -464,4 +497,23 @@ type labSiteDCs struct{ dsa, site string }
 
 func (l labSiteDCs) WritableDCs(context.Context, string, authority.NamingContextID) ([]client.WritableDC, error) {
 	return []client.WritableDC{{Host: "localhost", DSAGUID: l.dsa, Site: l.site}}, nil
+}
+
+// labScope is the inventory as synced when the rig was built: each lab user the tests submit, in the lab's
+// naming context, with its real parent chain (nearest first, ending at the naming context head). It is not
+// updated by a later move, so a test that moves an object leaves it stale, as before the next sync. An object
+// it does not list is unknown.
+type labScope struct {
+	nc     string
+	chains map[string][]string
+}
+
+func (l labScope) InventoryFacts(_ context.Context, _ store.Tx, _ tenant.ID, qs []authority.FactsQuery) ([]operation.InventoryFacts, error) {
+	out := make([]operation.InventoryFacts, len(qs))
+	for i, q := range qs {
+		if chain, ok := l.chains[q.Target.GUID]; ok {
+			out[i] = operation.InventoryFacts{Found: true, NC: authority.NamingContextID(l.nc), Facts: authority.Facts{Exists: true, Ancestors: chain, AncestorsComplete: true}}
+		}
+	}
+	return out, nil
 }

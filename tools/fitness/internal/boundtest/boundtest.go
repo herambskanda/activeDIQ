@@ -20,6 +20,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Test is one bound top-level test. Subtests, when set, are the subtest names (the part after the
@@ -30,6 +31,9 @@ type Test struct {
 	Pkgs     []string
 	Name     string
 	Subtests []string
+	// Timeout is the go test -timeout for the run this test is part of. Zero leaves go test's own
+	// default (10 minutes). When tests share a run, the longest Timeout among them is used.
+	Timeout time.Duration
 }
 
 // Failure is one bound test that did not prove its claim.
@@ -43,12 +47,28 @@ func (f Failure) String() string {
 // output. The default is GoTest; tests inject recorded output.
 type Runner func(ctx context.Context, root string, pkgs []string, names []string) ([]byte, error)
 
-// GoTest runs the tests with go test -json from root.
+type timeoutKey struct{}
+
+// TimeoutFrom returns the go test -timeout Run attached to ctx for the run in progress, or zero when
+// none was set. It travels in the context so the Runner type, and every fake runner, stays unchanged.
+func TimeoutFrom(ctx context.Context) time.Duration {
+	d, _ := ctx.Value(timeoutKey{}).(time.Duration)
+	return d
+}
+
+// GoTest runs the tests with go test -json from root, passing -timeout when Run set one.
 func GoTest(ctx context.Context, root string, pkgs, names []string) ([]byte, error) {
-	args := append([]string{"test", "-count=1", "-json", "-run", "^(" + strings.Join(names, "|") + ")$"}, pkgs...)
-	cmd := exec.CommandContext(ctx, "go", args...)
+	cmd := exec.CommandContext(ctx, "go", goTestArgs(TimeoutFrom(ctx), pkgs, names)...)
 	cmd.Dir = root
 	return cmd.CombinedOutput()
+}
+
+func goTestArgs(timeout time.Duration, pkgs, names []string) []string {
+	args := []string{"test", "-count=1", "-json", "-run", "^(" + strings.Join(names, "|") + ")$"}
+	if timeout > 0 {
+		args = append(args, "-timeout", timeout.String())
+	}
+	return append(args, pkgs...)
 }
 
 type event struct{ Action, Package, Test, Output string }
@@ -79,7 +99,15 @@ func Run(ctx context.Context, root string, tests []Test, run Runner) ([]Failure,
 		for _, t := range ts {
 			names = append(names, t.Name)
 		}
-		raw, err := run(ctx, root, ts[0].Pkgs, names)
+		var timeout time.Duration
+		for _, t := range ts {
+			timeout = max(timeout, t.Timeout)
+		}
+		gctx := ctx
+		if timeout > 0 {
+			gctx = context.WithValue(ctx, timeoutKey{}, timeout)
+		}
+		raw, err := run(gctx, root, ts[0].Pkgs, names)
 		if err != nil && len(raw) == 0 {
 			return nil, fmt.Errorf("go test %s: %w", k, err)
 		}

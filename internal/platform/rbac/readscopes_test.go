@@ -9,6 +9,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
@@ -137,7 +138,7 @@ func produce(t testing.TB, as []Assignment, opts ...rsOpt) (authz.ReadScope, err
 	for _, o := range opts {
 		o(env)
 	}
-	a, err := New(env.src, env.opts...)
+	a, err := New(env.src, append(env.opts, WithAccountStatus(rbactest.ActiveAccounts{}))...)
 	if err != nil {
 		t.Fatal(err)
 	}

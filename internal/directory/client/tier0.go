@@ -13,6 +13,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/directory/writechange"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
@@ -244,14 +245,13 @@ func (b *tier0Builder) statement(ctx context.Context, ref inventory.Ref, peerKin
 	if err != nil {
 		return nil, ctxErr(ReasonSourceUnavailable, err)
 	}
-	if len(cs.Links) == 0 && peerKind == connectorv1.ProviderKind_PROVIDER_KIND_ENTRA {
+	if len(cs.Links) == 0 {
+		if err := b.requireUnlinked(ctx, ref.Connection, peerKind); err != nil {
+			return nil, err
+		}
 		// no_hybrid_link only when the connection has no HybridLink at all (DM-21). This is read live
 		// now, so it is the one empty answer that may be stamped with the time of the read (§8.3 F3).
-		has, err := b.HybridLinks.HasHybridLink(ctx, b.Tenant, connection.ID(ref.Connection))
-		if err != nil {
-			return nil, ctxErr(ReasonSourceUnavailable, err)
-		}
-		if !has {
+		if peerKind == connectorv1.ProviderKind_PROVIDER_KIND_ENTRA {
 			st.Correlation = &connectorv1.CorrelationStatement_NoHybridLink{NoHybridLink: &connectorv1.NoHybridLink{}}
 			st.ComputedAt = timestamppb.New(b.Now())
 			return st, nil
@@ -260,6 +260,11 @@ func (b *tier0Builder) statement(ctx context.Context, ref inventory.Ref, peerKin
 	ls, asOf, err := b.fresh(ctx, ref, cs)
 	if err != nil {
 		return nil, err
+	}
+	if len(ls) == 0 && len(cs.Links) > 0 { // the live re-read emptied the set
+		if err := b.requireUnlinked(ctx, ref.Connection, peerKind); err != nil {
+			return nil, err
+		}
 	}
 	peers := &connectorv1.CorrelatedPeers{}
 	for _, l := range ls {
@@ -274,6 +279,25 @@ func (b *tier0Builder) statement(ctx context.Context, ref inventory.Ref, peerKin
 	return st, nil
 }
 
+// requireUnlinked refuses (stale facts) an empty link set on a hybrid-linked connection. No pair
+// classifier is bound, so nothing establishes that such an object has no peer: not an evaluation,
+// which may predate the peer side's objects, and not a one-object live read, which cannot find peers.
+// Binding a classifier replaces this with a check of an evaluation that covers both sides.
+func (b *tier0Builder) requireUnlinked(ctx context.Context, conn inventory.ConnectionID, peerKind connectorv1.ProviderKind) error {
+	has := b.HybridLinks.HasHybridLink
+	if peerKind == connectorv1.ProviderKind_PROVIDER_KIND_AD {
+		has = b.HybridLinks.EntraHasHybridLink
+	}
+	linked, err := has(ctx, b.Tenant, connection.ID(conn))
+	if err != nil {
+		return ctxErr(ReasonSourceUnavailable, err)
+	}
+	if linked {
+		return ctxErr(ReasonStaleFacts, nil)
+	}
+	return nil
+}
+
 // fresh returns the links with the as-of time of the oldest fact they rest on. An empty answer is
 // itself a fact, true as of the correlation evaluation that covers ref (Correlations.EvaluatedAt); a
 // zero EvaluatedAt, or a link whose tier0 status or evaluation has no as-of, is just as unknown:
@@ -286,7 +310,7 @@ func (b *tier0Builder) fresh(ctx context.Context, ref inventory.Ref, cs inventor
 	if b.Refresh == nil {
 		return nil, time.Time{}, ctxErr(ReasonStaleFacts, nil)
 	}
-	read, err := b.Refresh.RefreshCorrelations(ctx, b.Tenant, ref)
+	read, err := b.Refresh.RefreshCorrelations(ctx, b.Tenant, ref, authority.PinsFrom(ctx))
 	if err != nil {
 		return nil, time.Time{}, ctxErr(ReasonSourceUnavailable, err)
 	}

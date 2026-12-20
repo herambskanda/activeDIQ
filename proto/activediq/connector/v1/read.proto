@@ -102,6 +102,10 @@ message ReadRequest {
   // and classifies it itself: no descriptor byte ever crosses this contract. The caller asks only for
   // users; the connector does not decide the class.
   bool include_password_change = 17;
+  // The caller is planning an operation that is pinned to one DC (ADR-0005 rule 5): the connector
+  // refuses the read with INVALID_ARGUMENT when dc.pinned_dsa_guid is unset, and never picks another
+  // DC (R-CONN-PIN). Unset: the connector may choose a DC as for any read.
+  bool pin_required = 18;
 }
 
 // The object with every attribute that fit in one DC response. A ranged attribute carries its

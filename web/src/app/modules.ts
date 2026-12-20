@@ -43,6 +43,11 @@ export interface NavEntry {
   readonly route: string;
   /** Permission the session must hold for the entry to show; absent means always shown. */
   readonly requires?: string;
+  /**
+   * A hook returning how many items wait on the viewer, shown as a badge beside the label; 0 shows
+   * none. The shell calls it as a hook, so it must obey the rules of hooks.
+   */
+  readonly badge?: () => number;
 }
 
 /**

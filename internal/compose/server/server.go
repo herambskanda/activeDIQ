@@ -41,9 +41,11 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/report"
+	"github.com/skenzeriq/activediq/internal/platform/securityalerts"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/owners"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
+	"github.com/skenzeriq/activediq/internal/platform/tenant/provision"
 )
 
 // ErrNoDatabase is returned by Run when no database DSN is configured. The server has nothing to do
@@ -148,7 +150,8 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	ok, err := buildOperation(operation.HoldsMinter, db, dirClient, authzr, reg, pinner, connectionCredentials{conns})
+	jreg := jobs.NewRegistry() // one registry for the kernel's jobs and every module's
+	ok, err := buildOperation(operation.HoldsMinter, db, dirClient, authzr, reg, pinner, connectionCredentials{conns}, jreg, keys.NewStore(kekp).KeySource())
 	if err != nil {
 		return err
 	}
@@ -165,7 +168,6 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	// Boot the modules. Capabilities come from the deployment profile config selects; no module
 	// requires one yet. Modules build their services from these kernel ports in Register (ADR-0013); the
 	// read-scope producer is made from what they contribute, so it is bound after Boot.
-	jreg := jobs.NewRegistry()
 	deliveries, err := delivery.New(ok.Chainer)
 	if err != nil {
 		return err
@@ -197,6 +199,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return fmt.Errorf("server: boot modules: %w", err)
 	}
+	ok.bindGate(contrib.ApprovalGate())
 	if err := bindActions(reg, contrib); err != nil {
 		return err
 	}
@@ -218,13 +221,20 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	}
 	var tags []apihost.TagHandlers
 	// The SIEM destination routes (siem.destination.manage). The audit chainer is the store's sink.
-	siem, err := syslog.NewStore(db, ok.Chainer)
+	forwarder, err := syslog.NewForwarder(db, mailEgress)
+	if err != nil {
+		return err
+	}
+	forward := &siemForward{sinks: forwarder.Resolve}
+	siem, err := syslog.NewStore(db, ok.Chainer, forward.schedule)
 	if err != nil {
 		return err
 	}
 	tags = append(tags, syslog.Handlers{Store: siem}.Bind())
 	// The admin audit read (audit.read, T-2300): a typed search of the chain that records itself.
 	tags = append(tags, auditread.Handlers{DB: db, Sink: ok.Chainer}.Bind())
+	// The tenant owners' security alerts (M2b S3).
+	tags = append(tags, securityalerts.Handlers{DB: db, Runner: ok.Runner, StepUp: console.StepUp}.Bind())
 	// The anonymous liveness and readiness probes (AN-1). Readiness is the store answering.
 	healthH := newHealth(db, slog.Default())
 	tags = append(tags, healthapi.Bind(healthH))
@@ -307,9 +317,13 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	}
 	dirSvc.Lifecycle.Bind(connKernel.Service)
 	// The tenant, its data key and its audit genesis exist before anything listens or the worker claims.
-	tid, err := bootstrapTenant(ctx, cfg, db, ok.Chainer, kekp, jreg)
+	tid, err := bootstrapTenant(ctx, cfg, db, ok.Chainer, kekp, jreg, forward)
 	if err != nil {
 		return err
+	}
+	// Destinations configured before this start (M2b S5): their forwarding is scheduled for every tenant.
+	if err := provision.EachTenant(ctx, db, siem.ScheduleExisting); err != nil {
+		return fmt.Errorf("server: schedule audit forwarding: %w", err)
 	}
 	// The fleet Enroller (T-0716): the console's key source, the alert queue and the install's tenant.
 	// A key source that cannot serve the tenant stops startup here.
@@ -365,8 +379,14 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err := seedModuleJobs(ctx, db, contrib, tid); err != nil {
 		return err
 	}
-	if err := startNotifyDispatch(ctx, db, notifyJobs, tid); err != nil {
-		return err
+	// The operation sweep for every tenant the database holds, not only the install tenant: a tenant made
+	// by the offline command is seeded there too, this covers one made by an older build.
+	if err := provision.EachTenant(ctx, db, seedOperationSweep(jreg, operation.DefaultSweepEvery)); err != nil {
+		return fmt.Errorf("server: seed operation sweep: %w", err)
+	}
+	// notify.dispatch for every tenant: each tenant's security alerts are mailed from its own Deliveries.
+	if err := provision.EachTenant(ctx, db, notifyJobs.Schedule); err != nil {
+		return fmt.Errorf("server: schedule notify dispatch: %w", err)
 	}
 	// Lab builds only (T-0684): create and activate the lab connections through the real activation path.
 	if err := labSeed(ctx, conns, connKernel.Service, tid); err != nil {

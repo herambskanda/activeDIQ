@@ -77,7 +77,7 @@ func TestBootstrapTenantEmptyDatabase(t *testing.T) {
 		ch := audit.NewChainer(db)
 		boot := func() (tenant.ID, *jobs.Registry) {
 			jr := jobs.NewRegistry()
-			id, err := bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, db, ch, kek, jr)
+			id, err := bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, db, ch, kek, jr, nil)
 			if err != nil {
 				t.Fatalf("bootstrapTenant: %v", err)
 			}
@@ -184,7 +184,7 @@ func TestActivateReachesActive(t *testing.T) {
 			t.Fatal(err)
 		}
 		ch := audit.NewChainer(db)
-		ten, err := bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, db, ch, kek, jobs.NewRegistry())
+		ten, err := bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, db, ch, kek, jobs.NewRegistry(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}

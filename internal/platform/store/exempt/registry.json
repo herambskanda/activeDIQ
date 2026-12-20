@@ -75,9 +75,8 @@
     }
   ],
   "platformPaths": [
-    {"package": "internal/compose/server", "function": "installationAudit.record", "reason": "Installation-scope records of the fleet gateway (installation DEK access and server certificates) belong to no tenant and go on the registered-global platform audit chain, each in its own transaction so a failure record survives the caller's rollback. Reached only from startup and the certificate renewal timer; no request value is read (ADR-0008 item 7, ADR-0009 section 6, M2a-F3 S4).", "withPlatform": true},
+    {"package": "internal/compose/server", "function": "installationAudit.record", "reason": "Installation-scope records of the fleet gateway (installation DEK access and server certificates) belong to no tenant and go on the registered-global platform audit chain, each in its own transaction so a failure record survives the caller's rollback. Reached from boot, the platform checkpoint job and export, the fleet listener start and the certificate renewal timer; it takes identifiers and codes only, no principal or request value (ADR-0008 item 7, ADR-0009 section 6, M2a-F3 S4).", "withPlatform": true},
     {"package": "internal/compose/server", "function": "startFleet", "reason": "Reads the public pin of the installation server CA (registered-global) once at startup, for the log line operators copy into enrolment material. No tenant, no request value (ADR-0008 item 3, M2a-F3 S4).", "withPlatform": true},
-    {"package": "internal/compose/server", "function": "initPlatformChain", "reason": "Creates the registered-global platform audit chain head and its checkpoint key at startup of an install that runs the fleet listener. Idempotent; no tenant and no request value (ADR-0009 section 6, M2a-F3 S4).", "withPlatform": true},
     {
       "package": "internal/directory/inventory/invtest",
       "function": "Setup",
@@ -139,6 +138,27 @@
       "reason": "The operator CLI (activediq-server tenant provision, T-1490; the call moved into this helper by T-2556) provisions a tenant by calling the registered provision.NewTenant, which refuses unless the process has the tenant-provisioning capability. It runs on the server host under the operator's own credentials, takes the tenant from the call's result and never from a request (ADR-0002 rule 5).",
       "withPlatform": false,
       "mintsTenantID": true
+    },
+    {
+      "package": "internal/compose/server",
+      "function": "TestInstallationAuditorRecords",
+      "reason": "Test: opens the installation key in a platform-scope transaction and rolls it back, to prove the records survive. It is in a _test.go file and ships in no binary.",
+      "withPlatform": true,
+      "mintsTenantID": false
+    },
+    {
+      "package": "internal/compose/server",
+      "function": "TestBootstrapInitialisesPlatformChain",
+      "reason": "Test: appends a platform event in a platform-scope transaction to prove the chain has a head after boot. It is in a _test.go file and ships in no binary.",
+      "withPlatform": true,
+      "mintsTenantID": false
+    },
+    {
+      "package": "internal/compose/server",
+      "function": "TestInitPlatformRepairsOnlyAnUnusedChain",
+      "reason": "Test: appends a key event with no key row in a platform-scope transaction to prove genesis refuses to replace the key. It is in a _test.go file and ships in no binary.",
+      "withPlatform": true,
+      "mintsTenantID": false
     },
     {
       "package": "internal/compose/server",
@@ -247,7 +267,14 @@
     },
     {
       "package": "internal/platform/audit",
-      "function": "PlatformCheckpointer.Sign",
+      "function": "PlatformCheckpointer.InitPlatform",
+      "reason": "Boot-time genesis of the installation-scope platform audit chain (ADR-0009 section 6, T-2180), which belongs to no tenant: its head in one platform transaction and its first checkpoint key in a second. It takes no principal or request value.",
+      "withPlatform": true,
+      "mintsTenantID": false
+    },
+    {
+      "package": "internal/platform/audit",
+      "function": "PlatformCheckpointer.sign",
       "reason": "The installation-scope platform audit chain (ADR-0009 section 6, T-0829) belongs to no tenant, so its checkpoint signing and export run outside a tenant context under WithPlatform. They read and write only the platform chain's own rows under the reserved platform scope ID and take no principal or request value; only a platform-registered caller reaches them.",
       "withPlatform": true,
       "mintsTenantID": false
@@ -265,20 +292,6 @@
       "reason": "Parses the reserved platform scope constant (PlatformScopeID, a compile-time value, never a request value or identity input) into the tenant.ID the installation-scope key context and chain rows are keyed by (ADR-0009 section 6, ADR-0002 rule 5).",
       "withPlatform": false,
       "mintsTenantID": true
-    },
-    {
-      "package": "internal/platform/audit",
-      "function": "rig.platformSetup",
-      "reason": "Test helper: opens a platform-scope transaction to seed the platform chain's installation key for the audit tests. It is in a _test.go file and ships in no binary.",
-      "withPlatform": true,
-      "mintsTenantID": false
-    },
-    {
-      "package": "internal/platform/audit",
-      "function": "TestPlatformChainGuards",
-      "reason": "Test: reads the platform chain under WithPlatform to prove its guards refuse tampering. It is in a _test.go file and ships in no binary.",
-      "withPlatform": true,
-      "mintsTenantID": false
     },
     {
       "package": "internal/directory/connection",
@@ -395,6 +408,15 @@
       "reason": "CHECK: outcome is one of evaluated, tier0_skipped, unreadable, not_found; a seed value for the isolation probes, not an exemption."
     },
     {
+      "column": "public.workflow_requests.previous_request_id",
+      "null": true,
+      "reason": "CHECK: workflow_requests_previous_not_self forbids a Request pointing at itself, and the foreign key is self-referencing, so the filler would point the probe row at its own id; a first submission has no previous Request (migration 0143)."
+    },
+    {"column": "public.workflow_requests.state", "value": "submitted", "reason": "CHECK: state is one of the Request states; the probe row is a submitted Request with no outcome or end reason."},
+    {"column": "public.workflow_approval_decisions.decision", "value": "approve", "reason": "CHECK: decision is approve, reject, reassign or pass; the probe row is an approval."},
+    {"column": "public.workflow_definitions.state", "value": "draft", "reason": "CHECK: state is draft, published or archived, and only a draft has no publish or archive time; the probe row is a draft."},
+    {"column": "public.workflow_definitions.version", "value": "0", "reason": "CHECK: a draft is version 0; the probe row is a draft."},
+    {
       "column": "public.sync_settings.incremental_interval_seconds",
       "value": "300",
       "reason": "CHECK: the cadence is 60 to 3600 seconds; the probe row carries the 5 minute default."
@@ -403,6 +425,21 @@
       "column": "public.tenants.provision_key",
       "null": true,
       "reason": "provision_key is a unique idempotency key (T-1490) that only tenant provisioning sets; the probe tenants are seeded without one, as FirstRun does, so the two probe tenants do not collide on it."
+    },
+    {
+      "column": "public.operation_directory_refs.kind",
+      "value": "create",
+      "reason": "CHECK: kind is one of create, move, restore; the probe row records a create."
+    },
+    {
+      "column": "public.security_alerts.severity",
+      "value": "high",
+      "reason": "CHECK: severity is high or critical; the probe row is a high alert."
+    },
+    {
+      "column": "public.security_alerts.findings",
+      "value": "[]",
+      "reason": "CHECK: findings is a JSON array (jsonb_typeof); the probe row carries no finding."
     },
     {
       "column": "public.tier0_verdicts.bases",
@@ -1154,7 +1191,7 @@
     {
       "column": "public.authn_authority_notices.event",
       "value": "break_glass_failures",
-      "reason": "CHECK: event is one of the five notice events, and authn_authority_notices_shape ties the nullable recipient, subject, actor and failure_count columns to it; the probe row is a break_glass_failures notice (T-0766, T-1544)"
+      "reason": "CHECK: event is one of the six notice events, and authn_authority_notices_shape ties the nullable recipient, subject, actor and failure_count columns to it; the probe row is a break_glass_failures notice (T-0766, T-1544)"
     },
     {
       "column": "public.authn_sso_transactions.handle_hash",
@@ -1375,6 +1412,8 @@
       "column": "public.inventory_operation_effects.attributes",
       "value": "{description}",
       "reason": "CHECK: attributes is a non-empty array of attribute names; the probe row carries one."
-    }
+    },
+    {"column": "public.workflow_failure_alerts.class", "value": "run_failed", "reason": "CHECK: class is a closed set; the probe row is a failed run."},
+    {"column": "public.workflow_request_outcomes.phase", "value": "started", "reason": "CHECK: phase is started or terminal; the probe row is a start."}
   ]
 }

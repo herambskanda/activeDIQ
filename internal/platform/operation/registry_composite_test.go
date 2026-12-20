@@ -23,6 +23,10 @@ func (a descOnly) Describe() Descriptor { return a.d }
 // observed adds Observer, which a member directory Action must implement.
 type observed struct{ descOnly }
 
+func (observed) Addressed(context.Context, Input, InventoryReader, int, int) ([]Addressed, error) {
+	return nil, nil
+}
+
 func (observed) Observe(context.Context, authority.Pins, StepPlan, time.Time) (Observation, error) {
 	return ObservedBefore, nil
 }
@@ -60,10 +64,10 @@ func TestNewRegistryComposite(t *testing.T) {
 		{"composite declared composable", func(c, _, _ *Descriptor) { c.Composable = true }, "Composable"},
 		{"store member", func(_, m1, _ *Descriptor) { m1.Target = TargetStore }, "Composable"},
 		{"control-plane member", func(_, m1, _ *Descriptor) { m1.ControlPlane = true }, "authority"},
-		{"platform-audit member", func(_, m1, _ *Descriptor) { m1.PlatformAudit, m1.StepUp = true, true }, "authority"},
+		{"platform-audit member", func(_, m1, _ *Descriptor) { m1.PlatformAudit, m1.StepUp = true, true }, "must target the store"},
 		{"consent member", func(_, m1, _ *Descriptor) {
 			m1.RequiresTenantConsent, m1.PlatformAudit, m1.StepUp = true, true, true
-		}, "authority"},
+		}, "must target the store"},
 		{"platform-scope member", func(_, m1, _ *Descriptor) {
 			m1.ScopeClass, m1.StepUp, m1.Permission = authz.ScopePlatform, true, "test.composite.platform"
 		}, "authority"},
@@ -96,6 +100,22 @@ func TestNewRegistryComposite(t *testing.T) {
 				t.Fatalf("NewRegistry error = %v, want ErrInvalid mentioning %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// NewRegistry refuses a platform Action on a directory target before it looks at composition (the cases
+// above). The composite rule reserves the platform authorities on its own as well.
+func TestCompositeReservesPlatformAuthority(t *testing.T) {
+	for name, edit := range map[string]func(*Descriptor){
+		"platform audit": func(d *Descriptor) { d.PlatformAudit = true },
+		"tenant consent": func(d *Descriptor) { d.RequiresTenantConsent = true },
+	} {
+		for kind, d := range map[string]Descriptor{"member": memberDesc("test.member.a"), "composite": compositeDesc("test.member.a")} {
+			edit(&d)
+			if err := d.validateComposite(); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "authority") {
+				t.Errorf("%s %s: validateComposite = %v, want ErrInvalid mentioning authority", name, kind, err)
+			}
+		}
 	}
 }
 

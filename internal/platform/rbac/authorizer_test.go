@@ -9,6 +9,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
@@ -51,7 +52,7 @@ func ctxT() context.Context {
 
 func az(t *testing.T, as ...Assignment) *Authorizer {
 	t.Helper()
-	a, err := New(fakeSrc{as: as})
+	a, err := New(fakeSrc{as: as}, WithAccountStatus(rbactest.ActiveAccounts{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +191,7 @@ func TestChainsAndContextsThatCannotBeAuthorisedAreRefused(t *testing.T) {
 }
 
 func TestSourceErrorIsNotADecision(t *testing.T) {
-	a, _ := New(fakeSrc{err: errors.New("db down")})
+	a, _ := New(fakeSrc{err: errors.New("db down")}, WithAccountStatus(rbactest.ActiveAccounts{}))
 	err := a.Authorize(ctxT(), human(acct), manage, scopeTarget, authority.Facts{Exists: true})
 	if err == nil || errors.Is(err, ErrDenied) {
 		t.Fatalf("got %v, want a non-denial error", err)
@@ -250,9 +251,10 @@ func builtIn(t *testing.T, name string) Role {
 // T-0453 acceptance 1 and 2: the role as resolved from the catalogue allows the reconfirm permission
 // for a tenant owner; every other built-in role is denied.
 func TestTenantOwnerRoleGrantsReconfirmAndOtherRolesDoNot(t *testing.T) {
-	tgt := authority.TargetRef{Connection: conn, GUID: obj, Class: "correlation", NC: "nc"}
-	f := authority.Facts{Exists: true, Ancestors: []string{ncHead}, AncestorsComplete: true}
-	roots := []Root{{Kind: EntraTenant, Connection: conn, GUID: conn}}
+	tgt := authority.TargetRef{GUID: obj, Class: "correlation"}
+	f := authority.Facts{Exists: true}
+	const tn = "33333333-3333-4333-8333-333333333333" // ctxT's tenant
+	roots := []Root{{Kind: TenantStore, Connection: tn, GUID: tn}}
 	for _, r := range BuiltInRoles() {
 		a := az(t, Assignment{ID: "a1", Permissions: r.Permissions, TenantOwner: r.Name == TenantOwnerRole, Roots: roots})
 		err := a.Authorize(ctxT(), human(acct), reconfirmPerm, tgt, f)
@@ -269,11 +271,11 @@ func TestTenantOwnerRoleGrantsReconfirmAndOtherRolesDoNot(t *testing.T) {
 			t.Errorf("role %q: want denied, got %v", r.Name, err)
 		}
 	}
-	want := []authz.Permission{reconfirmPerm, "agentfleet.policy.edit", "agentfleet.keyset.rotate"}
+	want := []authz.Permission{reconfirmPerm, "agentfleet.policy.edit", "agentfleet.keyset.rotate", "security.alerts.read", "security.alerts.ack"}
 	got := slices.Clone(builtIn(t, TenantOwnerRole).Permissions)
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
-		t.Errorf("tenant-owner holds %v; migrations 0043 and 0090 allow-list exactly %v", got, want)
+		t.Errorf("tenant-owner holds %v; migrations 0043, 0090 and 0132 allow-list exactly %v", got, want)
 	}
 }
