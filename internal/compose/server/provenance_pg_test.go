@@ -228,8 +228,11 @@ func TestProvenanceDirectory(t *testing.T) {
 		u2, g2 := e.directory(conn)
 		e.wrote(actor, plan(conn, g1, "ad.user.resetPassword", operation.Change{Attribute: "~secret", Secret: true}))
 		e.wrote(actor, plan(conn, g2, "ad.object.update", e.update("set", "altSecurityIdentities", "X509:x")...))
+		u3, g3 := e.directory(conn)
+		e.wrote(actor, plan(conn, g3, "ad.object.update", e.update("set", "unicodePwd", "x")...))
 		e.want(actor, u1, true)
 		e.want(actor, u2, true)
+		e.want(actor, u3, true)
 		e.want(other, u1, false)
 		for _, diff := range [][]operation.Change{
 			e.update("set", "mail", "x@example.test"),
