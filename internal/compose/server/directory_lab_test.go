@@ -36,6 +36,7 @@ type labDirectory struct {
 	seed    func(context.Context) error
 	started context.Context
 	db      *store.DB
+	ch      *audit.Chainer // installed once on db: a test that needs a runner builds it over this chainer
 	le      *testlab.Env
 	src     client.ConnectorSource
 }
@@ -86,7 +87,7 @@ func newLabDirectory(t *testing.T, s *storetest.Server) *labDirectory {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &labDirectory{admin: admin, conns: conns, svc: svc, tid: tid, pw: pw, logs: logs, started: ctx, db: db, le: le, src: src,
+	return &labDirectory{admin: admin, conns: conns, svc: svc, tid: tid, pw: pw, logs: logs, started: ctx, db: db, ch: ch, le: le, src: src,
 		seed: func(ctx context.Context) error { return seed(ctx, conns, svc, tid) }}
 }
 
