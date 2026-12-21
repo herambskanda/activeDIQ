@@ -531,3 +531,53 @@ components:
             status: 503
             detail: The directory is busy. Try again.
             traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    ManagedRootNotFound:
+      description: A managed root does not exist in the directory
+      content:
+        application/problem+json:
+          schema:
+            $ref: shared/problems.yaml#/components/schemas/Problem
+          example:
+            type: /problems/managed-root-not-found
+            title: A managed root does not exist in the directory
+            status: 404
+    ManagedRootTier0:
+      description: A managed root is a Tier-0 object; managed-root-not-container and too-many-managed-roots share this status
+      content:
+        application/problem+json:
+          schema:
+            $ref: shared/problems.yaml#/components/schemas/Problem
+          example:
+            type: /problems/managed-root-tier0
+            title: A managed root is a Tier-0 object
+            status: 422
+    ManagedRootNotContainer:
+      description: A managed root is not an organisational unit or a container
+      content:
+        application/problem+json:
+          schema:
+            $ref: shared/problems.yaml#/components/schemas/Problem
+          example:
+            type: /problems/managed-root-not-container
+            title: A managed root is not an organisational unit or a container
+            status: 422
+    TooManyManagedRoots:
+      description: Too many managed roots
+      content:
+        application/problem+json:
+          schema:
+            $ref: shared/problems.yaml#/components/schemas/Problem
+          example:
+            type: /problems/too-many-managed-roots
+            title: Too many managed roots
+            status: 422
+    ManagedRootsProbeUnavailable:
+      description: The managed roots could not be checked in the directory
+      content:
+        application/problem+json:
+          schema:
+            $ref: shared/problems.yaml#/components/schemas/Problem
+          example:
+            type: /problems/managed-roots-probe-unavailable
+            title: The managed roots could not be checked in the directory
+            status: 503

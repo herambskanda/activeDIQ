@@ -42,6 +42,7 @@ const (
 	aceTypeDeniedObject  = 0x06
 
 	aceFlagContainerInherit = 0x02
+	aceFlagNoPropagate      = 0x04
 	aceFlagInheritOnly      = 0x08
 	aceFlagInherited        = 0x10
 

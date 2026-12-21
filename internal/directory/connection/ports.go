@@ -6,6 +6,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
+	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
 
 // ConnectorClient is the port through which the registry's callers reach a directory to answer the
@@ -31,6 +32,8 @@ type VerifyRequest struct {
 	// PinnedC13 are the C13 group GUIDs (canonical text) pinned for the connection (TM-D26 rule 10).
 	// The server reads them from its own store and sends them so a renamed pinned group stays tier0.
 	PinnedC13 []string
+	// ManagedRoots are the connection's managed roots (canonical GUID text) the run is asked about.
+	ManagedRoots []string
 }
 
 // VerifyResult is a completed run as the connector reported it, in domain types. Findings are the
@@ -49,6 +52,10 @@ type VerifyResult struct {
 	// Tier0Set is the whole tier0 set the run reported, one entry per object (canonical GUID text, basis
 	// codes "C1"...). Only a pass or a refusal carries a set to store.
 	Tier0Set []Tier0Member
+	// EnabledFamilies is what the run was asked; Evidence and Roots are what it judged (M2b-F11).
+	EnabledFamilies []connectorv1.RightsFamily
+	Evidence        []FamilyEvidence
+	Roots           []RootEvaluation
 }
 
 // Tier0Member is one object of a run's tier0 set.

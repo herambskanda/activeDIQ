@@ -53,6 +53,9 @@ type expectation struct {
 	attr  string
 	class string
 	ext   *adguid.GUID
+	// target is the class of the objects below the judged object that the right is exercised on.
+	// Empty: it is exercised on the judged object itself (create and delete child, restore).
+	target string
 	// onDomain: the right is held on the managed domain NC head, not on the managed OUs.
 	onDomain bool
 }
@@ -63,21 +66,21 @@ var expectations = map[v1.RightsFamily][]expectation{
 		{kind: v1.AdRightKind_AD_RIGHT_KIND_DELETE_CHILD, bit: dsDeleteChild, class: "user"},
 	},
 	v1.RightsFamily_RIGHTS_FAMILY_AD_R4_ACCOUNT_STATE: {
-		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "userAccountControl"},
-		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "accountExpires"},
-		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "lockoutTime"},
-		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "pwdLastSet"},
+		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "userAccountControl", target: "user"},
+		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "accountExpires", target: "user"},
+		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "lockoutTime", target: "user"},
+		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "pwdLastSet", target: "user"},
 	},
 	v1.RightsFamily_RIGHTS_FAMILY_AD_R5_PASSWORD_RESET: {
-		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, ext: &rightResetPassword},
+		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, ext: &rightResetPassword, target: "user"},
 	},
 	v1.RightsFamily_RIGHTS_FAMILY_AD_R6_GROUPS: {
 		{kind: v1.AdRightKind_AD_RIGHT_KIND_CREATE_CHILD, bit: dsCreateChild, class: "group"},
-		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "member"},
+		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "member", target: "group"},
 	},
 	v1.RightsFamily_RIGHTS_FAMILY_AD_R7_COMPUTERS: {
 		{kind: v1.AdRightKind_AD_RIGHT_KIND_CREATE_CHILD, bit: dsCreateChild, class: "computer"},
-		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, ext: &rightResetPassword},
+		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, ext: &rightResetPassword, target: "computer"},
 	},
 	v1.RightsFamily_RIGHTS_FAMILY_AD_R8_CONTACTS_OUS_MOVE: {
 		{kind: v1.AdRightKind_AD_RIGHT_KIND_CREATE_CHILD, bit: dsCreateChild, class: "contact"},
@@ -92,20 +95,20 @@ var expectations = map[v1.RightsFamily][]expectation{
 	// msLAPS-Password and msLAPS-EncryptedPassword). The rights are held on the managed OUs and are
 	// inherited by the computers and msFVE-RecoveryInformation children; the Domain Controllers OU
 	// is not a managed root, so msLAPS-EncryptedDSRMPassword is never expected. A missing right is
-	// CodeMissingFamily with Family R10/R11 and the attribute GUID as fingerprint qualifier, which
-	// OBJ7/OBJ8 map to a named degraded result (MissingReadRight).
+	// CodeMissingFamily with Family R10/R11 (fingerprint qualifier: family, right kind and attribute
+	// GUID, contract §8.4), which OBJ7/OBJ8 map to a named degraded result (MissingReadRight).
 	v1.RightsFamily_RIGHTS_FAMILY_AD_R10_LAPS_READ: {
-		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, attr: "ms-Mcs-AdmPwd"},
-		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, attr: "msLAPS-Password"},
-		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, attr: "msLAPS-EncryptedPassword"},
+		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, attr: "ms-Mcs-AdmPwd", target: "computer"},
+		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, attr: "msLAPS-Password", target: "computer"},
+		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, attr: "msLAPS-EncryptedPassword", target: "computer"},
 	},
 	v1.RightsFamily_RIGHTS_FAMILY_AD_R11_BITLOCKER_READ: {
-		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, attr: "msFVE-RecoveryPassword"},
+		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, attr: "msFVE-RecoveryPassword", target: "msFVE-RecoveryInformation"},
 	},
 	v1.RightsFamily_RIGHTS_FAMILY_AD_R12_HOME_FOLDERS: {
-		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "homeDirectory"},
-		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "homeDrive"},
-		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "profilePath"},
+		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "homeDirectory", target: "user"},
+		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "homeDrive", target: "user"},
+		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "profilePath", target: "user"},
 	},
 }
 

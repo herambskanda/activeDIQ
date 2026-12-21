@@ -38,8 +38,12 @@ authz_roles	authz	config
 components	fleet	system
 connection_attestation_attempts	connection	system
 connection_c13_pins	connection	system
+connection_managed_root_state	connection	config
+connection_managed_roots	connection	config
 connection_tier0_overrides	connection	config
+connection_verification_evidence	connection	system
 connection_verification_findings	connection	system
+connection_verification_roots	connection	system
 connection_verifications	connection	system
 connections	connection	config
 connector_bindings	connection	config

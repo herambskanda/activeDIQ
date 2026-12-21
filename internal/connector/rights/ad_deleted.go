@@ -38,7 +38,6 @@ const (
 	sidPreWin2000     = "S-1-5-32-554"
 	maskSynchronize   = 0x00100000
 	maskGenericRead   = 0x80000000
-	deletedQualifier  = "deleted_objects"
 	listContentsAndRC = sd.MaskListContents | sd.MaskReadControl
 	rightListContents = v1.AdRightKind_AD_RIGHT_KIND_LIST_CONTENTS
 )
@@ -65,7 +64,10 @@ func (c *adCheck) r15b() {
 			c.cannot(v9, &dg, err)
 			continue
 		}
-		c.deletedFindings(dg, s, restore)
+		// R9 evidence is both checks together: the head DACL (v9) and this container.
+		if c.deletedFindings(dg, s, restore) && c.headJudged[dg] {
+			c.evidence = append(c.evidence, &v1.FamilyEvidence{Family: v1.RightsFamily_RIGHTS_FAMILY_AD_R9_RECYCLE_BIN_RESTORE, Root: pbGuid(dg)})
+		}
 	}
 }
 
@@ -73,7 +75,7 @@ func (c *adCheck) deletedMissing(dg adguid.GUID) {
 	fam := v1.RightsFamily_RIGHTS_FAMILY_AD_R9_RECYCLE_BIN_RESTORE
 	c.add(&v1.RightsFinding{Check: v9, Kind: v1.FindingKind_FINDING_KIND_MISSING_RIGHT, Severity: v1.FindingSeverity_FINDING_SEVERITY_WARN,
 		Code: CodeMissingFamily, Family: fam, Right: adRight(rightListContents, nil, sd.MaskListContents, ""),
-		Source: &v1.RightSource{Source: &v1.RightSource_ExpectedBy{ExpectedBy: fam}}}, dg, deletedQualifier)
+		Source: &v1.RightSource{Source: &v1.RightSource_ExpectedBy{ExpectedBy: fam}}}, dg, "")
 }
 
 // principal builds the typed token of the identity from the SIDs in set (the user SID is always in it).
@@ -90,11 +92,16 @@ func (c *adCheck) principal(set map[string]bool) sd.Principal {
 	return sd.PrincipalFromToken(c.idSID, groups)
 }
 
-func (c *adCheck) deletedFindings(dg adguid.GUID, s sd.SD, restore bool) {
+// deletedFindings reports whether the restore grant was judged: restore on and a definite answer.
+func (c *adCheck) deletedFindings(dg adguid.GUID, s sd.SD, restore bool) (judged bool) {
 	lc := sd.Right{Mask: sd.MaskListContents}
 	// 1. restore on, List Contents not proven (an Unknown answer is not proof).
-	if restore && sd.Grants(c.principal(c.tokens), lc, s).Decision != sd.Yes {
-		c.deletedMissing(dg)
+	if restore {
+		d := sd.Grants(c.principal(c.tokens), lc, s).Decision
+		judged = d == sd.Yes || d == sd.No
+		if d != sd.Yes {
+			c.deletedMissing(dg)
+		}
 	}
 	// 2. restore off, the identity's own grant is present. "Own" drops the universal SIDs, so an ACE for
 	// Everyone is reported as a broad principal below and not as the identity's grant.
@@ -147,6 +154,7 @@ func (c *adCheck) deletedFindings(dg adguid.GUID, s sd.SD, restore bool) {
 			Code: CodeDeletedOwner, Right: adRight(v1.AdRightKind_AD_RIGHT_KIND_WRITE_OWNER, nil, maskWriteOwner, ""),
 			Source: deletedOwnerSource(dg, o), Family: v1.RightsFamily_RIGHTS_FAMILY_AD_R9_RECYCLE_BIN_RESTORE}, dg, q)
 	}
+	return judged
 }
 
 func deletedAllow(a sd.ACE) bool {

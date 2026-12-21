@@ -56,7 +56,7 @@ func deletedFindings(r *ADResult) []Finding {
 		case CodeDeletedGrantUnused, CodeDeletedBeyondLC, CodeDeletedOwner, CodeDeletedBroadPrincipal:
 			out = append(out, f)
 		case CodeMissingFamily:
-			if f.Qualifier == deletedQualifier {
+			if f.Right.GetAd().GetKind() == v1.AdRightKind_AD_RIGHT_KIND_LIST_CONTENTS {
 				out = append(out, f)
 			}
 		}

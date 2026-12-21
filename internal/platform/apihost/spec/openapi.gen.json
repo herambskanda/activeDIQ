@@ -753,6 +753,66 @@
         },
         "description": "The request is malformed"
       },
+      "ManagedRootNotContainer": {
+        "content": {
+          "application/problem+json": {
+            "example": {
+              "status": 422,
+              "title": "A managed root is not an organisational unit or a container",
+              "type": "/problems/managed-root-not-container"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "description": "A managed root is not an organisational unit or a container"
+      },
+      "ManagedRootNotFound": {
+        "content": {
+          "application/problem+json": {
+            "example": {
+              "status": 404,
+              "title": "A managed root does not exist in the directory",
+              "type": "/problems/managed-root-not-found"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "description": "A managed root does not exist in the directory"
+      },
+      "ManagedRootTier0": {
+        "content": {
+          "application/problem+json": {
+            "example": {
+              "status": 422,
+              "title": "A managed root is a Tier-0 object",
+              "type": "/problems/managed-root-tier0"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "description": "A managed root is a Tier-0 object; managed-root-not-container and too-many-managed-roots share this status"
+      },
+      "ManagedRootsProbeUnavailable": {
+        "content": {
+          "application/problem+json": {
+            "example": {
+              "status": 503,
+              "title": "The managed roots could not be checked in the directory",
+              "type": "/problems/managed-roots-probe-unavailable"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "description": "The managed roots could not be checked in the directory"
+      },
       "MethodNotAllowed": {
         "content": {
           "application/problem+json": {
@@ -1103,6 +1163,21 @@
           }
         },
         "description": "A fresh multi-factor check is required"
+      },
+      "TooManyManagedRoots": {
+        "content": {
+          "application/problem+json": {
+            "example": {
+              "status": 422,
+              "title": "Too many managed roots",
+              "type": "/problems/too-many-managed-roots"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "description": "Too many managed roots"
       },
       "Unauthenticated": {
         "content": {
@@ -1924,6 +1999,57 @@
           "displayName",
           "state",
           "createdAt"
+        ],
+        "type": "object",
+        "x-activediq-tag": "connections"
+      },
+      "ConnectionManagedRoots": {
+        "additionalProperties": false,
+        "description": "The managed roots of a connection. changedAt is null when the set was never changed.",
+        "properties": {
+          "changedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "roots": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "verificationStarted": {
+            "description": "True when this request started the verification that follows a change.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "roots",
+          "changedAt",
+          "verificationStarted"
+        ],
+        "type": "object",
+        "x-activediq-tag": "connections"
+      },
+      "ConnectionManagedRootsSet": {
+        "additionalProperties": false,
+        "description": "The whole new set of managed roots, by objectGUID. An empty list clears it. At most 64 distinct roots.",
+        "properties": {
+          "roots": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          }
+        },
+        "required": [
+          "roots"
         ],
         "type": "object",
         "x-activediq-tag": "connections"
@@ -12517,6 +12643,164 @@
         "x-permission": "connections.read"
       }
     },
+    "/connections/operations/{operationId}/previews/undo": {
+      "post": {
+        "description": "The undo preview of the connections.managedroots family (ADR-0004 rule 14). The change is irreversible, so it answers 409 operation-not-undoable with errors[].code irreversible. 404 when the operation is unknown or of another family.",
+        "operationId": "previewUndoManagedRootsOperation",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationPreview"
+                }
+              }
+            },
+            "description": "The preview of the undo"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/OperationNotUndoable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "Preview undoing a managed roots change",
+        "tags": [
+          "connections"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "connections.manage"
+      }
+    },
+    "/connections/operations/{operationId}/undo": {
+      "post": {
+        "description": "The undo of the connections.managedroots family (ADR-0004 rule 14). The change is irreversible, so it answers 409 operation-not-undoable with errors[].code irreversible and nothing changes; set the roots again instead.",
+        "operationId": "undoManagedRootsOperation",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperationUndoRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationRef"
+                }
+              }
+            },
+            "description": "The undo operation",
+            "headers": {
+              "ActiveDIQ-Operation-Id": {
+                "description": "The undo operation.",
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "maxLength": 36,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationRef"
+                }
+              }
+            },
+            "description": "The undo is held for approval",
+            "headers": {
+              "ActiveDIQ-Operation-Id": {
+                "description": "The held undo operation.",
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "maxLength": 36,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/StepUpRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/OperationNotUndoable"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "Undo a managed roots change",
+        "tags": [
+          "connections"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 32768
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "connections.manage"
+      }
+    },
     "/connections/summary": {
       "get": {
         "description": "Answers how many directory connections the caller's tenant has, and nothing else, so the console can tell a tenant that has not connected a directory yet (connectionCount 0, the Home first-run state) from one that has. Any signed-in administrator may call it: it needs no connections.read, because the first-run screen must render for an administrator whose grant covers no connection. The count is the whole tenant's, not trimmed to the caller's grant, and carries no name, id, state or other detail; the detail is listConnectionHealth, which needs connections.read. The three outcomes stay distinct: a tenant with no connection answers 200 with connectionCount 0 (never an error and never an empty list), an unauthenticated caller gets 401, and a caller without connections.read who calls listConnectionHealth gets 403 there, not an empty list.",
@@ -12861,6 +13145,248 @@
         ],
         "x-activediq-stability": "preview",
         "x-permission": "fleet.enrollment.issue"
+      }
+    },
+    "/connections/{connectionId}/managed-roots": {
+      "get": {
+        "description": "The subtrees, by objectGUID, activeDIQ may write in (M2b-F11). verificationStarted is false on a read.",
+        "operationId": "getConnectionManagedRoots",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConnectionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionManagedRoots"
+                }
+              }
+            },
+            "description": "The stored set"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "Read the managed roots of a connection",
+        "tags": [
+          "connections"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "connections.read"
+      },
+      "put": {
+        "description": "Replaces the set, as the Action connections.managedroots.update (ADR-0005 rule 10). An empty list clears it. A root widens what the product may write and never grants a right, so this needs a fresh step-up (401 step-up-required). Every root is read live from the directory before anything is written: an unknown object, a Tier-0 object, one that is not an organisational unit or a container, or a read that fails, refuses the whole request and nothing changes. A connection that has never been verified answers 503 managed-roots-probe-unavailable. A verification starts after the change; until it completes the write families read not_checked. The same set again changes nothing. There is no undo (the previous roots cannot be checked by an undo): set them again instead. A held change (202) is refused when it is approved, because the approval carries no live reads, and nothing is stored. The operation ID comes from the Idempotency-Key: a repeat of an accepted request is answered from the first and writes nothing, so a late retry cannot restore removed roots. The same key with another set answers 422 idempotency-key-reuse. A refused request records nothing and runs again.",
+        "operationId": "setConnectionManagedRoots",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConnectionId"
+          },
+          {
+            "$ref": "#/components/parameters/ConnectionIdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionManagedRootsSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionManagedRoots"
+                }
+              }
+            },
+            "description": "The set as stored",
+            "headers": {
+              "ActiveDIQ-Operation-Id": {
+                "description": "The operation that made this change.",
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "maxLength": 36,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationRef"
+                }
+              }
+            },
+            "description": "Held for approval (ADR-0005 rule 8); nothing changed",
+            "headers": {
+              "ActiveDIQ-Operation-Id": {
+                "description": "The held operation.",
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "maxLength": 36,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/StepUpRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ManagedRootNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ManagedRootTier0"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/ManagedRootsProbeUnavailable"
+          }
+        },
+        "summary": "Replace the managed roots of a connection",
+        "tags": [
+          "connections"
+        ],
+        "x-activediq-action": "connections.managedroots.update",
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 65536
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "connections.manage"
+      }
+    },
+    "/connections/{connectionId}/previews/update": {
+      "post": {
+        "description": "The dry run of setConnectionManagedRoots: it reads every root live and plans the change. A refusal is a 200 with outcome refused and blocked[].code (root_not_found, root_tier0, root_not_container). It writes, persists and audits nothing.",
+        "operationId": "previewSetConnectionManagedRoots",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConnectionId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionManagedRootsSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationPreview"
+                }
+              }
+            },
+            "description": "The preview"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/StepUpRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ManagedRootTier0"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/ManagedRootsProbeUnavailable"
+          }
+        },
+        "summary": "Preview replacing the managed roots",
+        "tags": [
+          "connections"
+        ],
+        "x-activediq-limits": {
+          "class": "read",
+          "maxBodyBytes": 65536
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "connections.manage"
       }
     },
     "/connections/{connectionId}/takeover-attestation": {

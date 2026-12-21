@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"slices"
 	"testing"
 
 	"google.golang.org/grpc"
@@ -12,6 +13,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/compose/config"
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
+	"github.com/skenzeriq/activediq/internal/directory/writechange"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
@@ -29,17 +31,26 @@ func TestVerifyOptionsRefusesWithoutSource(t *testing.T) {
 	}
 }
 
+func TestRegistryScopeSendsWriteFamilies(t *testing.T) {
+	got, err := (registryScope{}).VerifyScope(context.Background(), connection.Connection{Kind: connection.KindADForest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append([]connectorv1.RightsFamily{
+		connectorv1.RightsFamily_RIGHTS_FAMILY_AD_R1_INVENTORY,
+		connectorv1.RightsFamily_RIGHTS_FAMILY_AD_R2_CHANGE_TRACKING,
+	}, writechange.WriteFamilies()...)
+	if !slices.Equal(got.EnabledFamilies, want) || slices.Contains(got.EnabledFamilies, connectorv1.RightsFamily_RIGHTS_FAMILY_AD_R9_RECYCLE_BIN_RESTORE) {
+		t.Fatalf("families = %v", got.EnabledFamilies)
+	}
+}
+
 func TestRegistryScope(t *testing.T) {
 	const nc = "dddddddd-dddd-4ddd-8ddd-ddddddddddd0"
 	ctx := context.Background()
 	got, err := (registryScope{}).VerifyScope(ctx, connection.Connection{Kind: connection.KindADForest})
-	if err != nil || len(got.ManagedDomains) != 0 || len(got.EnabledFamilies) != 2 {
+	if err != nil || len(got.ManagedDomains) != 0 {
 		t.Fatalf("draft AD scope = %+v, %v", got, err)
-	}
-	for _, f := range got.EnabledFamilies {
-		if f > connectorv1.RightsFamily_RIGHTS_FAMILY_AD_R2_CHANGE_TRACKING {
-			t.Fatalf("a write family %v is enabled without a registry record", f)
-		}
 	}
 	got, err = (registryScope{}).VerifyScope(ctx, connection.Connection{Kind: connection.KindADForest, DirectoryIdentity: nc})
 	if err != nil || len(got.ManagedDomains) != 1 || got.ManagedDomains[0] != nc {
@@ -199,7 +210,7 @@ func TestActivateReachesActive(t *testing.T) {
 		if out.Connection.State != connection.StateActive || out.Verification.ID == "" || out.Verification.Verdict != connection.VerdictPass {
 			t.Fatalf("outcome = state %s, verification %+v", out.Connection.State, out.Verification)
 		}
-		if cc.req == nil || len(cc.req.GetEnabledFamilies()) != 2 {
+		if cc.req == nil || len(cc.req.GetEnabledFamilies()) != 2+len(writechange.WriteFamilies()) {
 			t.Fatalf("the connector was not told the registry scope: %+v", cc.req)
 		}
 		var n int

@@ -12,6 +12,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/platform/audit/canon"
 	"github.com/skenzeriq/activediq/internal/platform/tablekind"
+	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
 
 // The DM-24 and DM-25 tables. Findings and overrides are children of the verification and the
@@ -25,6 +26,12 @@ var (
 	})
 	overridesTable = tablekind.Declare(tablekind.Table{
 		Name: "public.connection_tier0_overrides", Entity: "DM-25", Kind: tablekind.Tenant, AppendOnly: true,
+	})
+	evidenceTable = tablekind.Declare(tablekind.Table{
+		Name: "public.connection_verification_evidence", Entity: "DM-24", Kind: tablekind.Tenant, AppendOnly: true,
+	})
+	rootOutcomesTable = tablekind.Declare(tablekind.Table{
+		Name: "public.connection_verification_roots", Entity: "DM-24", Kind: tablekind.Tenant, AppendOnly: true,
 	})
 )
 
@@ -203,6 +210,66 @@ type Finding struct {
 	ObjectDomainSID string // a SID, or empty
 	Qualifier       string // a GUID or a SID, or empty
 	Fingerprint     string // lower-case hex SHA-256 computed by the connector (DM-24.I4)
+	// Family is the rights family of a missing right; 0 for every other finding.
+	Family connectorv1.RightsFamily
+}
+
+// FamilyEvidence says a run judged a family's expectations on a root (hit or miss).
+type FamilyEvidence struct {
+	Family connectorv1.RightsFamily
+	Root   string // canonical object GUID
+}
+
+// RootOutcome is what a run could do with one managed root. Only an evaluated root gives evidence.
+type RootOutcome string
+
+// The root outcomes.
+const (
+	RootEvaluated    RootOutcome = "evaluated"
+	RootTier0Skipped RootOutcome = "tier0_skipped"
+	RootUnreadable   RootOutcome = "unreadable"
+	RootNotFound     RootOutcome = "not_found"
+)
+
+// RootEvaluation is one managed root's outcome.
+type RootEvaluation struct {
+	Root    string // canonical object GUID
+	Outcome RootOutcome
+}
+
+// knownFamily reports a family the contract names; 0 is not one.
+func knownFamily(f connectorv1.RightsFamily) bool {
+	_, ok := connectorv1.RightsFamily_name[int32(f)]
+	return ok && f != connectorv1.RightsFamily_RIGHTS_FAMILY_UNSPECIFIED
+}
+
+// validateJudged checks what a run was asked and judged: known families, canonical roots, no repeats.
+func (n NewVerification) validateJudged() error {
+	for _, f := range n.EnabledFamilies {
+		if !knownFamily(f) {
+			return fmt.Errorf("%w: enabled family", ErrInvalid)
+		}
+	}
+	seen := map[FamilyEvidence]bool{}
+	for _, e := range n.Evidence {
+		if v, ok := canonUUID(e.Root); !ok || v != e.Root || !knownFamily(e.Family) || seen[e] {
+			return fmt.Errorf("%w: family evidence", ErrInvalid)
+		}
+		seen[e] = true
+	}
+	roots := map[string]bool{}
+	for _, r := range n.Roots {
+		switch r.Outcome {
+		case RootEvaluated, RootTier0Skipped, RootUnreadable, RootNotFound:
+		default:
+			return fmt.Errorf("%w: root outcome", ErrInvalid)
+		}
+		if v, ok := canonUUID(r.Root); !ok || v != r.Root || roots[r.Root] {
+			return fmt.Errorf("%w: evaluated root", ErrInvalid)
+		}
+		roots[r.Root] = true
+	}
+	return nil
 }
 
 func (f Finding) validate() error {
@@ -227,6 +294,9 @@ func (f Finding) validate() error {
 		if !(ok && v == f.Qualifier) && !sidText.MatchString(f.Qualifier) {
 			return fmt.Errorf("%w: finding qualifier", ErrInvalid)
 		}
+	}
+	if f.Family != 0 && (f.Kind != FindingMissingRight || !knownFamily(f.Family)) {
+		return fmt.Errorf("%w: finding family", ErrInvalid)
 	}
 	if !hex64.MatchString(f.Fingerprint) {
 		return fmt.Errorf("%w: finding fingerprint", ErrInvalid)
@@ -253,6 +323,10 @@ type Verification struct {
 	Verdict          Verdict
 	FindingsDigest   []byte // salted, so a reader without the findings cannot recompute it (DM-24.I5)
 	Findings         []Finding
+	// EnabledFamilies is what the run was asked; Evidence and Roots are filled with the findings.
+	EnabledFamilies []connectorv1.RightsFamily
+	Evidence        []FamilyEvidence
+	Roots           []RootEvaluation
 }
 
 // Outcome returns one check's outcome, or "" when the run has none for it.
@@ -271,6 +345,9 @@ type NewVerification struct {
 	Outcomes         map[Check]Outcome
 	Verdict          Verdict
 	Findings         []Finding
+	EnabledFamilies  []connectorv1.RightsFamily
+	Evidence         []FamilyEvidence
+	Roots            []RootEvaluation
 }
 
 func (n NewVerification) validate() error {
@@ -323,7 +400,7 @@ func (n NewVerification) validate() error {
 		}
 		seen[f.Fingerprint] = struct{}{}
 	}
-	return nil
+	return n.validateJudged()
 }
 
 // newSalt draws the 128 random bits of DM-24 digest_salt.

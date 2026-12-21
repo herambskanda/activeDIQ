@@ -264,6 +264,10 @@ func (r *ConnectorReads) read(ctx context.Context, req *connectorv1.ReadRequest,
 			header = true
 			out.Exists = true
 			for _, a := range e.GetAttributes() {
+				if v := a.GetValues(); strings.EqualFold(a.GetName(), "objectClass") && a.GetComplete() && len(v) > 0 {
+					last := v[len(v)-1] // text by schema; octets where the syntax is unknown
+					out.Class = last.GetText() + string(last.GetOctets())
+				}
 				if t, ok := attrText(a); ok {
 					if out.Attrs == nil {
 						out.Attrs = map[string]string{}

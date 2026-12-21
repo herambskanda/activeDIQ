@@ -21,6 +21,10 @@ const (
 	ProblemTypeIdempotencyKeyReuse              = "/problems/idempotency-key-reuse"
 	ProblemTypeInternal                         = "/problems/internal"
 	ProblemTypeMalformedRequest                 = "/problems/malformed-request"
+	ProblemTypeManagedRootNotContainer          = "/problems/managed-root-not-container"
+	ProblemTypeManagedRootNotFound              = "/problems/managed-root-not-found"
+	ProblemTypeManagedRootTier0                 = "/problems/managed-root-tier0"
+	ProblemTypeManagedRootsProbeUnavailable     = "/problems/managed-roots-probe-unavailable"
 	ProblemTypeMethodNotAllowed                 = "/problems/method-not-allowed"
 	ProblemTypeNotFound                         = "/problems/not-found"
 	ProblemTypeNotImplemented                   = "/problems/not-implemented"
@@ -42,6 +46,7 @@ const (
 	ProblemTypeSignInFailed                     = "/problems/sign-in-failed"
 	ProblemTypeStepUpRefused                    = "/problems/step-up-refused"
 	ProblemTypeStepUpRequired                   = "/problems/step-up-required"
+	ProblemTypeTooManyManagedRoots              = "/problems/too-many-managed-roots"
 	ProblemTypeUnauthenticated                  = "/problems/unauthenticated"
 	ProblemTypeUnsupportedMediaType             = "/problems/unsupported-media-type"
 	ProblemTypeValidation                       = "/problems/validation"
@@ -120,6 +125,26 @@ func Internal(detail string) *Problem {
 // MalformedRequest builds a 400 /problems/malformed-request problem.
 func MalformedRequest(detail string) *Problem {
 	return newProblem(ProblemTypeMalformedRequest, "The request is malformed", 400, detail)
+}
+
+// ManagedRootNotContainer builds a 422 /problems/managed-root-not-container problem.
+func ManagedRootNotContainer(detail string) *Problem {
+	return newProblem(ProblemTypeManagedRootNotContainer, "A managed root is not an organisational unit or a container", 422, detail)
+}
+
+// ManagedRootNotFound builds a 404 /problems/managed-root-not-found problem.
+func ManagedRootNotFound(detail string) *Problem {
+	return newProblem(ProblemTypeManagedRootNotFound, "A managed root does not exist in the directory", 404, detail)
+}
+
+// ManagedRootTier0 builds a 422 /problems/managed-root-tier0 problem.
+func ManagedRootTier0(detail string) *Problem {
+	return newProblem(ProblemTypeManagedRootTier0, "A managed root is a Tier-0 object", 422, detail)
+}
+
+// ManagedRootsProbeUnavailable builds a 503 /problems/managed-roots-probe-unavailable problem.
+func ManagedRootsProbeUnavailable(detail string) *Problem {
+	return newProblem(ProblemTypeManagedRootsProbeUnavailable, "The managed roots could not be checked in the directory", 503, detail)
 }
 
 // MethodNotAllowed builds a 405 /problems/method-not-allowed problem.
@@ -225,6 +250,11 @@ func StepUpRefused(detail string) *Problem {
 // StepUpRequired builds a 401 /problems/step-up-required problem.
 func StepUpRequired(detail string) *Problem {
 	return newProblem(ProblemTypeStepUpRequired, "A fresh multi-factor check is required", 401, detail)
+}
+
+// TooManyManagedRoots builds a 422 /problems/too-many-managed-roots problem.
+func TooManyManagedRoots(detail string) *Problem {
+	return newProblem(ProblemTypeTooManyManagedRoots, "Too many managed roots", 422, detail)
 }
 
 // Unauthenticated builds a 401 /problems/unauthenticated problem.

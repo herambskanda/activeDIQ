@@ -43,6 +43,8 @@ type Run struct {
 	Set map[string][]Basis
 	// Inputs are the run's designated_tier0 and correlated_tier0 entries.
 	Inputs []Mark
+	// NotOverridable: the run has a finding no Tier0Override covers (V7e). The gate is closed.
+	NotOverridable bool
 }
 
 // Baseline is the durable, connector-host-local record of the reported set (contract §8.3a). Append
@@ -151,6 +153,11 @@ func (g *GateBook) Check(connectionID string, ad bool, ov *connectorv1.WriteGate
 	}
 	if e.run.Checks[suff] == connectorv1.CheckOutcome_CHECK_OUTCOME_FAIL { // never overridable (FR-12)
 		d.State = connectorv1.WriteGateState_WRITE_GATE_STATE_INSUFFICIENT
+		return d
+	}
+	if e.run.NotOverridable { // before the outcome and the acknowledged list: nothing opens it
+		d.State = connectorv1.WriteGateState_WRITE_GATE_STATE_OVERPRIVILEGED
+		d.Unacknowledged = max(1, uint32(len(e.run.Blocking)))
 		return d
 	}
 	switch e.run.Checks[over] {

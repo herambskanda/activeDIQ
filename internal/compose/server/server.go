@@ -123,6 +123,11 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
+	// A change of managed roots checks each candidate root with a live read; a missing probe fails startup.
+	rootProbe, err := client.NewRootProbe(reads)
+	if err != nil {
+		return fmt.Errorf("server: root probe: %w", err)
+	}
 	// The Tier0Context builder every write Plan and Apply carries; a missing source fails startup.
 	t0, err := buildTier0(db, reads)
 	if err != nil {
@@ -182,6 +187,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	dirSvc.Lifecycle = &connection.LateService{}
 	dirSvc.Credentials = sealed.NewConnectionRefs()
 	dirSvc.Source, dirSvc.Reads = csrc, reads // the connector transport the directory module's user search reads over
+	dirSvc.Roots = rootProbe
 	perDCTr, err := client.NewGRPCPerDCTransport(csrc)
 	if err != nil {
 		return fmt.Errorf("server: per-DC transport: %w", err)
