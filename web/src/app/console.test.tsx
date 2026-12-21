@@ -92,7 +92,14 @@ describe("Home", () => {
     expect(h1()).toBe("Overview");
     const hrefs = [...container.querySelectorAll("main a")].map((a) => a.getAttribute("href"));
     expect([...hrefs].sort()).toEqual(
-      ["/approvals", "/directory/users", "/reports", "/reports/schedules", "/requests", "/settings/mail"].sort(),
+      [
+        "/approvals",
+        "/directory/users",
+        "/reports",
+        "/reports/schedules",
+        "/requests",
+        "/settings/mail",
+      ].sort(),
     );
     expect(container.querySelector("main")?.textContent).not.toContain("Under development");
   });
