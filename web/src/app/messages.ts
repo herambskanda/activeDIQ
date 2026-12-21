@@ -9,6 +9,8 @@ export const catalogue = defineCatalogue("shell", {
   closeMenu: "Close menu",
   collapse: "Collapse sidebar",
   expand: "Expand sidebar",
+  groupWork: "Work",
+  groupGovern: "Govern",
   sectionDirectory: "Directory",
   sectionSettings: "Settings",
   sectionCleanup: "Clean up",

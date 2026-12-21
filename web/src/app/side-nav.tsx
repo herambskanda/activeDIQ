@@ -150,8 +150,7 @@ function Section({ label, icon, entries, current, compact, path, onNavigate }: S
 }
 
 /**
- * The console's left menu, in the order of the design: Home, Directory, Clean up, Reports, Requests,
- * Audit, Automation, any entry that names no section, and Settings at the bottom. Only the entries the session may use are passed in.
+ * The console's left menu as the mockup draws it: "Work" (Home, Requests, Directory) and "Govern" (Clean up, Reports, Audit, Automation), any entry that names no section, and Settings at the bottom. Only the entries the session may use are passed in.
  */
 export function SideNav({
   entries,
@@ -213,18 +212,32 @@ export function SideNav({
     );
   return (
     <nav className="diq-shell__nav" aria-label="Main">
-      <div className="diq-nav__group">
-        <ul>
-          {work.map(link)}
-          {directory}
-          {cleanup}
-          {reports}
-          {requests.map(link)}
-          {audit}
-          {automation}
-          {other.map(link)}
-        </ul>
-      </div>
+      {(work.length > 0 || requests.length > 0 || directory) && (
+        <div className="diq-nav__group">
+          <p className="diq-nav__heading">{t("groupWork")}</p>
+          <ul>
+            {work.map(link)}
+            {requests.map(link)}
+            {directory}
+          </ul>
+        </div>
+      )}
+      {(cleanup || reports || audit || automation) && (
+        <div className="diq-nav__group">
+          <p className="diq-nav__heading">{t("groupGovern")}</p>
+          <ul>
+            {cleanup}
+            {reports}
+            {audit}
+            {automation}
+          </ul>
+        </div>
+      )}
+      {other.length > 0 && (
+        <div className="diq-nav__group">
+          <ul>{other.map(link)}</ul>
+        </div>
+      )}
       {settings && (
         <div className="diq-nav__group diq-nav__group--end">
           <ul>{settings}</ul>
