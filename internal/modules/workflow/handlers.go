@@ -34,9 +34,7 @@ const pageSize = 50
 // Handlers implements the generated Handlers of the workflow tag. Who may see a Request is
 // the store's party predicate; these handlers only say who the viewer is, ask the store and encode.
 //
-// Approve and reject are in decide.go, withdraw in withdraw.go, resubmit in resubmit.go. Retry answers 501
-// (writes.go), and every Request says canRetryFailedItems false for as long, so the console offers no
-// control that cannot work.
+// Approve and reject are in decide.go, withdraw in withdraw.go, resubmit and retry in again.go.
 type Handlers struct {
 	DB    *dbstore.DB          // nil refuses every call
 	Authz operation.Authorizer // nil refuses every call

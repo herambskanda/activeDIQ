@@ -257,6 +257,9 @@ type Request struct {
 	// LinkRef is the id of the workflow Request this operation resubmits; set only by ResubmitDirectory.
 	// An operation that has one is held by the kernel (HoldLinkedRequest) and can never run unapproved.
 	LinkRef string
+	// RetryOf is the operation whose failed items this one plans again; set only by RetryDirectory, always
+	// with LinkRef. Every plan and re-plan keeps only those items (retryFilter).
+	RetryOf string
 	// JobOrigin names the job that submitted this request; zero means interactive. Nothing persists it
 	// yet.
 	JobOrigin JobOrigin

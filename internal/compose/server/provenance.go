@@ -70,7 +70,7 @@ func createdTie(ctx context.Context, tx store.Tx, t tenant.ID, actor authority.P
 	if s.CreatedAt.Before(since) {
 		return false, nil
 	}
-	if s.CreatedBy == string(actor.ID) {
+	if strings.EqualFold(s.CreatedBy, string(actor.ID)) {
 		return true, nil
 	}
 	if !a.found || s.Kind != authn.KindLocal || s.CreatedBy != "system" {

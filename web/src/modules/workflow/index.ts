@@ -1,7 +1,8 @@
 import type { WebModule } from "../../app/modules";
-import { t } from "./messages";
+import { t, ti } from "./messages";
 import { AlertSettingsPage } from "./alert-settings";
-import { REQUESTS_PATH, WORKFLOWS_PATH } from "./paths";
+import { InboxPage } from "./inbox-page";
+import { INBOX_PATH, REQUESTS_PATH, WORKFLOWS_PATH } from "./paths";
 import { RequestPage } from "./request-page";
 import { RequestsPage } from "./requests-page";
 import { useNeedsYouCount } from "./needs-you";
@@ -21,6 +22,7 @@ export const workflowModule: WebModule = {
     r.route({ path: REQUESTS_PATH, component: RequestsPage });
     r.route({ path: `${REQUESTS_PATH}/*`, component: RequestPage });
     r.route({ path: WORKFLOWS_PATH, component: AlertSettingsPage });
+    r.route({ path: INBOX_PATH, component: InboxPage });
     r.nav({
       id: "workflow.requests",
       label: t("title"),
@@ -32,6 +34,18 @@ export const workflowModule: WebModule = {
       label: t("palette"),
       keywords: ["approval", "approve", "request", "workflow", "pending"],
       route: REQUESTS_PATH,
+    });
+    r.nav({
+      id: "workflow.inbox",
+      label: ti("title"),
+      route: INBOX_PATH,
+      badge: useNeedsYouCount,
+    });
+    r.palette({
+      id: "workflow.inbox",
+      label: ti("palette"),
+      keywords: ["approve", "reject", "inbox", "pending", "waiting"],
+      route: INBOX_PATH,
     });
   },
 };

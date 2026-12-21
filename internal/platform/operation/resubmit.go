@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -15,7 +16,8 @@ import (
 // Refusals of ResubmitDirectory. Each is a reason the stored operation cannot be planned again, never a
 // partial result.
 var (
-	// ErrResubmitRefused: the source operation is not one that may be resubmitted (not rejected, an origin
+	// ErrResubmitRefused: the source operation is not one that may be resubmitted or retried (not rejected, or
+	// partially succeeded or failed, an origin
 	// whose approver and size rules would be lost, a secret input, not a Directory action).
 	ErrResubmitRefused = errors.New("operation: this operation cannot be resubmitted")
 	// ErrLinkedTooLarge: a resubmission is planned inline, so a plan beyond one chunk is refused.
@@ -29,9 +31,15 @@ var resubmitOrigins = map[string]bool{OriginConsole: true, OriginAPI: true, Orig
 // resubmitSource loads the operation a resubmission replays and applies every refusal that depends on it
 // alone. It reads and writes nothing else.
 func (r *Runner) resubmitSource(ctx context.Context, t tenant.ID, actor authority.Chain, srcOp string) (opRecord, error) {
+	return r.linkedSource(ctx, t, actor, srcOp, OpRejected)
+}
+
+// linkedSource is resubmitSource for any replay of a stored operation: states are the source states the
+// replay accepts (rejected for a resubmission, partially succeeded or failed for a retry).
+func (r *Runner) linkedSource(ctx context.Context, t tenant.ID, actor authority.Chain, srcOp string, states ...OperationState) (opRecord, error) {
 	var src opRecord
 	if err := actor.Validate(); err != nil || t.IsZero() || srcOp == "" {
-		return src, fmt.Errorf("%w: a resubmission needs a tenant, a requester and a source operation", ErrInvalid)
+		return src, fmt.Errorf("%w: a replay needs a tenant, a requester and a source operation", ErrInvalid)
 	}
 	err := r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) (err error) {
 		src, err = loadOp(ctx, tx, t, srcOp, false)
@@ -43,7 +51,7 @@ func (r *Runner) resubmitSource(ctx context.Context, t tenant.ID, actor authorit
 	if src.Chain.Requester.ID != actor.Requester.ID || src.Chain.Requester.Kind != actor.Requester.Kind {
 		return src, fmt.Errorf("%w: only the requester resubmits an operation", ErrDenied)
 	}
-	if src.State != OpRejected || !resubmitOrigins[src.Origin] || len(src.Input) == 0 {
+	if !slices.Contains(states, src.State) || !resubmitOrigins[src.Origin] || len(src.Input) == 0 {
 		return src, ErrResubmitRefused
 	}
 	act, ok := r.cfg.Registry.Lookup(src.Action)
@@ -75,7 +83,18 @@ func (r *Runner) ResubmitDirectory(ctx context.Context, t tenant.ID, actor autho
 	if linkRef == "" {
 		return Submission{}, fmt.Errorf("%w: a resubmission needs its source request", ErrInvalid)
 	}
-	src, err := r.resubmitSource(ctx, t, actor, srcOp)
+	return r.submitLinked(ctx, t, actor, "resubmit", "", srcOp, linkRef, clientKey, freshStepUp, admit)
+}
+
+// submitLinked is the one path of a resubmission and a retry: kind ("resubmit" or "retry") keys the
+// idempotency hash, and retry is the source operation id of a retry (empty for a resubmission), stored
+// write-once on the new operation so every plan and re-plan keeps only that operation's failed items.
+func (r *Runner) submitLinked(ctx context.Context, t tenant.ID, actor authority.Chain, kind, retry, srcOp, linkRef, clientKey string, freshStepUp bool, admit func(context.Context) error) (Submission, error) {
+	states := []OperationState{OpRejected}
+	if retry != "" {
+		states = []OperationState{OpPartiallySucceeded, OpFailed}
+	}
+	src, err := r.linkedSource(ctx, t, actor, srcOp, states...)
 	if err != nil {
 		return Submission{}, err
 	}
@@ -85,9 +104,9 @@ func (r *Runner) ResubmitDirectory(ctx context.Context, t tenant.ID, actor autho
 		return Submission{}, fmt.Errorf("%w: the request is not the one opened for the source operation", ErrInvalid)
 	}
 	req := Request{Tenant: t, Actor: actor, Action: src.Action, Input: Input(src.Input), Origin: src.Origin,
-		FreshStepUp: freshStepUp, LinkRef: linkRef}
+		FreshStepUp: freshStepUp, LinkRef: linkRef, RetryOf: retry}
 	if clientKey != "" {
-		sum := sha256.Sum256([]byte("resubmit\x00" + linkRef + "\x00" + clientKey))
+		sum := sha256.Sum256([]byte(kind + "\x00" + linkRef + "\x00" + clientKey))
 		req.IdempotencyKey = hex.EncodeToString(sum[:])
 	}
 	hit, err := r.idempotentHit(ctx, req)

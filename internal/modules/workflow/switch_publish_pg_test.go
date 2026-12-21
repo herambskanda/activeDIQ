@@ -80,6 +80,7 @@ type writeRig struct {
 	*rig
 	log   *syncLog
 	fresh bool
+	h     *Handlers
 }
 
 // newWriteRig is the read rig with a real runner, admin seeded as tenant-owner and the writes wired.
@@ -127,6 +128,7 @@ func newWriteRig(t *testing.T, s *storetest.Server) *writeRig {
 	}
 	h := &Handlers{DB: r.db, Authz: fakeAuthz{}, Audit: r.log, Runner: runner,
 		FreshStepUp: func(context.Context, tenant.ID, string) (bool, error) { return r.fresh, nil }}
+	r.h = h
 	p := hybridPorts{ports{tenant: r.a.String()}}
 	r.srv, err = apihost.Build(doc, []apihost.TagHandlers{api.Bind(h)}, pol, apitest.Catalogue(doc),
 		apihost.Ports{Authn: p, Authz: p, Limits: p, StepUp: p})

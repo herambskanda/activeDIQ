@@ -1,6 +1,6 @@
 // Package workflow is the server module of approval workflows: the Request read API over the workflow
 // stores, the approve and reject decisions, withdraw, the switch, definition drafts and publishing.
-// Resubmit and retry answer 501 (writes.go).
+// Resubmit and retry are in again.go.
 package workflow
 
 import (

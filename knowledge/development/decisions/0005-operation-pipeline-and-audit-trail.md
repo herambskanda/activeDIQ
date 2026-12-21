@@ -1316,3 +1316,18 @@ A rejected or expired Request is submitted again by its requester (spec e2-8 FR-
 - **One live child per source Request:** `workflow_requests.previous_request_id` with a unique index over states other than `withdrawn` and `cancelled`.
 
 **Fitness O28** (`migrations.TestHoldReasonCheckMatchesKernel`, run by `make ci`): the last migration that sets `operations_hold_reason_check` lists exactly `operation.HoldReasons`. Behaviour is enforced by `TestGateDeniesUncoveredResubmission` and `TestGateAuditsResubmissionInHoldTransaction` (`internal/modules/workflow`), and `TestOperationLinkRefAndResubmissionIndex` (`migrations`). Also bound: `TestLinkedRequestHold` (a gate `Allow` with `LinkRef` still holds) and `TestHeldItemsAndResubmitLinkMustMatch` (a `linkRef` of another operation is refused; `internal/platform/operation`). Becomes `accepted` once `make ci` is green.
+
+## Amendment 2026-12-20 (M2d retry-failed-items): a retry is a linked resubmission over the failed items
+
+Status: extends the 2026-12-17 amendment above; `ratified` text is unchanged. Review by security-architect is required before the ADR's `updated` date moves (tag `security-sensitive`). It adds one column, one filter and no new hold reason.
+
+A closed Request whose operation ended `partially_succeeded` or `failed` is retried by its requester (spec e2-8 FR-14, AC-23): a new operation over the failed items only, through the gate again. It reuses the resubmit link end to end (`LinkRef`, `HoldLinkedRequest`, `previous_request_id`, the gate deny, the one live child), so it can never run unapproved either.
+
+- **`operations.retry_of`** holds the source operation id. It is set at insert, only together with `link_ref` (CHECK `operations_retry_needs_link`), and write-once (trigger `operations_retry_of_once`, enabled always), so the filter cannot be removed by an UPDATE. `HeldOperation` carries it; the held audit details record it.
+- **Retry filter** (`retryFilter`, after `Plan` on every plan and re-plan of a row with `retry_of`, before `checkPlan` and the plan hash). It keeps only the steps whose coverage key (the step's `Subject`, else its target GUID) belongs to an item of `retry_of` in state `failed`. The plan reads live state, so the diff kept is current. The plan fails (`plan_failed`) when a failed key is missing from the new plan or is shared with an item that did not fail, or when the source has no failed item. It never returns a partial plan.
+- **Ownership and sources.** `RetryDirectory` has the preconditions of `ResubmitDirectory` (requester of the source operation; `linkRef` is that operation's `request_ref`; origin, secret-input, composite and size refusals), with source state `partially_succeeded` or `failed` in place of `rejected`. The idempotency hash is over `retry`, the source Request and the client key, so a resubmit and a retry never share a key.
+- **No new authority.** The filter only removes steps from a plan the kernel built under the requester's current scope. It cannot add a target, and the held operation is approved over the filtered plan's hash.
+
+- **Residual risk.** Only items in state `failed` are retried: skipped, blocked and cancelled items are not. The retry plan is a fresh diff against live state, so the approver approves that plan, not the original one. A failed item that shares a coverage key with a non-failed item makes the whole retry fail closed (`plan_failed`). A chunked input is refused (`ErrLinkedTooLarge`).
+
+Behaviour is enforced by `TestRetryFilter*` (`internal/platform/operation`) and `TestRetryFailedItemsRegates` (`internal/modules/workflow`). Migration 0144.

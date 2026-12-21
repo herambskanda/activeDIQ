@@ -274,8 +274,12 @@ func (g *Gate) OnHeld(ctx context.Context, tx dbstore.Tx, op operation.HeldOpera
 		if g.audit == nil {
 			return errGateNoAudit
 		}
-		if err := g.audit.Append(ctx, tx, resubmitEvent(op.Chain, op.LinkRef, ref, op.Operation, op.Items, audit.Success, "")); err != nil {
-			return fmt.Errorf("workflow gate: audit resubmission: %w", err)
+		kind := kindResubmitted
+		if op.RetryOf != "" {
+			kind = kindRetried
+		}
+		if err := g.audit.Append(ctx, tx, againEvent(kind, op.Chain, op.LinkRef, ref, op.Operation, op.Items, audit.Success, "")); err != nil {
+			return fmt.Errorf("workflow gate: audit linked request: %w", err)
 		}
 	}
 	return store.MoveTo(ctx, tx, tid, store.Move{ID: ref, Version: 1, To: state, Stage: firstStage})

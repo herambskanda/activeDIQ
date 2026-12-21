@@ -16,6 +16,7 @@ import {
   type DataGridColumn,
   type DataGridSort,
 } from "../../ds/components";
+import { AlertReductionBanner, withinBannerWindow } from "./alert-banner";
 import { useWorkflowApi } from "./api-context";
 import { FailurePanel } from "./failure-panel";
 import { t } from "./messages";
@@ -36,8 +37,6 @@ import type {
 } from "./types";
 import { type Loaded, useAsync } from "./use-async";
 
-/** How long the server keeps the last switch change worth a banner (plan section 14). */
-const CHANGE_BANNER_DAYS = 14;
 /** The pause in typing after which the search is sent. */
 export const SEARCH_DEBOUNCE_MS = 300;
 
@@ -48,6 +47,8 @@ export function RequestsPage() {
   const query = useMemo(() => parseQuery(new URLSearchParams(search)), [search]);
   // The switch is workflow.admin's to read; anyone else is refused and simply gets no banner.
   const settings = useAsync(useCallback((s: AbortSignal) => api.getSettings(s), [api]));
+  // Also workflow.admin's: a refusal means no banner. A failed read is not shown as "no change".
+  const alertSettings = useAsync(useCallback((s: AbortSignal) => api.getAlertSettings(s), [api]));
   const counts = useAsync(useCallback((s: AbortSignal) => api.getCounts(s), [api]));
   const list = useAsync(useCallback((s: AbortSignal) => api.listRequests(query, s), [api, query]));
 
@@ -64,6 +65,7 @@ export function RequestsPage() {
 
   const retry = () => {
     settings.reload();
+    alertSettings.reload();
     counts.reload();
     list.reload();
   };
@@ -80,8 +82,13 @@ export function RequestsPage() {
       </div>
     </header>
   );
-  const banner = settings.state.status === "ready" && (
-    <ChangeBanner settings={settings.state.value} />
+  const banner = (
+    <>
+      {settings.state.status === "ready" && <ChangeBanner settings={settings.state.value} />}
+      {alertSettings.state.status === "ready" && (
+        <AlertReductionBanner settings={alertSettings.state.value} />
+      )}
+    </>
   );
 
   const off =
@@ -154,8 +161,7 @@ export function RequestsPage() {
 function ChangeBanner({ settings }: { readonly settings: WorkflowSettings }) {
   const c = settings.lastChange;
   if (c === undefined) return null;
-  const age = Date.now() - new Date(c.at).getTime();
-  if (age > CHANGE_BANNER_DAYS * 24 * 3600 * 1000) return null;
+  if (!withinBannerWindow(c.at)) return null;
   const on = c.direction === "on";
   return (
     <div className="wf-gap">

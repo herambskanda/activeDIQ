@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 
 import { formatDateTime } from "../../app/i18n";
 import { Banner, Button, Checkbox, Skeleton, TextInput } from "../../ds/components";
+import { AlertReductionBanner } from "./alert-banner";
 import { useWorkflowApi } from "./api-context";
 import { FailurePanel } from "./failure-panel";
 import { t } from "./messages";
@@ -17,8 +18,7 @@ const reduces = (saved: AlertSettingsChange, next: AlertSettingsChange): boolean
 /**
  * The failed-change alert switches (M2d-F1 S6, FR-40). The server decides whether a save needs a
  * fresh authenticator code; the code field appears when it says so and the same save is retried.
- * Plug-in point for the FR-40 14-day reduction banner: render it above the form once the settings
- * answer carries who reduced them and when.
+ * It also shows the FR-40 14-day reduction banner above the form.
  */
 export function AlertSettingsPage() {
   const api = useWorkflowApi();
@@ -35,6 +35,7 @@ export function AlertSettingsPage() {
       {load.state.status === "failed" && (
         <FailurePanel error={load.state.error} title={t("alertsError")} onRetry={load.reload} />
       )}
+      {load.state.status === "ready" && <AlertReductionBanner settings={load.state.value} />}
       {load.state.status === "ready" && (
         <AlertSettingsForm key={JSON.stringify(load.state.value)} saved={load.state.value} />
       )}
