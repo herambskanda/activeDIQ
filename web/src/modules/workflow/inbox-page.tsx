@@ -5,7 +5,7 @@ import { formatDateTime } from "../../app/i18n";
 import { navigate, useLocation } from "../../app/location";
 import { Button, Link, Skeleton, StatePanel } from "../../ds/components";
 import { useWorkflowApi } from "./api-context";
-import { ti } from "./inbox-messages";
+import { ti } from "./messages";
 import { INBOX_PATH, requestPath, REQUESTS_PATH } from "./paths";
 import { requestNumber } from "./status";
 import type { RequestPage, RequestSummary } from "./types";

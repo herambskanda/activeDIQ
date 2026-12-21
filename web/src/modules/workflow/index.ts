@@ -1,8 +1,7 @@
 import type { WebModule } from "../../app/modules";
-import { t } from "./messages";
+import { t, ti } from "./messages";
 import { AlertSettingsPage } from "./alert-settings";
 import { InboxPage } from "./inbox-page";
-import { ti } from "./inbox-messages";
 import { INBOX_PATH, REQUESTS_PATH, WORKFLOWS_PATH } from "./paths";
 import { RequestPage } from "./request-page";
 import { RequestsPage } from "./requests-page";
