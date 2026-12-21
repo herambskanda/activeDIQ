@@ -119,6 +119,16 @@
   color: var(--diq-crit);
   background: var(--diq-crit-bg);
 }
+.diq-chip--info {
+  color: var(--diq-signal-text);
+  background: var(--diq-signal-soft);
+}
+/* Tier 0 is text-colour outline and the word "Tier 0", never a status colour. */
+.diq-chip--tier0 {
+  color: var(--diq-text);
+  background: var(--diq-surface);
+  box-shadow: inset 0 0 0 var(--diq-border) var(--diq-text);
+}
 .diq-chip__glyph {
   margin-inline-end: var(--diq-space-1);
 }
@@ -1598,6 +1608,11 @@ legend.diq-field__label {
   max-width: 80ch;
   margin: var(--diq-space-1) 0 0;
   color: var(--diq-text-3);
+}
+.diq-pagehead__tabs {
+  flex: 1 0 100%;
+  min-width: 0;
+  margin-top: var(--diq-space-2);
 }
 .diq-pagehead__actions {
   display: flex;

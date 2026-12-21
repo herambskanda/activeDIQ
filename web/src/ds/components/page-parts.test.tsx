@@ -64,6 +64,12 @@ describe("PageHeader", () => {
     expect(q("nav")).toBeNull();
     expect(q("p")).toBeNull();
     expect(q(".diq-pagehead__actions")).toBeNull();
+    expect(q(".diq-pagehead__tabs")).toBeNull();
+  });
+
+  it("renders a tab slot under the title row", async () => {
+    await render(<PageHeader title="Users" tabs={<div role="tablist" />} />);
+    expect(q(".diq-pagehead__tabs [role=tablist]")).not.toBeNull();
   });
 });
 

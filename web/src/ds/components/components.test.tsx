@@ -149,6 +149,13 @@ describe("Chip warn and crit", () => {
     expect(crit.className).toContain("diq-chip--crit");
     expect(warn.textContent).toContain("Stale");
   });
+  it("info and tier0 carry their own glyph and the word", () => {
+    const info = q(render(<Chip tone="info">Syncing</Chip>), ".diq-chip");
+    const t0 = q(render(<Chip tone="tier0">Tier 0</Chip>), ".diq-chip");
+    expect(q(info, ".diq-chip__glyph").textContent).toBe("i");
+    expect(q(t0, ".diq-chip__glyph").textContent).toBe("◆");
+    expect(t0.textContent).toContain("Tier 0");
+  });
   it("ok and muted stay text-only", () => {
     expect(render(<Chip tone="ok">Synced</Chip>).querySelector(".diq-chip__glyph")).toBeNull();
   });
