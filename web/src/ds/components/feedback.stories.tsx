@@ -141,7 +141,9 @@ export const StatesKit: Story = {
       <ErrorState onRetry={() => {}} details="DC dc-01 · LDAP 51 · trace 7f3a">
         The directory did not answer. Nothing was changed.
       </ErrorState>
-      <NoAccessState>Your role cannot see audit events. Ask an administrator for the Auditor role.</NoAccessState>
+      <NoAccessState>
+        Your role cannot see audit events. Ask an administrator for the Auditor role.
+      </NoAccessState>
       <NotFoundState>This user was deleted or never existed.</NotFoundState>
     </div>
   ),

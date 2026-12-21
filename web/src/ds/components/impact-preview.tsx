@@ -39,9 +39,7 @@ export function ImpactPreview({
         {items.map((i) => (
           <div key={i.key} className="diq-impact__row">
             <dt>{i.label}</dt>
-            <dd className={i.mono === false ? undefined : "diq-mono"}>
-              {i.value}
-            </dd>
+            <dd className={i.mono === false ? undefined : "diq-mono"}>{i.value}</dd>
           </div>
         ))}
       </dl>

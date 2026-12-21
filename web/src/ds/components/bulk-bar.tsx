@@ -31,7 +31,8 @@ export function BulkBar({
   formatCount = (n) => n.toLocaleString(),
 }: BulkBarProps) {
   if (count <= 0) return null;
-  const offerAll = !allMatching && matching !== undefined && matching > count && onSelectMatching !== undefined;
+  const offerAll =
+    !allMatching && matching !== undefined && matching > count && onSelectMatching !== undefined;
   return (
     <div className="diq-bulkbar" role="region" aria-label={label}>
       <span className="diq-bulkbar__n" aria-live="polite">

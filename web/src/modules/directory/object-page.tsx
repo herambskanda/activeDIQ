@@ -201,21 +201,21 @@ function Loaded({
       />
       <Card>
         <div className="obj-idblock">
-        <div className="obj-chips">
-          {o.enabled === true && <Chip tone="ok">{t("objEnabled")}</Chip>}
-          {o.enabled === false && <Chip tone="muted">{t("objDisabled")}</Chip>}
-          {o.locked === true && <Chip tone="warn">{t("objLockedChip")}</Chip>}
-          {deleted && <Chip tone="crit">{t("objDeletedChip")}</Chip>}
-        </div>
-        <Identifier label={t("objDn")} value={o.dn} what={t("objWhatDn")} />
-        <details className="obj-more">
-          <summary>{t("objMoreIds")}</summary>
-          <Identifier label={t("objGuid")} value={o.objectGuid} what={t("objWhatGuid")} />
-          {o.sid !== undefined && (
-            <Identifier label={t("objSid")} value={o.sid} what={t("objWhatSid")} />
-          )}
-        </details>
-        {o.ambiguous === true && <p className="diq-hint">{t("objAmbiguous")}</p>}
+          <div className="obj-chips">
+            {o.enabled === true && <Chip tone="ok">{t("objEnabled")}</Chip>}
+            {o.enabled === false && <Chip tone="muted">{t("objDisabled")}</Chip>}
+            {o.locked === true && <Chip tone="warn">{t("objLockedChip")}</Chip>}
+            {deleted && <Chip tone="crit">{t("objDeletedChip")}</Chip>}
+          </div>
+          <Identifier label={t("objDn")} value={o.dn} what={t("objWhatDn")} />
+          <details className="obj-more">
+            <summary>{t("objMoreIds")}</summary>
+            <Identifier label={t("objGuid")} value={o.objectGuid} what={t("objWhatGuid")} />
+            {o.sid !== undefined && (
+              <Identifier label={t("objSid")} value={o.sid} what={t("objWhatSid")} />
+            )}
+          </details>
+          {o.ambiguous === true && <p className="diq-hint">{t("objAmbiguous")}</p>}
         </div>
       </Card>
       <Banners object={o} />

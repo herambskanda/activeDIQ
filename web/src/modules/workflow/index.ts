@@ -42,7 +42,10 @@ export const workflowModule: WebModule = {
       id: "workflow.inbox",
       label: ti("title"),
       route: INBOX_PATH,
-      badge: useNeedsYouCount,
+      section: "requests",
+      icon: "inbox",
+      order: 6,
+      useCount: useNeedsYouCount,
     });
     r.palette({
       id: "workflow.inbox",

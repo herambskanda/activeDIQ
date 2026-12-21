@@ -82,7 +82,11 @@ export function ErrorState({
 }
 
 /** The viewer's role cannot see this. Says who can grant it; offers no control that would fail. */
-export function NoAccessState({ title = "You do not have access to this", children, actions }: StateBase) {
+export function NoAccessState({
+  title = "You do not have access to this",
+  children,
+  actions,
+}: StateBase) {
   return (
     <StatePanel title={title} actions={actions}>
       {children}

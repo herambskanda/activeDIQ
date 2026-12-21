@@ -70,11 +70,19 @@ describe("BulkBar", () => {
     const h = render(
       <BulkBar count={50} matching={5000} onSelectMatching={onAll} onClear={() => {}} />,
     );
-    const btn = [...h.querySelectorAll("button")].find((b) => b.textContent?.includes("Select all"));
+    const btn = [...h.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Select all"),
+    );
     act(() => btn?.click());
     expect(onAll).toHaveBeenCalledOnce();
     const done = render(
-      <BulkBar count={50} matching={5000} allMatching onSelectMatching={onAll} onClear={() => {}} />,
+      <BulkBar
+        count={50}
+        matching={5000}
+        allMatching
+        onSelectMatching={onAll}
+        onClear={() => {}}
+      />,
     );
     expect(q(done, ".diq-bulkbar__n")?.textContent).toContain("matching selected");
     expect(done.textContent).not.toContain("Select all");
@@ -84,7 +92,11 @@ describe("BulkBar", () => {
 describe("ImpactPreview", () => {
   it("lists exact values and says when it cannot be undone", () => {
     const h = render(
-      <ImpactPreview title="Disable 12 users" tone="crit" items={[{ key: "a", label: "Accounts", value: "12" }]}>
+      <ImpactPreview
+        title="Disable 12 users"
+        tone="crit"
+        items={[{ key: "a", label: "Accounts", value: "12" }]}
+      >
         Two are in Tier 0.
       </ImpactPreview>,
     );
