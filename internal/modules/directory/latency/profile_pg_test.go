@@ -69,6 +69,7 @@ func profile(t *testing.T, s *storetest.Server, n, ceil int) {
 	say("search profile · PostgreSQL %s · %d objects · ceiling W=%d · GOMAXPROCS=%d · host CPUs=%d · host load %s", s.Version, n, ceil, runtime.GOMAXPROCS(0), runtime.NumCPU(), loadAvg())
 	say("seed written through inventory.Populator in %s", w.write(1000).Round(time.Millisecond))
 	w.analyze() // the benchmark's own preparation: ANALYZE of the key and object tables, no VACUUM
+	w.loadKeys()
 	ctx := context.Background()
 	if err := w.db.WithTenant(ctx, w.tid, func(ctx context.Context, tx store.Tx) error {
 		rs, err := tx.Query(ctx, `SELECT relname, relpages, relallvisible, reltuples::bigint FROM pg_class WHERE relname = ANY($1) ORDER BY relname`,

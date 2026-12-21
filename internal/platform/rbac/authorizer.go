@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -31,10 +32,12 @@ const (
 )
 
 // storeClasses are the target classes authorised as rows of activeDIQ's own store.
-// The migration module's project and job rows are named here as strings: the kernel does not import modules.
-var storeClasses = []string{TargetClassRole, TargetClassAssignment, TargetClassTenant, TargetClassReportSchedule, "settings", "migration_project", "migration_job", "report_settings", "notify_settings", "security_alert"}
+// Module classes are named here as strings: the kernel does not import modules. compose/server checks that
+// every Store Action's class is listed.
+var storeClasses = []string{TargetClassRole, TargetClassAssignment, TargetClassTenant, TargetClassReportSchedule, "settings", "migration_project", "migration_job", "report_settings", "notify_settings", "legal_hold", "agent_policy", "correlation", "security_alert", "workflow_definition"}
 
-func isStoreClass(c string) bool { return slices.Contains(storeClasses, c) }
+// IsStoreClass reports whether class c is authorised as a row of activeDIQ's own store.
+func IsStoreClass(c string) bool { return slices.Contains(storeClasses, c) }
 
 // ErrDenied is wrapped by every refusal. The reason is a stable authz.Reason or an rbac reason; it
 // carries no grant detail.
@@ -42,13 +45,16 @@ var ErrDenied = authority.ErrDenied
 
 // Reasons rbac adds to authz's.
 const (
-	ReasonUnsupportedChain authz.Reason = "chain_not_a_direct_human"
-	ReasonNoTenant         authz.Reason = "no_tenant"
-	ReasonScopeOnly        authz.Reason = "tier0_scope_permission_off_scope"
-	ReasonBadTarget        authz.Reason = "target_not_a_guid"
-	ReasonTokenUnusable    authz.Reason = "token_unusable"
-	ReasonNoTokenSource    authz.Reason = "token_source_missing"
-	ReasonAutomationDenied authz.Reason = "automation_policy_not_granted"
+	ReasonUnsupportedChain  authz.Reason = "chain_not_a_direct_human"
+	ReasonNoTenant          authz.Reason = "no_tenant"
+	ReasonScopeOnly         authz.Reason = "tier0_scope_permission_off_scope"
+	ReasonBadTarget         authz.Reason = "target_not_a_guid"
+	ReasonTokenUnusable     authz.Reason = "token_unusable"
+	ReasonNoTokenSource     authz.Reason = "token_source_missing"
+	ReasonAutomationDenied  authz.Reason = "automation_policy_not_granted"
+	ReasonRequesterInactive authz.Reason = "requester_account_inactive"
+	ReasonNoAccountStatus   authz.Reason = "account_status_missing"
+	ReasonTokenControlPlane authz.Reason = "control_plane_is_personal"
 )
 
 func denied(r authz.Reason) error { return fmt.Errorf("%w: %s", ErrDenied, r) }
@@ -63,7 +69,20 @@ type Authorizer struct {
 	members authz.Membership // DM-36.I2; nil: group subjects grant nothing
 	tokens  TokenSource      // DM-32; nil: a chain through an API token is refused
 	reach   GroupReach       // TM-D18 membership guard; nil refuses every group-membership permission
+	account AccountStatus    // DM-30 account state; nil: Authorize refuses everyone
 }
+
+// AccountStatus says whether the account an authorisation is for can still act: it exists and is active.
+// It reads committed state outside the caller's transaction, as Source does.
+type AccountStatus interface {
+	Active(ctx context.Context, t tenant.ID, account string) (bool, error)
+}
+
+// WithAccountStatus makes Authorize refuse a requester who is not an active account. Work queued or held
+// before the account was disabled or deleted is authorised again when it runs, and is refused there. Without this option
+// Authorize refuses every requester (fail closed). Grants and ReadScopes do not call Authorize, so the
+// system actor's bootstrap (Grants.CreateRole, Grants.GrantBootstrap) needs no status source.
+func WithAccountStatus(s AccountStatus) Option { return func(a *Authorizer) { a.account = s } }
 
 // TokenSource reads an API token's constraint (DM-32): its permission subset, mandatory expiry and
 // scope narrowing. It returns an error unless the token is active and owned by owner; a disabled or
@@ -93,7 +112,7 @@ func New(src Source, opts ...Option) (*Authorizer, error) {
 // FactsQuery asks for the Tier-0 fact and the live parent chain of a directory target. A tier0_scope
 // target is a scope, not a directory object: nothing is read about it.
 func (a *Authorizer) FactsQuery(_ authority.Chain, _ authz.Permission, t authority.TargetRef) authority.FactsQuery {
-	if t.Class == TargetClassTier0Scope || isStoreClass(t.Class) { // a scope or a store row: nothing to read
+	if t.Class == TargetClassTier0Scope || IsStoreClass(t.Class) { // a scope or a store row: nothing to read
 		return authority.FactsQuery{Target: t}
 	}
 	return authority.FactsQuery{Target: t, Tier0: true, Ancestry: true}
@@ -126,6 +145,16 @@ func (a *Authorizer) Authorize(ctx context.Context, chain authority.Chain, perm 
 	if chain.Validate() != nil || chain.Requester.Kind != authority.Human {
 		return denied(ReasonUnsupportedChain)
 	}
+	if a.account == nil {
+		return denied(ReasonNoAccountStatus)
+	}
+	active, err := a.account.Active(ctx, tn, string(chain.Requester.ID))
+	if err != nil {
+		return fmt.Errorf("rbac: reading account state: %w", err)
+	}
+	if !active {
+		return denied(ReasonRequesterInactive)
+	}
 	var tokenID, policy string
 	for _, v := range chain.Via {
 		switch {
@@ -145,6 +174,11 @@ func (a *Authorizer) Authorize(ctx context.Context, chain authority.Chain, perm 
 		c, err := a.tokens.Constraint(ctx, tn, tokenID, string(chain.Requester.ID))
 		if err != nil {
 			return denied(ReasonTokenUnusable)
+		}
+		// Legal hold authority is personal: no token carries it, whatever its subset says. This rule is for
+		// compliance. only; other permissions stay owner ∩ token subset (DM-32.I1, TM-TB2-T8).
+		if strings.HasPrefix(string(perm), "compliance.") {
+			return denied(ReasonTokenControlPlane)
 		}
 		tok = &c
 	}
@@ -194,7 +228,7 @@ func (a *Authorizer) view(tn tenant.ID, as []Assignment, t authority.TargetRef, 
 	switch {
 	case t.Class == TargetClassTier0Scope:
 		return tier0ScopeView(as, t)
-	case isStoreClass(t.Class):
+	case IsStoreClass(t.Class):
 		if t.Connection != "" {
 			return authz.Target{}, nil, denied(ReasonBadTarget)
 		}

@@ -8,10 +8,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"maps"
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net/mail"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +56,11 @@ const (
 	nmPurposeDelivery = "reports.schedule.delivery"
 	nmPurposePaused   = "reports.schedule.paused"
 	nmSourceSchedule  = "report_schedule"
+
+	// The workflow alert purposes (internal/modules/workflow/alerts/mail.go), spelled for the same reason.
+	nmPurposeFailed  = "workflow.request.failed"
+	nmPurposeReduced = "workflow.alert_settings.reduced"
+	nmPurposeDigest  = "workflow.request.failed.digest"
 )
 
 type allowAll struct{}
@@ -460,8 +467,11 @@ func TestSchedulePausedNotice_Sends(t *testing.T) {
 func TestNotifyRenderers_FailClosed(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		r := nmSetup(t, s)
-		if m := notifyRenderers(r.moduleMail(t, "", ""), alertjob.Renderer{}, nil); len(m) != 1 || m[alertjob.Purpose] == nil {
-			t.Errorf("renderers without an origin = %v, want the AN-8 alert only", m)
+		m := notifyRenderers(r.moduleMail(t, "", ""), alertjob.Renderer{}, nil)
+		want := []string{alertjob.Purpose, nmPurposeFailed, nmPurposeReduced, nmPurposeDigest}
+		slices.Sort(want)
+		if !slices.Equal(slices.Sorted(maps.Keys(m)), want) {
+			t.Errorf("renderers without an origin = %v, want the AN-8 alert and the workflow alerts only", m)
 		}
 		r.schedule(t, "Weekly accounts")
 		id := r.enqueue(t, r.a, "p", nmPurposePaused, delivery.Recipient{Account: nmOwner},

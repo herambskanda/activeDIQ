@@ -550,13 +550,14 @@ var setupKeyRE = regexp.MustCompile(`setup key: ([A-Z2-7]+)\n`)
 
 // initLocal runs the product's `account init-local` on the server's Docker network: the password goes in
 // on stdin, the TOTP setup key comes back, and its current code confirms the enrolment.
-func initLocal(ctx context.Context, tag, network string, env, common []string, user, pw string) (string, error) {
+func initLocal(ctx context.Context, tag, network string, env, common []string, user, pw string, flags ...string) (string, error) {
 	args := []string{"run", "--rm", "-i", "--network", network, "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true"}
 	args = append(args, common...)
 	for _, e := range env {
 		args = append(args, "-e", e)
 	}
 	args = append(args, tag, "account", "init-local", "--username", user)
+	args = append(args, flags...)
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	in, err := cmd.StdinPipe()
 	if err != nil {

@@ -197,7 +197,7 @@ func PolicyEdit(sg PolicySigner) (operation.Action, error) {
 		Descriptor: operation.Descriptor{
 			ID: PolicyEditActionID, Version: 1, Permission: PolicyEditPermission, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/AgentfleetPolicyEdit",
-			Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: AuditPolicyEdit, StepUp: true, ControlPlane: true,
+			Target: operation.TargetStore, TargetClass: TargetClassAgentPolicy, Reversibility: operation.Irreversible, AuditKind: AuditPolicyEdit, StepUp: true, ControlPlane: true,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in PolicyEditInput) ([]operation.TypedStep[policyPayload], error) {
 			next, err := in.policy()
@@ -298,7 +298,7 @@ func KeyRotate(sg PolicySigner) (operation.Action, error) {
 		Descriptor: operation.Descriptor{
 			ID: KeyRotateActionID, Version: 1, Permission: KeyRotatePermission, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/AgentfleetKeyRotate",
-			Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: AuditKeyRotate, StepUp: true, ControlPlane: true,
+			Target: operation.TargetStore, TargetClass: TargetClassAgentPolicy, Reversibility: operation.Irreversible, AuditKind: AuditKeyRotate, StepUp: true, ControlPlane: true,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in KeyRotateInput) ([]operation.TypedStep[rotatePayload], error) {
 			if !slices.Contains([]string{ReasonSuspectedExposure, ReasonBackupRestore, ReasonEarlyScheduled}, in.Reason) {

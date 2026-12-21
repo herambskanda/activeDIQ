@@ -327,12 +327,15 @@ func (e *Engine) log() *slog.Logger {
 	return slog.New(slog.DiscardHandler)
 }
 
-// RefusingClassifier is the PairClassifier of an ingester that must form no pair: Classify refuses, so a
-// cycle that would need one fails instead of storing a guess (inventory.ErrNotConfigured). An AD-only
-// tenant has no pair, so it is never called; the production classifier belongs to the Entra sync.
+// RefusingClassifier is the PairClassifier of an ingester that must form no pair. It declares itself
+// unavailable (inventory.UnavailableClassifier), so a hybrid-linked cycle correlates nothing instead of
+// failing; Classify still refuses (inventory.ErrNotConfigured) rather than store a guess. The production
+// classifier is not built yet.
 func RefusingClassifier() inventory.PairClassifier { return refusingClassifier{} }
 
 type refusingClassifier struct{}
+
+func (refusingClassifier) Unavailable() bool { return true }
 
 func (refusingClassifier) Classify(context.Context, store.Tx, inventory.Ref, inventory.Ref) (inventory.PairFacts, error) {
 	return inventory.PairFacts{}, fmt.Errorf("%w: the AD sync has no pair classifier", inventory.ErrNotConfigured)

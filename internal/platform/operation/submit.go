@@ -187,7 +187,7 @@ func (r *Runner) SubmitDirectory(ctx context.Context, req Request) (Submission, 
 	}
 	row := directoryOpRow{Tenant: req.Tenant, ID: opID, Action: d.ID, Version: d.Version, Origin: req.Origin, Actor: req.Actor,
 		MaxObjects: req.MaxObjects, StepUpFresh: req.FreshStepUp, IdempotencyKey: req.IdempotencyKey, UndoOf: req.UndoOf,
-		UndoNeededApproval: req.UndoNeededApproval, Seed: seed}
+		UndoNeededApproval: req.UndoNeededApproval, LinkRef: req.LinkRef, Seed: seed}
 	if !d.SecretInput {
 		row.Input = req.Input
 	}
@@ -287,6 +287,10 @@ func (r *Runner) planAndRoute(ctx, pctx context.Context, t tenant.ID, opID strin
 			return r.failPlan(ctx, t, op, err)
 		}
 		if n > op.ChunkSize {
+			if op.LinkRef != "" {
+				// A resubmission is planned inline: its Request is created by the same call.
+				return r.failPlan(ctx, t, op, ErrLinkedTooLarge)
+			}
 			return r.startChunkedPlan(ctx, t, op, n)
 		}
 	}
@@ -727,14 +731,16 @@ func (r *Runner) route(ctx context.Context, t tenant.ID, opID string) (Submissio
 		}
 	}
 	hold := kernelHold(holdInput{d: d, input: Input(op.Input), req: Request{Actor: op.Chain, Origin: op.Origin, MaxObjects: op.MaxObjects,
-		FreshStepUp: op.StepUpFresh, UndoNeededApproval: op.Hold == HoldUndoNeededAppr}, items: sum.Items,
+		FreshStepUp: op.StepUpFresh, UndoNeededApproval: op.Hold == HoldUndoNeededAppr, LinkRef: op.LinkRef}, items: sum.Items,
 		worst: sum.Worst, irrevSetting: irrev})
 	route, gerr := r.cfg.Gate.Route(ctx, PlanSummary{Action: d, Steps: sum.Sample, Items: sum.Items, StepsTruncated: sum.Truncated, PlanHash: op.PlanHash,
-		Irreversible: sum.Worst == Irreversible, HoldReason: hold, Origin: op.Origin, Requester: op.Chain.Requester})
+		Irreversible: sum.Worst == Irreversible, HoldReason: hold, Origin: op.Origin, Requester: op.Chain.Requester, LinkRef: op.LinkRef,
+		Tenant: t, Operation: opID, Chain: op.Chain, Plan: storedItems{db: r.cfg.DB, t: t, op: opID}})
 	if gerr != nil || (route.Kind != RouteAllow && route.Kind != RouteHold && route.Kind != RouteDeny) {
 		return sub, errors.Join(ErrGate, gerr, r.recordGateError(ctx, t, op))
 	}
 	approved := op.ApprovedBy != "" && op.ApprovedHash == op.PlanHash
+	route = keepHeld(op, route, approved)
 	err = r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
 		cur, err := loadOp(ctx, tx, t, opID, true)
 		if err != nil {
@@ -744,7 +750,8 @@ func (r *Runner) route(ctx context.Context, t tenant.ID, opID string) (Submissio
 			return ErrConflict
 		}
 		ev := func(kind audit.Kind, out audit.Outcome, reason string, dt ...any) audit.Event {
-			return audit.Event{ID: "op-" + opID + "-" + string(kind) + "-" + cur.PlanHash[:12], Kind: kind, Actor: cur.Chain,
+			// The revision is in the id: a re-plan that holds again with the same hash is a second event.
+			return audit.Event{ID: fmt.Sprintf("op-%s-%s-%s-r%d", opID, kind, cur.PlanHash[:12], cur.Revision), Kind: kind, Actor: cur.Chain,
 				Key: step.Key{Operation: step.OperationID(opID)}, Outcome: out, Reason: reason, PlanHash: cur.PlanHash, Details: detail(dt...)}
 		}
 		switch {
@@ -757,24 +764,36 @@ func (r *Runner) route(ctx context.Context, t tenant.ID, opID string) (Submissio
 				return err
 			}
 			return r.emit(ctx, tx, ev(KindOperationRejected, audit.Denied, "gate_denied"))
-		case approved && (hold != HoldNone || route.Kind == RouteHold):
+		case approved && (hold != HoldNone || route.Kind == RouteHold) && !outgrewBasis(cur.Hold, hold):
 			// A re-plan with an unchanged hash keeps its approval (rule 8).
 			sub.State = OpApproved
 			return setOperationState(ctx, tx, t, opID, OpPlanned, OpApproved)
 		case hold != HoldNone || route.Kind == RouteHold:
-			reason := hold
-			if reason == HoldNone {
-				reason = HoldGate
-			}
+			reason := reholdReason(cur.Hold, hold, route)
 			sub.State, sub.Hold = OpAwaitingApproval, reason
-			if _, err := tx.Exec(ctx, `UPDATE public.operations SET hold_reason = $3, request_ref = NULLIF($4, '')
+			if _, err := tx.Exec(ctx, `UPDATE public.operations SET hold_reason = $3, request_ref = NULLIF($4, ''),
+  approved_by = NULL, approved_plan_hash = NULL, approved_at = NULL
 WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, string(reason), route.Ref); err != nil {
 				return err
 			}
 			if err := setOperationState(ctx, tx, t, opID, OpPlanned, OpAwaitingApproval); err != nil {
 				return err
 			}
-			return r.emit(ctx, tx, ev(KindOperationHeld, audit.Success, string(reason), "hold_reason", string(reason)))
+			if err := r.onHeld(ctx, tx, HeldOperation{Tenant: t, Operation: opID, Action: cur.Action, PlanHash: cur.PlanHash,
+				Hold: reason, Origin: cur.Origin, Chain: cur.Chain, LinkRef: cur.LinkRef, Items: sum.Items}, route.Ref); err != nil {
+				return err
+			}
+			if err := r.onSpent(ctx, tx, t, opID, route.Ref, cur.Revision); err != nil {
+				return err
+			}
+			kv := []any{"hold_reason", string(reason)}
+			if hold == HoldITSMOrigin {
+				kv = append(kv, "kernel_class", string(hold))
+			}
+			if cur.LinkRef != "" {
+				kv = append(kv, "link_ref", cur.LinkRef)
+			}
+			return r.emit(ctx, tx, ev(KindOperationHeld, audit.Success, string(reason), kv...))
 		}
 		sub.State = OpApproved
 		return setOperationState(ctx, tx, t, opID, OpPlanned, OpApproved)

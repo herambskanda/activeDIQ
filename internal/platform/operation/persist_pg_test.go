@@ -308,12 +308,17 @@ func (s settingsFake) ApprovalForIrreversible(context.Context) (bool, error) {
 }
 
 type provFake struct {
-	tied map[[2]authority.PrincipalID]bool
-	err  error
+	tied        map[[2]authority.PrincipalID]bool
+	err         error
+	unexplained bool
 }
 
-func (p provFake) Tied(_ context.Context, actor, subject authority.PrincipalID, _ time.Time) (bool, error) {
-	return p.tied[[2]authority.PrincipalID{actor, subject}], p.err
+func (p provFake) Tied(_ context.Context, _ tenant.ID, actor, subject authority.Principal, _ time.Time) (bool, error) {
+	return p.tied[[2]authority.PrincipalID{actor.ID, subject.ID}], p.err
+}
+
+func (p provFake) Unexplained(context.Context, tenant.ID, authority.Principal, time.Time) (bool, error) {
+	return p.unexplained, p.err
 }
 
 type alertsFake struct {
@@ -361,6 +366,7 @@ type prig struct {
 	dir    *dirFake
 	alerts *alertsFake
 	prov   *provFake
+	gone   *standingFake
 	tn     tenant.ID
 }
 
@@ -398,7 +404,8 @@ func newPRig(t *testing.T, s *storetest.Server, o rigOpt) *prig {
 	if err := db.WithTenant(ctx, tn, func(ctx context.Context, tx store.Tx) error { return cp.InitTenant(ctx, tx, tn) }); err != nil {
 		t.Fatal(err)
 	}
-	p := &prig{t: t, d: d, db: db, dir: newDir(), alerts: &alertsFake{}, prov: &provFake{tied: map[[2]authority.PrincipalID]bool{}}, tn: tn}
+	p := &prig{t: t, d: d, db: db, dir: newDir(), alerts: &alertsFake{}, prov: &provFake{tied: map[[2]authority.PrincipalID]bool{}}, tn: tn,
+		gone: &standingFake{}}
 	if o.class == "" {
 		o.class = Reversible
 	}
@@ -412,7 +419,7 @@ func newPRig(t *testing.T, s *storetest.Server, o rigOpt) *prig {
 		t.Fatal(err)
 	}
 	cfg := Config{SecretAttr: testSecretAttr, DB: db, Audit: ch, Authz: &authzFake{}, Registry: reg, Facts: factsFake{}, Scope: scopeFake{}, Gate: o.gate, Jobs: jobs.NewRegistry(),
-		Keys: keySrc{}, Pinner: cmpPinner(o.pinner), Credentials: cmpCreds(o.cred), Sites: o.sites, Settings: settingsFake{irreversible: o.irrev}, Provenance: p.prov, Alerts: p.alerts,
+		Keys: keySrc{}, Pinner: cmpPinner(o.pinner), Credentials: cmpCreds(o.cred), Sites: o.sites, Settings: settingsFake{irreversible: o.irrev}, Provenance: p.prov, Standing: p.gone, Alerts: p.alerts,
 		OnApplied: o.onApplied, Attempts: o.attempts, Slots: o.slots, Backoff: time.Millisecond, Lease: time.Minute}
 	if p.r, err = NewRunner(cfg); err != nil {
 		t.Fatal(err)
@@ -1370,6 +1377,17 @@ func TestApprovals(t *testing.T) {
 				t.Fatalf("err = %v", err)
 			}
 		})
+		t.Run("an unexplained group membership is allowed and alerts", func(t *testing.T) {
+			p, sub := held(t, rigOpt{})
+			p.prov.unexplained = true
+			got, err := p.r.Approve(ctx, p.tn, string(sub.Operation), sub.PlanHash, human)
+			if err != nil || got.State != OpQueued {
+				t.Fatalf("%+v %v", got, err)
+			}
+			if a := p.alerts.reasons(); len(a) == 0 || a[len(a)-1] != "approver_membership_unexplained" {
+				t.Fatalf("alerts = %v", a)
+			}
+		})
 		t.Run("an approver outside the scope is refused", func(t *testing.T) {
 			p, sub := held(t, rigOpt{})
 			p.r.cfg.Authz.(*authzFake).deny = map[authority.PrincipalID]bool{"bob": true}
@@ -1433,10 +1451,10 @@ func TestApprovals(t *testing.T) {
 			if err := p.r.Reject(ctx, p.tn, id, human); !errors.Is(err, ErrApprovalByRequest) {
 				t.Fatalf("direct reject: %v", err)
 			}
-			if _, err := p.r.ApproveRequest(ctx, p.tn, id, sub.PlanHash, "REQ-2", human); !errors.Is(err, ErrApprovalByRequest) {
+			if _, err := p.r.ApproveRequest(ctx, p.tn, id, sub.PlanHash, "REQ-2", p.set(sub, human)); !errors.Is(err, ErrApprovalByRequest) {
 				t.Fatalf("wrong request: %v", err)
 			}
-			if got, err := p.r.ApproveRequest(ctx, p.tn, id, sub.PlanHash, "REQ-1", human); err != nil || got.State != OpQueued {
+			if got, err := p.r.ApproveRequest(ctx, p.tn, id, sub.PlanHash, "REQ-1", p.set(sub, human)); err != nil || got.State != OpQueued {
 				t.Fatalf("%+v %v", got, err)
 			}
 		})

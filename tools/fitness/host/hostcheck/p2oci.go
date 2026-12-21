@@ -42,6 +42,7 @@ const (
 	StepHealth     = "health"
 	StepBlobDir    = "blobdir"
 	StepExport     = "export"
+	StepMail       = "mail"
 	StepTenants    = "tenants"
 )
 
@@ -215,7 +216,7 @@ func P2OCI(ctx context.Context, o P2OCIOptions) []error {
 			if !im.bootable {
 				continue
 			}
-			if err := bootCase(ctx, im.p, im.arch, pgv, im.tg, pg, ms, log); err != nil {
+			if err := bootCase(ctx, o.Repo, im.p, im.arch, pgv, im.tg, pg, ms, log); err != nil {
 				var se *StepError
 				if !errors.As(err, &se) {
 					se = &StepError{Profile: im.p.Name, Arch: im.arch, PG: pgv, Step: StepBoot, Err: err}
@@ -265,7 +266,7 @@ func dockerArch(s string) string {
 
 // bootCase runs migrations, boot, health and tenants for one (profile, arch, PostgreSQL) leg and returns a
 // *StepError for the first step that fails.
-func bootCase(ctx context.Context, p ociProfile, arch, pgv, tag string, pg *pgharness.Server, ms []pgharness.Migration, log func(string, ...any)) error {
+func bootCase(ctx context.Context, repo string, p ociProfile, arch, pgv, tag string, pg *pgharness.Server, ms []pgharness.Migration, log func(string, ...any)) error {
 	step := func(name string, err error) error {
 		return &StepError{Profile: p.Name, Arch: arch, PG: pgv, Step: name, Err: err}
 	}
@@ -333,11 +334,27 @@ func bootCase(ctx context.Context, p ociProfile, arch, pgv, tag string, pg *pgha
 	}
 	okf(StepBlobDir, "a fresh volume at %s belongs to uid %d at mode 0700", blobMount, serviceUID)
 
-	size, err := exportDownload(ctx, tag, "https://"+addr, roots, env, common)
+	// The first local account is the tenant owner; its address is where the mail step's alert goes.
+	user, pw := "export-admin", "pw-"+randomHex(12)
+	seed, err := initLocal(ctx, tag, "host", env, common, user, pw, "--email", mailOwner)
+	if err != nil {
+		return step(StepExport, err)
+	}
+	size, err := exportDownload(ctx, "https://"+addr, roots, user, pw, seed)
 	if err != nil {
 		return step(StepExport, fmt.Errorf("%v\nserver log:\n%s", err, combinedLogs(ctx, c)))
 	}
 	okf(StepExport, "a signed-in administrator ran a library report, exported it as CSV to the fresh volume and downloaded %d bytes", size)
+
+	// Mail once per run (some minutes of job cadence): the image's trust in a relay does not vary with the
+	// PostgreSQL version or the profile.
+	if p.Name == "linux-oci" && arch == "amd64" && pgv == "16" {
+		c.rm() // one server at a time: the next ones differ in their egress settings
+		if err := mailDelivery(ctx, repo, tag, addr, db, env, common, user, pw, seed); err != nil {
+			return step(StepMail, err)
+		}
+		okf(StepMail, "the owner alert failed verification without ACTIVEDIQ_EGRESS_CA_FILE and arrived over STARTTLS with it")
+	}
 
 	n, err := TenantCount(ctx, db)
 	if err != nil {

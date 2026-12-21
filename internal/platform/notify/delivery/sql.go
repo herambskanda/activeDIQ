@@ -32,6 +32,11 @@ const sqlRecordGivenUp = `UPDATE public.notify_deliveries SET state = 'given_up'
 	last_error_code = $3, updated_at = now()
 	WHERE tenant_id = $1::uuid AND id = $2::uuid AND attempts = $4 AND state IN ('queued', 'failed') RETURNING ` + cols
 
+// sqlRecordNotSent gives up a Delivery that was never claimed: $1 id, $2 code.
+const sqlRecordNotSent = `UPDATE public.notify_deliveries SET state = 'given_up', next_attempt_at = NULL, last_error_code = $2, updated_at = now()
+	WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND id = $1::uuid AND state = 'queued' AND attempts = 0
+	RETURNING ` + cols
+
 // sqlRecordFailed records a retryable failure: $2 id, $3 error code, $4 backoff seconds, $5 the claimed attempts.
 const sqlRecordFailed = `UPDATE public.notify_deliveries SET state = 'failed', lease_until = NULL, last_error_code = $3,
 	next_attempt_at = now() + make_interval(secs => $4), updated_at = now()

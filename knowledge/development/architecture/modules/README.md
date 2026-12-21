@@ -50,6 +50,7 @@ and the agent modules in §5.5. Add a row here when a page is created. Pages for
 | `objects` | server | backend-engineer | [objects.md](objects.md) (library package; owns no directory-writing Action, ADR-0015 D2; Module registration is an ADR-0015 follow-up) | domain-model DM-50, DM-51 |
 | `search` | server | backend-engineer | [search.md](../platform/search.md) (library; no Module yet) | ADR-0011 |
 | `reports` | server | reporting-engineer | [reports.md](reports.md) (contract ahead of the module, T-0865) | [reports-2a](../../../product/specs/reports-2a.md) |
+| `workflow` | server | backend-engineer | [workflow.md](workflow.md) (contract ahead of the module, M2d-F1 S1) | [e2-8](../../../product/specs/e2-8-approval-workflows.md) |
 
 ## Template
 

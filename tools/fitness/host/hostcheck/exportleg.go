@@ -16,14 +16,9 @@ import (
 // rows (createReportRun), and its export is still a real file with a header, so no directory is needed here.
 const exportReport = "usr-03"
 
-// exportDownload is M2a-F5 acceptance 28 on the booted image with its fresh blob volume: create the first local
+// exportDownload is M2a-F5 acceptance 28 on the booted image with its fresh blob volume: as the first local
 // administrator, sign in, run a report, export it as CSV and download the file. It returns the file's size.
-func exportDownload(ctx context.Context, tag, base string, roots *x509.CertPool, env, common []string) (int, error) {
-	user, pw := "export-admin", "pw-"+randomHex(12)
-	seed, err := initLocal(ctx, tag, "host", env, common, user, pw)
-	if err != nil {
-		return 0, err
-	}
+func exportDownload(ctx context.Context, base string, roots *x509.CertPool, user, pw, seed string) (int, error) {
 	cl := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}}
 	session, err := signIn(cl, base, user, pw, seed)
 	if err != nil {

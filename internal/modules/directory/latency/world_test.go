@@ -206,16 +206,20 @@ func (w *world) assertSeed() string {
 	return sb.String()
 }
 
-// analyze runs ANALYZE on the two tables, as autovacuum does in production, and loads every key row for the
-// oracle.
+// analyze runs ANALYZE on the two tables, as autovacuum does in production.
 func (w *world) analyze() {
 	w.t.Helper()
-	ctx := context.Background()
 	for _, tbl := range []string{"inventory_search_keys", "directory_objects"} {
-		if err := w.d.ExecOwner(ctx, `ANALYZE public.`+tbl); err != nil {
+		if err := w.d.ExecOwner(context.Background(), `ANALYZE public.`+tbl); err != nil {
 			w.t.Fatal(err)
 		}
 	}
+}
+
+// loadKeys reads every key row for the oracle.
+func (w *world) loadKeys() {
+	w.t.Helper()
+	ctx := context.Background()
 	err := w.db.WithTenant(ctx, w.tid, func(ctx context.Context, tx store.Tx) error {
 		rs, err := tx.Query(ctx, `SELECT object_guid::text, key_kind, key FROM public.inventory_search_keys`)
 		if err != nil {

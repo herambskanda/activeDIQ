@@ -41,8 +41,17 @@ var ErrNoKeys = errors.New("server: no data key source wired for the operation r
 // operationKernel is what buildOperation wires: the commit-time audit chainer and the runner that
 // appends to it.
 type operationKernel struct {
-	Chainer *audit.Chainer
-	Runner  *operation.Runner
+	Chainer  *audit.Chainer
+	Runner   *operation.Runner
+	standing *approvalStanding
+}
+
+// bindGate installs the booted modules' approval gate and the reader of its requests' approvers.
+func (k *operationKernel) bindGate(g operation.Gate) {
+	k.Runner.BindGate(g)
+	if d, ok := g.(operation.RequestDeciders); ok {
+		k.standing.deciders = d.ApproveDeciders
+	}
 }
 
 // buildOperation wires the operation runner to the audit chain (ADR-0005 rules 2, 7 and 11). It
@@ -71,7 +80,7 @@ func buildOperation(holdsMinter func() bool, db *store.DB, facts operation.LiveF
 	if err != nil {
 		return nil, fmt.Errorf("server: operation runner: %w", err)
 	}
-	return &operationKernel{Chainer: ch, Runner: r}, nil
+	return &operationKernel{Chainer: ch, Runner: r, standing: cfg.Standing.(*approvalStanding)}, nil
 }
 
 // operationConfig is the runner's configuration. Every port the server wires is set here.
@@ -79,6 +88,8 @@ func operationConfig(db *store.DB, ch *audit.Chainer, facts operation.LiveFacts,
 	pinner operation.Pinner, creds operation.CredentialSource, jreg *jobs.Registry, keys operation.DEKSource) operation.Config {
 	cfg := operation.Config{SecretAttr: secretattr.IsStatic, DB: db, Audit: ch, Authz: authzr, Registry: reg, Facts: facts, Pinner: pinner, Credentials: creds, Jobs: jreg, Keys: keys, Scope: inventoryScope{}, Component: "server", OnApplied: recordOperationEffect,
 		PlatformAudit: ch, Alerts: opalert.Writer{}} // the chainer also chains the installation-scope platform chain (ADR-0009 section 6); Consent stays nil: self-hosted
+	cfg.Standing = &approvalStanding{status: accountOwnerStatus{}}
+	cfg.Provenance = newProvenance(db)              // rule 8: the second-account check (M2d; slot agreed with M2b)
 	if sh, ok := authzr.(operation.SiteHints); ok { // the rbac authorizer reads the assignments' site preferences (ADM-133)
 		cfg.Sites = sh
 	}
@@ -150,7 +161,8 @@ func rbacAuthorizer(db *store.DB, facts rbac.FactsReader) (*rbac.Authorizer, err
 	if err != nil {
 		return nil, fmt.Errorf("server: rbac root resolver: %w", err)
 	}
-	az, err := rbac.New(src, rbac.WithBackingGuard(backing, roots), rbac.WithGroupGuard(inventory.NewReach(inventory.NewGroups(db))))
+	az, err := rbac.New(src, rbac.WithBackingGuard(backing, roots), rbac.WithGroupGuard(inventory.NewReach(inventory.NewGroups(db))),
+		rbac.WithAccountStatus(accountState{db}))
 	if err != nil {
 		return nil, fmt.Errorf("server: rbac authorizer: %w", err)
 	}

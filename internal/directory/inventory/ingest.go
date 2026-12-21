@@ -230,6 +230,10 @@ func (g Ingester) correlate(ctx context.Context, tx store.Tx, entra ConnectionID
 	}
 	sort.Slice(ads, func(i, j int) bool { return ads[i] < ads[j] })
 
+	if u, ok := g.Classifier.(UnavailableClassifier); ok && u.Unavailable() && len(ads) > 0 {
+		return requireNoLiveCorrelation(ctx, tx)
+	}
+
 	rec, err := cs.GetTakeover(ctx, tx, connection.ID(entra))
 	if err != nil {
 		return fmt.Errorf("inventory: takeover state: %w", err)
@@ -273,6 +277,25 @@ func (g Ingester) correlate(ctx context.Context, tx store.Tx, entra ConnectionID
 			return nil
 		}
 	}
+}
+
+// UnavailableClassifier is a PairClassifier that can say it classifies nothing. A hybrid-linked cycle
+// then forms nothing and records no evaluation for either side: an evaluation would vouch that these
+// connections' objects have no peer.
+type UnavailableClassifier interface{ Unavailable() bool }
+
+// requireNoLiveCorrelation fails a cycle without a classifier when a correlation is live: it cannot be
+// left unjudged.
+func requireNoLiveCorrelation(ctx context.Context, tx store.Tx) error {
+	var live bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.correlations
+		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND state <> 'removed')`).Scan(&live); err != nil {
+		return fmt.Errorf("inventory: live correlations: %w", err)
+	}
+	if live {
+		return fmt.Errorf("%w: live correlations and no pair classifier", ErrNotConfigured)
+	}
+	return nil
 }
 
 // recordEvaluations stores the evaluation as-of first (it serialises concurrent runs, Writer.RecordEvaluation).

@@ -46,6 +46,8 @@ func (v Violation) String() string {
 		return fmt.Sprintf("%s: %s [rule 2] %s", v.Pos, v.Check, v.Msg)
 	case "O3":
 		return fmt.Sprintf("%s: %s [rule 10] %s", v.Pos, v.Check, v.Msg)
+	case checkProvenance:
+		return fmt.Sprintf("%s: %s [rule 8] %s", v.Pos, v.Check, v.Msg)
 	case "O4":
 		return fmt.Sprintf("%s: %s [rule 3] %s", v.Pos, v.Check, v.Msg)
 	case "O8":

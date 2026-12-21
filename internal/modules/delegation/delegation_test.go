@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/skenzeriq/activediq/internal/directory/attr/secretattr"
+	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
 	"os"
 	"sync"
 	"testing"
@@ -121,7 +122,7 @@ VALUES ($1::uuid, $2::uuid, 0, false, 'tenant', $1::uuid, $1::uuid)`, tid.String
 	if err != nil {
 		t.Fatal(err)
 	}
-	az, err := rbac.New(src, rbac.WithMembership(members{member: {{Connection: conn, GUID: group}}}))
+	az, err := rbac.New(src, rbac.WithMembership(members{member: {{Connection: conn, GUID: group}}}), rbac.WithAccountStatus(rbactest.ActiveAccounts{}))
 	if err != nil {
 		t.Fatal(err)
 	}

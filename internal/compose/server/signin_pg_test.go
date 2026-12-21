@@ -15,6 +15,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/keys"
 	"github.com/skenzeriq/activediq/internal/platform/keys/keystest"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
+	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
@@ -83,7 +84,7 @@ func TestLocalAccountSignInThroughTheMountedRoutes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		az, err := rbac.New(src)
+		az, err := rbac.New(src, rbac.WithAccountStatus(rbactest.ActiveAccounts{}))
 		if err != nil {
 			t.Fatal(err)
 		}

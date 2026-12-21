@@ -8,6 +8,7 @@ import { directoryModule } from "../modules/directory";
 import { migrationModule } from "../modules/migration";
 import { reportsModule } from "../modules/reports";
 import { settingsModule } from "../modules/settings";
+import { workflowModule } from "../modules/workflow";
 import { consoleModule } from "./console";
 import type { WebModule } from "./modules";
 
@@ -20,4 +21,5 @@ export const webModules: readonly WebModule[] = [
   settingsModule,
   auditModule,
   accountModule,
+  workflowModule,
 ];

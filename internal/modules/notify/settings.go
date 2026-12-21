@@ -173,7 +173,7 @@ func UpdateSettings() (operation.Action, error) {
 		Descriptor: operation.Descriptor{
 			ID: UpdateSettingsActionID, Version: 1, Permission: PermUpdateSettings, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/NotifySettingsUpdate",
-			Target: operation.TargetStore, Reversibility: operation.Reversible, AuditKind: AuditSettingsUpdated,
+			Target: operation.TargetStore, TargetClass: TargetClassSettings, Reversibility: operation.Reversible, AuditKind: AuditSettingsUpdated,
 			StepUp: true, ControlPlane: true,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in SettingsInput) ([]operation.TypedStep[settingsPayload], error) {

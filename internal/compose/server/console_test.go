@@ -13,6 +13,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
+	"github.com/skenzeriq/activediq/internal/platform/rbac/rbactest"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
@@ -135,7 +136,7 @@ func TestConsoleAuthzOverRealRBAC(t *testing.T) {
 		"tenant root, no permission":  {rbac.Assignment{Permissions: []authz.Permission{"inventory.read"}, Roots: root(rbac.TenantStore, tn.String(), tn.String())}, false},
 	}
 	for name, c := range cases {
-		az, err := rbac.New(memSrc{[]rbac.Assignment{c.a}})
+		az, err := rbac.New(memSrc{[]rbac.Assignment{c.a}}, rbac.WithAccountStatus(rbactest.ActiveAccounts{}))
 		if err != nil {
 			t.Fatal(err)
 		}
