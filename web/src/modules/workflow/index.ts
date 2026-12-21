@@ -25,7 +25,7 @@ export const workflowModule: WebModule = {
       id: "workflow.requests",
       label: t("title"),
       route: REQUESTS_PATH,
-      section: "govern",
+      section: "requests",
       icon: "inbox",
       order: 5,
       useCount: useNeedsYouCount,

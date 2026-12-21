@@ -150,8 +150,8 @@ function Section({ label, icon, entries, current, compact, path, onNavigate }: S
 }
 
 /**
- * The console's left menu: "Work" (with the Directory section), "Govern", any entry that names no
- * section, and Settings at the bottom. Only the entries the session may use are passed in.
+ * The console's left menu, in the order of the design: Home, Directory, Clean up, Reports, Requests,
+ * Audit, Automation, any entry that names no section, and Settings at the bottom. Only the entries the session may use are passed in.
  */
 export function SideNav({
   entries,
@@ -185,12 +185,13 @@ export function SideNav({
     );
   };
   const work = inSection(entries, "work");
-  const govern = inSection(entries, "govern");
-  const cleanup = section("cleanup", t("sectionCleanup"), "broom");
-  const audit = section("audit", t("sectionAudit"), "audit");
-  const automation = section("automation", t("sectionAutomation"), "bolt");
   const other = inSection(entries, undefined);
   const directory = section("directory", t("sectionDirectory"), "users");
+  const cleanup = section("cleanup", t("sectionCleanup"), "broom");
+  const reports = section("reports", t("sectionReports"), "report");
+  const requests = inSection(entries, "requests");
+  const audit = section("audit", t("sectionAudit"), "audit");
+  const automation = section("automation", t("sectionAutomation"), "bolt");
   const settingsList = settingsEntries(entries);
   const first = settingsList[0];
   // Settings is one link; its pages are listed in the Settings sub-menu beside the page.
@@ -212,31 +213,18 @@ export function SideNav({
     );
   return (
     <nav className="diq-shell__nav" aria-label="Main">
-      {(work.length > 0 || directory) && (
-        <div className="diq-nav__group">
-          <p className="diq-nav__heading">{t("groupWork")}</p>
-          <ul>
-            {work.map(link)}
-            {directory}
-          </ul>
-        </div>
-      )}
-      {(govern.length > 0 || cleanup || audit || automation) && (
-        <div className="diq-nav__group">
-          <p className="diq-nav__heading">{t("groupGovern")}</p>
-          <ul>
-            {cleanup}
-            {govern.map(link)}
-            {audit}
-            {automation}
-          </ul>
-        </div>
-      )}
-      {other.length > 0 && (
-        <div className="diq-nav__group">
-          <ul>{other.map(link)}</ul>
-        </div>
-      )}
+      <div className="diq-nav__group">
+        <ul>
+          {work.map(link)}
+          {directory}
+          {cleanup}
+          {reports}
+          {requests.map(link)}
+          {audit}
+          {automation}
+          {other.map(link)}
+        </ul>
+      </div>
       {settings && (
         <div className="diq-nav__group diq-nav__group--end">
           <ul>{settings}</ul>

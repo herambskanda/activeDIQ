@@ -37,7 +37,7 @@ export interface PaletteEntry {
  * expandable section ("Directory" under Work; "Clean up", "Audit" and "Automation" under Govern) or "Settings". An entry without one is listed after "Govern".
  */
 export type NavSection =
-  "work" | "directory" | "govern" | "cleanup" | "audit" | "automation" | "settings";
+  "work" | "directory" | "cleanup" | "reports" | "requests" | "audit" | "automation" | "settings";
 
 /** The groups of the Settings sub-menu, in the order they are shown. */
 export const SETTINGS_GROUPS = ["identity", "governance", "system"] as const;

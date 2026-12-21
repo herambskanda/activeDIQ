@@ -138,7 +138,7 @@ describe("expandable sections", () => {
     route,
     section,
   });
-  it("lists Clean up, Audit and Automation under Govern, each as its own section", async () => {
+  it("lists Clean up, Audit and Automation, each as its own section", async () => {
     const mod = {
       id: "t",
       register: (r: { route: (x: unknown) => void; nav: (x: NavEntry) => void }) => {
@@ -160,6 +160,19 @@ describe("expandable sections", () => {
     expect(button("Clean up")?.getAttribute("aria-expanded")).toBe("true");
     expect(button("Audit")).toBeDefined();
     expect(button("Automation")).toBeDefined();
+  });
+});
+
+describe("help menu", () => {
+  it("opens the keyboard shortcuts from the Help menu", async () => {
+    await mount("/");
+    await click(container.querySelector<HTMLButtonElement>(".diq-shell__helpbtn"));
+    await click(
+      [...container.querySelectorAll('[role="menuitem"]')].find((b) =>
+        b.textContent?.startsWith("Keyboard shortcuts"),
+      ) ?? null,
+    );
+    expect(container.ownerDocument.querySelector('[role="dialog"]')?.textContent).toContain("Ctrl");
   });
 });
 

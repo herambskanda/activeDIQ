@@ -15,7 +15,7 @@ export const auditModule: WebModule = {
       label: t("nav"),
       route: ACTIVITY_PATH,
       requires: PERM_READ,
-      section: "govern",
+      section: "audit",
       icon: "report",
       order: 40,
     });

@@ -12,6 +12,7 @@ import {
   Link,
   PageHeader,
   PopoverMenu,
+  SideSheet,
   Skeleton,
   StatePanel,
   type PaletteGroup,
@@ -180,6 +181,7 @@ export function Shell({
   const narrow = useNarrow();
   const [compact, setCompact] = useState(initialCompact);
   const [drawer, setDrawer] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const drawerOpen = narrow && drawer;
   const railRef = useRef<HTMLDivElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -606,6 +608,24 @@ export function Shell({
             />
             <div className="diq-shell__account">
               <PopoverMenu
+                label={t("helpMenu")}
+                trigger={(p) => (
+                  <button {...p} type="button" className="diq-shell__helpbtn">
+                    <span className="diq-shell__avatar diq-shell__avatar--plain" aria-hidden="true">
+                      <Icon name="info" />
+                    </span>
+                    <span className="diq-shell__name">{t("help")}</span>
+                  </button>
+                )}
+                items={[
+                  {
+                    id: "shortcuts",
+                    label: t("shortcuts"),
+                    onSelect: () => setShortcutsOpen(true),
+                  },
+                ]}
+              />
+              <PopoverMenu
                 label={t("accountMenu", { name })}
                 trigger={(p) => (
                   <button {...p} type="button" className="diq-shell__profile">
@@ -651,6 +671,29 @@ export function Shell({
             )}
           </main>
         </div>
+
+        <SideSheet
+          open={shortcutsOpen}
+          onClose={() => setShortcutsOpen(false)}
+          title={t("shortcuts")}
+          description={t("shortcutsAbout")}
+          closeLabel={t("close")}
+        >
+          <dl className="diq-shell__keys">
+            <dt>{t("shortcutSearch")}</dt>
+            <dd>
+              <Kbd>Ctrl</Kbd> <Kbd>K</Kbd>
+            </dd>
+            <dt>{t("shortcutSearchAlt")}</dt>
+            <dd>
+              <Kbd>/</Kbd>
+            </dd>
+            <dt>{t("shortcutClose")}</dt>
+            <dd>
+              <Kbd>Esc</Kbd>
+            </dd>
+          </dl>
+        </SideSheet>
 
         <CommandPalette
           open={paletteOpen}

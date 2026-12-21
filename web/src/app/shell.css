@@ -262,7 +262,8 @@
   bottom: calc(100% + var(--diq-space-1));
   min-width: calc(var(--diq-nav-w) - var(--diq-space-5));
 }
-.diq-shell__profile {
+.diq-shell__profile,
+.diq-shell__helpbtn {
   display: flex;
   align-items: center;
   gap: var(--diq-space-2);
@@ -276,7 +277,8 @@
   text-align: left;
   cursor: pointer;
 }
-.diq-shell__profile:hover {
+.diq-shell__profile:hover,
+.diq-shell__helpbtn:hover {
   background: var(--diq-surface-2);
 }
 .diq-shell__avatar {
@@ -292,6 +294,26 @@
   color: var(--diq-signal-text);
   font-size: var(--diq-text-cap);
   font-weight: var(--diq-weight-semibold);
+}
+.diq-shell__avatar--plain {
+  background: none;
+  border-color: transparent;
+  color: var(--diq-text-2);
+}
+.diq-shell__keys {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--diq-space-3) var(--diq-space-4);
+  margin: 0;
+  padding: var(--diq-space-4);
+}
+.diq-shell__keys dt {
+  color: var(--diq-text);
+}
+.diq-shell__keys dd {
+  margin: 0;
+  display: flex;
+  gap: var(--diq-space-1);
 }
 .diq-shell__name {
   flex: 1;
@@ -365,7 +387,8 @@
 .diq-shell--compact .diq-shell__account {
   padding-inline: var(--diq-space-2);
 }
-.diq-shell--compact .diq-shell__profile {
+.diq-shell--compact .diq-shell__profile,
+.diq-shell--compact .diq-shell__helpbtn {
   justify-content: center;
   padding-inline: 0;
 }

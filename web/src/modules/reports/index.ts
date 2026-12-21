@@ -23,7 +23,7 @@ export const reportsModule: WebModule = {
       label: t("navReports"),
       route: REPORTS_PATH,
       requires: "reports.run",
-      section: "govern",
+      section: "reports",
       icon: "report",
       order: 10,
     });
@@ -32,7 +32,7 @@ export const reportsModule: WebModule = {
       label: t("schedulesTitle"),
       route: "/reports/schedules",
       requires: "reports.run",
-      section: "govern",
+      section: "reports",
       icon: "clock",
       order: 20,
     });
