@@ -1,4 +1,4 @@
--- 0144_connection_managed_roots: M2b-F11 S2 (T-1749). Owner: internal/directory/connection.
+-- 0146_connection_managed_roots: M2b-F11 S2 (T-1749). Owner: internal/directory/connection.
 --
 -- connection_managed_roots: the subtrees (by objectGUID, never by DN) an administrator allows activeDIQ to
 -- write in on a connection. A root widens what the product may write, so it is set only through
