@@ -7,17 +7,19 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/store"
+	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
 
 const verificationColumns = `id, connection_id, credential_id, kind, requested_by, started_at, completed_at,
-	observed_identity, check_list_version, outcomes, verdict, findings_digest`
+	observed_identity, check_list_version, outcomes, verdict, findings_digest, enabled_families`
 
 func scanVerification(r scanner) (Verification, error) {
 	var v Verification
 	var id, conn, cred, kind, ident, verdict string
 	var outcomes []byte
+	var asked []int16
 	if err := r.Scan(&id, &conn, &cred, &kind, &v.RequestedBy, &v.StartedAt, &v.CompletedAt,
-		&ident, &v.CheckListVersion, &outcomes, &verdict, &v.FindingsDigest); err != nil {
+		&ident, &v.CheckListVersion, &outcomes, &verdict, &v.FindingsDigest, &asked); err != nil {
 		return Verification{}, err
 	}
 	raw := map[string]string{}
@@ -27,6 +29,9 @@ func scanVerification(r scanner) (Verification, error) {
 	v.Outcomes = make(map[Check]Outcome, len(raw))
 	for c, o := range raw {
 		v.Outcomes[Check(c)] = Outcome(o)
+	}
+	for _, f := range asked {
+		v.EnabledFamilies = append(v.EnabledFamilies, connectorv1.RightsFamily(f))
 	}
 	v.ID, v.ConnectionID, v.CredentialID = VerificationID(id), ID(conn), CredentialID(cred)
 	v.Kind, v.ObservedIdentity, v.Verdict = VerificationKind(kind), DirectoryIdentity(ident), Verdict(verdict)
@@ -88,15 +93,19 @@ func (Store) RecordVerification(ctx context.Context, tx store.Tx, n NewVerificat
 	for i, f := range n.Findings {
 		fps[i] = f.Fingerprint
 	}
+	asked := make([]int16, len(n.EnabledFamilies))
+	for i, f := range n.EnabledFamilies {
+		asked[i] = int16(f)
+	}
 	salt := newSalt()
 	row := tx.QueryRow(ctx, `INSERT INTO public.connection_verifications
 		(tenant_id, id, connection_id, credential_id, kind, requested_by, started_at, completed_at,
-		 observed_identity, check_list_version, outcomes, verdict, digest_salt, findings_digest)
+		 observed_identity, check_list_version, outcomes, verdict, digest_salt, findings_digest, enabled_families)
 		VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7,
-		 $8, $9, $10::jsonb, $11, $12, $13)
+		 $8, $9, $10::jsonb, $11, $12, $13, $14::smallint[])
 		RETURNING `+verificationColumns,
 		string(n.ID), string(n.ConnectionID), string(n.CredentialID), string(n.Kind), n.RequestedBy, started, stamp,
-		string(n.ObservedIdentity), n.CheckListVersion, string(ob), string(n.Verdict), salt, findingsDigest(salt, fps))
+		string(n.ObservedIdentity), n.CheckListVersion, string(ob), string(n.Verdict), salt, findingsDigest(salt, fps), asked)
 	v, err := scanVerification(row)
 	if err != nil {
 		return Verification{}, fmt.Errorf("connection: record verification: %w", err)
@@ -105,6 +114,9 @@ func (Store) RecordVerification(ctx context.Context, tx store.Tx, n NewVerificat
 		if err := insertFindings(ctx, tx, n.ID, n.Findings); err != nil {
 			return Verification{}, err
 		}
+	}
+	if err := insertJudged(ctx, tx, n, stamp); err != nil {
+		return Verification{}, err
 	}
 	var rows int64
 	if change && !swap {
@@ -126,6 +138,8 @@ func (Store) RecordVerification(ctx context.Context, tx store.Tx, n NewVerificat
 		return Verification{}, fmt.Errorf("connection: record verification: moving the pointer: %w", errOrNoRow(err))
 	}
 	v.Findings = append([]Finding(nil), n.Findings...)
+	v.Evidence = append([]FamilyEvidence(nil), n.Evidence...)
+	v.Roots = append([]RootEvaluation(nil), n.Roots...)
 	return v, nil
 }
 
@@ -136,22 +150,94 @@ func errOrNoRow(err error) error {
 	return ErrNotFound
 }
 
+// insertJudged stores a run's family evidence and root outcomes.
+func insertJudged(ctx context.Context, tx store.Tx, n NewVerification, at time.Time) error {
+	if len(n.Evidence) > 0 {
+		fam, root := make([]int16, len(n.Evidence)), make([]string, len(n.Evidence))
+		for i, e := range n.Evidence {
+			fam[i], root[i] = int16(e.Family), e.Root
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO public.connection_verification_evidence
+			(tenant_id, verification_id, family, root_guid, checked_at)
+			SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, f, r, $4
+			FROM unnest($2::smallint[], $3::text[]) AS t(f, r)`, string(n.ID), fam, root, at); err != nil {
+			return fmt.Errorf("connection: record family evidence: %w", err)
+		}
+	}
+	if len(n.Roots) > 0 {
+		root, out := make([]string, len(n.Roots)), make([]string, len(n.Roots))
+		for i, r := range n.Roots {
+			root[i], out[i] = r.Root, string(r.Outcome)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO public.connection_verification_roots
+			(tenant_id, verification_id, root_guid, outcome)
+			SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, r, o
+			FROM unnest($2::text[], $3::text[]) AS t(r, o)`, string(n.ID), root, out); err != nil {
+			return fmt.Errorf("connection: record root outcomes: %w", err)
+		}
+	}
+	return nil
+}
+
+func loadJudged(ctx context.Context, tx store.Tx, v *Verification) error {
+	rows, err := tx.Query(ctx, `SELECT family, root_guid FROM public.connection_verification_evidence
+		WHERE verification_id = $1::uuid ORDER BY family, root_guid`, string(v.ID))
+	if err != nil {
+		return fmt.Errorf("connection: family evidence: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var f int16
+		var e FamilyEvidence
+		if err := rows.Scan(&f, &e.Root); err != nil {
+			return fmt.Errorf("connection: family evidence: %w", err)
+		}
+		e.Family = connectorv1.RightsFamily(f)
+		v.Evidence = append(v.Evidence, e)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("connection: family evidence: %w", err)
+	}
+	rows.Close()
+	rr, err := tx.Query(ctx, `SELECT root_guid, outcome FROM public.connection_verification_roots
+		WHERE verification_id = $1::uuid ORDER BY root_guid`, string(v.ID))
+	if err != nil {
+		return fmt.Errorf("connection: root outcomes: %w", err)
+	}
+	defer rr.Close()
+	for rr.Next() {
+		var r RootEvaluation
+		var o string
+		if err := rr.Scan(&r.Root, &o); err != nil {
+			return fmt.Errorf("connection: root outcomes: %w", err)
+		}
+		r.Outcome = RootOutcome(o)
+		v.Roots = append(v.Roots, r)
+	}
+	if err := rr.Err(); err != nil {
+		return fmt.Errorf("connection: root outcomes: %w", err)
+	}
+	return nil
+}
+
 // insertFindings stores a run's findings in one statement. Parameterised arrays, never text built
 // from the values.
 func insertFindings(ctx context.Context, tx store.Tx, id VerificationID, fs []Finding) error {
 	n := len(fs)
 	ord, chk, code, kind, sev := make([]int32, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n)
 	obj, sid, qual, fp := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
+	fam := make([]int16, n)
 	for i, f := range fs {
 		ord[i], chk[i], code[i], kind[i], sev[i] = int32(i), string(f.Check), f.Code, string(f.Kind), string(f.Severity)
 		obj[i], sid[i], qual[i], fp[i] = f.ObjectGUID, f.ObjectDomainSID, f.Qualifier, f.Fingerprint
+		fam[i] = int16(f.Family)
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO public.connection_verification_findings
-		(tenant_id, verification_id, ordinal, check_name, code, kind, severity, object_guid, object_domain_sid, qualifier, fingerprint)
-		SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, o, c, cd, k, s, g, d, q, f
-		FROM unnest($2::int[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[])
-		  AS t(o, c, cd, k, s, g, d, q, f)`,
-		string(id), ord, chk, code, kind, sev, obj, sid, qual, fp)
+		(tenant_id, verification_id, ordinal, check_name, code, kind, severity, object_guid, object_domain_sid, qualifier, fingerprint, family)
+		SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, o, c, cd, k, s, g, d, q, f, fam
+		FROM unnest($2::int[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::smallint[])
+		  AS t(o, c, cd, k, s, g, d, q, f, fam)`,
+		string(id), ord, chk, code, kind, sev, obj, sid, qual, fp, fam)
 	if err != nil {
 		return fmt.Errorf("connection: record findings: %w", err)
 	}
@@ -159,7 +245,7 @@ func insertFindings(ctx context.Context, tx store.Tx, id VerificationID, fs []Fi
 }
 
 func loadFindings(ctx context.Context, tx store.Tx, id VerificationID) ([]Finding, error) {
-	rows, err := tx.Query(ctx, `SELECT check_name, code, kind, severity, object_guid, object_domain_sid, qualifier, fingerprint
+	rows, err := tx.Query(ctx, `SELECT check_name, code, kind, severity, object_guid, object_domain_sid, qualifier, fingerprint, family
 		FROM public.connection_verification_findings WHERE verification_id = $1::uuid ORDER BY ordinal LIMIT $2`, string(id), maxFindings)
 	if err != nil {
 		return nil, fmt.Errorf("connection: findings: %w", err)
@@ -169,10 +255,12 @@ func loadFindings(ctx context.Context, tx store.Tx, id VerificationID) ([]Findin
 	for rows.Next() {
 		var f Finding
 		var chk, kind, sev string
-		if err := rows.Scan(&chk, &f.Code, &kind, &sev, &f.ObjectGUID, &f.ObjectDomainSID, &f.Qualifier, &f.Fingerprint); err != nil {
+		var fam int16
+		if err := rows.Scan(&chk, &f.Code, &kind, &sev, &f.ObjectGUID, &f.ObjectDomainSID, &f.Qualifier, &f.Fingerprint, &fam); err != nil {
 			return nil, fmt.Errorf("connection: findings: %w", err)
 		}
 		f.Check, f.Kind, f.Severity = Check(chk), FindingKind(kind), Severity(sev)
+		f.Family = connectorv1.RightsFamily(fam)
 		out = append(out, f)
 	}
 	if err := rows.Err(); err != nil {
@@ -208,6 +296,9 @@ func getVerification(ctx context.Context, tx store.Tx, conn ID, id VerificationI
 	}
 	if withFindings {
 		if v.Findings, err = loadFindings(ctx, tx, v.ID); err != nil {
+			return Verification{}, err
+		}
+		if err := loadJudged(ctx, tx, &v); err != nil {
 			return Verification{}, err
 		}
 	}

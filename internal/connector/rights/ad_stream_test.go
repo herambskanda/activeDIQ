@@ -64,7 +64,7 @@ func TestStreamShape(t *testing.T) {
 		}
 	}
 	c := msgs[len(msgs)-1].GetCompleted()
-	if completed != 1 || findings != 1 || int(c.FindingCount) != findings || int(c.Tier0MemberCount) != members || members != 2 {
+	if completed != 1 || findings != 2 || int(c.FindingCount) != findings || int(c.Tier0MemberCount) != members || members != 2 {
 		t.Fatalf("counts: completed=%d findings=%d members=%d %v", completed, findings, members, c)
 	}
 	if c.Verdict != v1.VerificationVerdict_VERIFICATION_VERDICT_REFUSED || c.WriteGateOpenable || len(c.Checks) != 4 || c.Checks[0].Check != v1.VerificationCheck_VERIFICATION_CHECK_V5_IDENTITY ||
@@ -440,5 +440,20 @@ func TestMalformedPinnedC13IsInvalidArgument(t *testing.T) {
 				t.Fatalf("err=%v sent=%d reads=%d", err, len(msgs), len(w.f.reads))
 			}
 		})
+	}
+}
+
+// The evidence and the root outcomes travel on `completed` (contract §8.4).
+func TestStreamCarriesRootEvaluations(t *testing.T) {
+	w := familyWorld(t)
+	g := w.root("Managed")
+	req := &v1.VerifyConnectionRequest{VerificationId: pbGuid(guidN(99)), ManagedRoots: []*v1.Guid{pbGuid(g)}, EnabledFamilies: []v1.RightsFamily{famR3}}
+	msgs, err := w.stream(t, nil, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := msgs[len(msgs)-1].GetCompleted()
+	if len(done.GetFamilyEvidence()) != 1 || len(done.GetRootEvaluations()) != 1 {
+		t.Fatalf("%v %v", done.GetFamilyEvidence(), done.GetRootEvaluations())
 	}
 }

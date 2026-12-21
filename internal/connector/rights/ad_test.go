@@ -305,6 +305,9 @@ func newWorld(t *testing.T) *world {
 	// The bound root NC head (guidN(7), the testDirectory() forest root): V8's first-run default.
 	root := guidN(7)
 	f.byGUID[root.String()] = ad.NewEntry("DC=lab,DC=test", map[string][][]byte{"objectGUID": {root.Bytes()}, "nTSecurityDescriptor": {headSD()}})
+	// The identity's ancestors, which V7e walks (fixed GUIDs, so the counter above stays put).
+	f.byDN["cn=users,dc=lab,dc=test"] = ad.NewEntry("CN=Users,DC=lab,DC=test", map[string][][]byte{"objectGUID": {guidN(8).Bytes()}})
+	f.byDN["dc=lab,dc=test"] = f.byGUID[root.String()]
 	w.set = tier0.NewADSet()
 	w.set.Add(w.daG, tier0.C1)
 	w.set.Add(w.t0G, tier0.C3)
@@ -398,7 +401,7 @@ func count(r *ADResult, code string) int {
 func TestPass(t *testing.T) {
 	w := newWorld(t)
 	r := w.run(t, ADInput{})
-	if r.Verdict != v1.VerificationVerdict_VERIFICATION_VERDICT_PASS || !r.WriteGateOpenable || len(r.Findings) != 0 {
+	if r.Verdict != v1.VerificationVerdict_VERIFICATION_VERDICT_PASS || !r.WriteGateOpenable || len(r.Findings) != 1 || r.Findings[0].Code != CodeReportsNotChecked {
 		t.Fatalf("%v %v", r.Verdict, codes(r))
 	}
 	if len(r.Checks) != 3 || len(r.Tier0Set) != 2 {
@@ -477,11 +480,11 @@ func TestDesignatedAndCorrelatedGroups(t *testing.T) {
 	w.put(w.id, "memberOf", "CN=Ops,CN=Users,DC=lab,DC=test")
 	w.tokens = append(w.tokens, domS+"-1300")
 	r := w.run(t, ADInput{Correlated: []adguid.GUID{g}})
-	if len(r.Findings) != 1 || r.Findings[0].ObjectTier0Basis[0] != tier0.C16 {
+	if m := onlyKind(r, v1.FindingKind_FINDING_KIND_TIER0_GROUP_MEMBERSHIP); len(m) != 1 || m[0].ObjectTier0Basis[0] != tier0.C16 {
 		t.Fatalf("%v", codes(r))
 	}
 	r = w.run(t, ADInput{Designated: []adguid.GUID{g}})
-	if len(r.Findings) != 1 || r.Findings[0].ObjectTier0Basis[0] != tier0.Designated {
+	if m := onlyKind(r, v1.FindingKind_FINDING_KIND_TIER0_GROUP_MEMBERSHIP); len(m) != 1 || m[0].ObjectTier0Basis[0] != tier0.Designated {
 		t.Fatalf("%v", codes(r))
 	}
 }
@@ -657,7 +660,7 @@ func TestV9ExcessAndMissing(t *testing.T) {
 	spn := w.f.attrs["serviceprincipalname"].ID
 	ouE, ouG := w.f.obj("OU=Managed,DC=lab,DC=test", "", nil, nil)
 	w.putRaw(ouE, "nTSecurityDescriptor", [][]byte{sdBytes(daSID,
-		tace{mask: dsFullControl, flags: 0x02 | aceFlagInheritOnly, trustee: dusSID},  // GenericAll inherited to children
+		tace{mask: dsFullControl, flags: 0x02, trustee: dusSID},                       // GenericAll here and below: delete-child needs the OU itself
 		tace{mask: dsWriteProp, objType: &spn, flags: 0x02, trustee: idSIDt},          // never-delegate WP
 		tace{mask: dsWriteProp, objType: &w.attrMem, flags: 0x02, trustee: idSIDt},    // benign WP, no finding
 		tace{mask: dsCreateChild, objType: &classUserG, flags: 0x02, trustee: idSIDt}, // R3 expectation met

@@ -130,6 +130,8 @@ type runFeed struct {
 	blocking [][]byte
 	set      map[string][]write.Basis
 	vid      []byte
+	// notOverridable: a V7e finding was sent.
+	notOverridable bool
 }
 
 func newRunFeed(req *v1.VerifyConnectionRequest) *runFeed {
@@ -152,6 +154,7 @@ func (f *runFeed) observe(r *v1.VerifyConnectionResponse) (write.Run, bool) {
 	switch e := r.GetEvent().(type) {
 	case *v1.VerifyConnectionResponse_Findings:
 		for _, fi := range e.Findings.GetFindings() {
+			f.notOverridable = f.notOverridable || fi.GetCode() == CodeIdentityInRoot
 			if fi.GetCheck() == v1.VerificationCheck_VERIFICATION_CHECK_V7_OVER_PRIVILEGE &&
 				fi.GetSeverity() == v1.FindingSeverity_FINDING_SEVERITY_BLOCK {
 				f.blocking = append(f.blocking, fi.GetFingerprint())
@@ -170,7 +173,7 @@ func (f *runFeed) observe(r *v1.VerifyConnectionResponse) (write.Run, bool) {
 			checks[cr.GetCheck()] = cr.GetOutcome()
 		}
 		return write.Run{VerificationID: f.vid, CompletedAt: c.GetCompletedAt().AsTime(), Verdict: c.GetVerdict(),
-			Checks: checks, Blocking: f.blocking, Set: f.set, Inputs: f.inputs}, true
+			Checks: checks, Blocking: f.blocking, Set: f.set, Inputs: f.inputs, NotOverridable: f.notOverridable}, true
 	}
 	return write.Run{}, false
 }

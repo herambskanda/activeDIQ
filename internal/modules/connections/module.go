@@ -11,6 +11,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/module"
+	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 )
 
@@ -58,7 +59,7 @@ func (m *Module) Register(r *module.Registrar) error {
 	}
 	if ok {
 		h.Registry, h.Lifecycle, h.Inventory = m.dir.Connection, m.dir.Lifecycle, m.dir.Inventory
-		h.Runner, h.StepUp = m.deps.Runner, sessionStepUp{m.deps.StepUp}
+		h.Runner, h.StepUp, h.Roots = m.deps.Runner, sessionStepUp{m.deps.StepUp}, m.dir.Roots
 		if err := r.API(api.Bind(h)); err != nil {
 			return err
 		}
@@ -104,6 +105,15 @@ func (m *Module) Register(r *module.Registrar) error {
 	}
 	if err := r.Action(cr); err != nil {
 		return err
+	}
+	for _, build := range []func() (operation.Action, error){UpdateManagedRootsAction, RestoreManagedRootsAction} {
+		mr, err := build()
+		if err != nil {
+			return err
+		}
+		if err := r.Action(mr); err != nil {
+			return err
+		}
 	}
 	ct, err := ConnectorTokenAction()
 	if err != nil {

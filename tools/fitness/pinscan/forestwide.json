@@ -72,5 +72,13 @@
     ],
     "test": "TestBackingGuardRootOtherNcUnderRRoot",
     "reviewer": "security-architect 2026-12-14"
+  },
+  {
+    "site": "internal/directory/client/rootprobe.go (*directory/client.RootProbe).ProbeRoot Reads.Object",
+    "rule": "R-DISPLAY",
+    "carrier": "one read by objectGUID at managed-root set time, before any pin exists for the root; it only classifies (exists, Tier-0, container) and no write DC is chosen; an error refuses the root; the write path still pins and re-checks; residual: a lagging DC can answer stale, so a root that just moved or just became Tier-0 may be accepted for one replication window and is caught at write time",
+    "phases_allowed": [],
+    "test": "TestRootProbe",
+    "reviewer": "security-architect 2026-12-20"
   }
 ]

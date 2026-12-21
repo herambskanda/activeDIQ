@@ -24,11 +24,23 @@ func overPrivilegeFingerprints(kind Kind, v Verification) []string {
 	return out
 }
 
+// codeIdentityInRoot is the connector's V7e finding: its own account lies inside a managed root.
+const codeIdentityInRoot = "v7e.identity_in_root"
+
+// hasNotOverridable reports a finding no override covers. Every gate asks it before it reads the
+// verdict or an outcome, so a run claiming pass or warn with such a finding is refused too.
+func hasNotOverridable(v Verification) bool {
+	return slices.ContainsFunc(v.Findings, func(f Finding) bool { return f.Check == "V7" && f.Code == codeIdentityInRoot })
+}
+
 // onlyOverPrivilege reports whether over-privilege is the one thing wrong with a refused run
 // (DM-10.I9 (b)): its check failed, no other check failed, and no check could not be answered.
 // An override never covers a read-sufficiency failure, an unanswered question or a failed bind
 // (TM-D1, spec FR-13).
 func onlyOverPrivilege(kind Kind, v Verification) (bool, string) {
+	if hasNotOverridable(v) {
+		return false, ReasonNotOverridable
+	}
 	switch v.Verdict {
 	case VerdictRefused:
 	case VerdictCouldNotVerify:
@@ -62,6 +74,9 @@ func onlyOverPrivilege(kind Kind, v Verification) (bool, string) {
 // The same answer opens the write gate on an active connection (DM-10.I11), which reads it with the
 // connection's newest run.
 func Qualifies(kind Kind, v Verification, ov *Tier0Override) (bool, string) {
+	if hasNotOverridable(v) {
+		return false, ReasonNotOverridable
+	}
 	switch v.Verdict {
 	case VerdictPass:
 		// Defence in depth for rows already stored: a pass counts only when its over-privilege
@@ -95,13 +110,13 @@ func Qualifies(kind Kind, v Verification, ov *Tier0Override) (bool, string) {
 
 // WriteGateOpen is DM-10.I11: the gate for directory writes on an active connection is open only
 // when the newest run's over-privilege outcome is pass or warn, or fail with every over-privilege
-// fingerprint acknowledged by the override in force. A warn needs no acknowledgement: it is the
+// fingerprint acknowledged by the override in force. A not-overridable finding keeps it closed. A warn needs no acknowledgement: it is the
 // customer's ACL, not the identity's excess, and the connector's own gate opens on it too. could_not_verify and not_run close it: an unanswered rights
 // question fails closed, with no grace period. It reads the over-privilege check alone: a
 // read-sufficiency failure stops activation but does not close the write gate. An empty run (nil
 // verification) is closed.
 func WriteGateOpen(kind Kind, v *Verification, ov *Tier0Override) bool {
-	if v == nil {
+	if v == nil || hasNotOverridable(*v) {
 		return false
 	}
 	switch v.Outcomes[overPrivilegeCheck(kind)] {

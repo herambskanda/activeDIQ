@@ -35,6 +35,21 @@ var domainControllersTable = tablekind.Declare(tablekind.Table{
 	Kind:   tablekind.Directory,
 })
 
+// managedRootsTable declares public.connection_managed_roots (M2b-F11): the subtrees, by objectGUID, a
+// connection may be written in. Configuration of a DM-10 connection.
+var managedRootsTable = tablekind.Declare(tablekind.Table{
+	Name:   "public.connection_managed_roots",
+	Entity: "DM-10",
+	Kind:   tablekind.Tenant,
+})
+
+// managedRootStateTable declares public.connection_managed_root_state: when that set last changed.
+var managedRootStateTable = tablekind.Declare(tablekind.Table{
+	Name:   "public.connection_managed_root_state",
+	Entity: "DM-10",
+	Kind:   tablekind.Tenant,
+})
+
 // Kind is what a connection connects to.
 type Kind string
 

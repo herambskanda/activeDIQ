@@ -10,6 +10,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/compose/config"
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
+	"github.com/skenzeriq/activediq/internal/directory/writechange"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/keys"
@@ -28,11 +29,14 @@ const firstRunTenantName = "activeDIQ"
 var ErrNoVerifySource = errors.New("server: no connector source for the VerifyConnection transport: refusing to start")
 
 // registryScope is the client.VerifyScopeSource over the server's own registry (contract §8.4: "the
-// server's registry is the only source"). The registry records no enabled write families yet, so a
-// run is told only the two read families; a write right the identity holds is then reported
-// excessive, never silently allowed. The managed domain is the connection's directory identity
-// (V5, the forest root NC head), known once a run has recorded it; before that a run is told no
-// domain and V8 has nothing to compare (follow-up: the connector defaults to its bound root).
+// server's registry is the only source"). An AD forest is told the two read families and every write
+// family a write of this build needs (writechange.WriteFamilies; R9 restore is just-in-time and left
+// out). The families decide which rights are expected, so which can be found missing. They do not
+// decide what is excess: a right beyond the threat model §6.3 mask is reported whatever is asked, and
+// a right within it is not. The managed roots travel on the VerifyRequest. The managed domain is the
+// connection's directory identity (V5, the forest root NC head), known once a run has recorded it;
+// before that a run is told no domain and V8 has nothing to compare (follow-up: the connector defaults
+// to its bound root).
 type registryScope struct{}
 
 func (registryScope) VerifyScope(_ context.Context, c connection.Connection) (client.VerifyScope, error) {
@@ -43,6 +47,7 @@ func (registryScope) VerifyScope(_ context.Context, c connection.Connection) (cl
 			connectorv1.RightsFamily_RIGHTS_FAMILY_AD_R1_INVENTORY,
 			connectorv1.RightsFamily_RIGHTS_FAMILY_AD_R2_CHANGE_TRACKING,
 		}
+		sc.EnabledFamilies = append(sc.EnabledFamilies, writechange.WriteFamilies()...)
 		if c.DirectoryIdentity != "" {
 			sc.ManagedDomains = []string{string(c.DirectoryIdentity)}
 		}

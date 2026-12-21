@@ -388,6 +388,26 @@
   "platformJobs": [],
   "probeValues": [
     {
+      "column": "public.connection_managed_roots.root_guid",
+      "value": "6f9b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d",
+      "reason": "CHECK: root_guid is a canonical lower-case, non-nil objectGUID; a seed value for the isolation probes, not an exemption."
+    },
+    {
+      "column": "public.connection_verification_evidence.root_guid",
+      "value": "6f9b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d",
+      "reason": "CHECK: root_guid is a canonical lower-case, non-nil objectGUID; a seed value for the isolation probes, not an exemption."
+    },
+    {
+      "column": "public.connection_verification_roots.root_guid",
+      "value": "6f9b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d",
+      "reason": "CHECK: root_guid is a canonical lower-case, non-nil objectGUID; a seed value for the isolation probes, not an exemption."
+    },
+    {
+      "column": "public.connection_verification_roots.outcome",
+      "value": "evaluated",
+      "reason": "CHECK: outcome is one of evaluated, tier0_skipped, unreadable, not_found; a seed value for the isolation probes, not an exemption."
+    },
+    {
       "column": "public.workflow_requests.previous_request_id",
       "null": true,
       "reason": "CHECK: workflow_requests_previous_not_self forbids a Request pointing at itself, and the foreign key is self-referencing, so the filler would point the probe row at its own id; a first submission has no previous Request (migration 0143)."

@@ -5,7 +5,8 @@ import (
 	"encoding/hex"
 )
 
-func randomUUID() (string, error) {
+// NewID returns a random version 4 UUID: the ID of a new operation.
+func NewID() (string, error) {
 	var b [16]byte
 	if _, err := crand.Read(b[:]); err != nil {
 		return "", err

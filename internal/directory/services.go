@@ -22,6 +22,9 @@ type Services struct {
 	// Credentials binds a new connection to its credential row; the composition root implements it over
 	// the sealed store, which modules cannot import. Nil refuses a create.
 	Credentials connection.CredentialRefs
+	// Roots reads a candidate managed root live (connections module). Nil until the composition root
+	// wires a connector transport; every root is then refused.
+	Roots connection.RootProbe
 	// Inventory is the read API over the collected store (sync watermarks, freshness). Nil until wired.
 	Inventory *inventory.Reader
 	// AccountReader and AccountWriter are the connector's account read and write halves (ad module).

@@ -10,6 +10,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
@@ -64,6 +65,8 @@ func TestTunnelSource(t *testing.T) {
 		{"no tenant", context.Background(), tsConns{c: ok}, tsBindings{bs: []connection.Binding{active}}, tsConn, ErrReadTenant},
 		{"bad id", authority.WithTenant(context.Background(), tsTenant), tsConns{c: ok}, tsBindings{bs: []connection.Binding{active}}, "x", ErrReadConnection},
 		{"other tenant / unknown", authority.WithTenant(context.Background(), tsTenant), tsConns{err: connection.ErrNotFound}, tsBindings{bs: []connection.Binding{active}}, tsConn, ErrReadConnection},
+		// M2b-F11 B6: a caller inside a tenant transaction cannot resolve a connector.
+		{"nested tenant transaction", authority.WithTenant(context.Background(), tsTenant), tsConns{err: store.ErrNestedTenant}, tsBindings{bs: []connection.Binding{active}}, tsConn, ErrReadConnection},
 		{"retired", authority.WithTenant(context.Background(), tsTenant), tsConns{c: connection.Connection{ID: tsConn, RetiredAt: &retired}}, tsBindings{bs: []connection.Binding{active}}, tsConn, ErrReadConnection},
 		{"embedded only", authority.WithTenant(context.Background(), tsTenant), tsConns{c: ok}, tsBindings{bs: []connection.Binding{{ConnectionID: tsConn, Target: connection.TargetEmbedded, State: "active"}}}, tsConn, ErrNoEndpoint},
 		{"disabled component", authority.WithTenant(context.Background(), tsTenant), tsConns{c: ok}, tsBindings{bs: []connection.Binding{{ConnectionID: tsConn, Target: connection.TargetComponent, ComponentID: tsComp, State: "disabled"}}}, tsConn, ErrNoEndpoint},

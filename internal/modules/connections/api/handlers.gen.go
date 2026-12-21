@@ -273,6 +273,55 @@ func (o GetConnection200) ResponseBody() any                { return o.Body }
 func (GetConnection200) ResponseHeaders() map[string]string { return nil }
 func (GetConnection200) isGetConnectionOutput()             {}
 
+// GetConnectionManagedRootsInput is the decoded input of getConnectionManagedRoots: path, query and header parameters, then the body.
+type GetConnectionManagedRootsInput struct {
+	ConnectionID apitypes.UUID // path "connectionId"
+}
+
+func (in *GetConnectionManagedRootsInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+	{
+		vs := []string{r.PathValue("connectionId")}
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InPath, jsontext.Pointer("connectionId"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			if x, err := apitypes.ParseUUID(s); err != nil {
+				errs.Add(apitypes.InPath, jsontext.Pointer("connectionId"), apitypes.CodeType, "expected a valid value")
+			} else {
+				in.ConnectionID = apitypes.UUID(x)
+			}
+		default:
+			errs.Add(apitypes.InPath, jsontext.Pointer("connectionId"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+}
+
+func (in *GetConnectionManagedRootsInput) BodyTarget() any { return nil }
+
+func (in *GetConnectionManagedRootsInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+}
+
+func (in *GetConnectionManagedRootsInput) DestroySecrets() {}
+
+// GetConnectionManagedRootsOutput is one of the responses getConnectionManagedRoots declares. Errors are returned as the error value.
+type GetConnectionManagedRootsOutput interface {
+	apihost.Response
+	isGetConnectionManagedRootsOutput()
+}
+
+// GetConnectionManagedRoots200 is the 200 response.
+type GetConnectionManagedRoots200 struct {
+	Body ConnectionManagedRoots
+}
+
+func (GetConnectionManagedRoots200) StatusCode() int                    { return 200 }
+func (o GetConnectionManagedRoots200) ResponseBody() any                { return o.Body }
+func (GetConnectionManagedRoots200) ResponseHeaders() map[string]string { return nil }
+func (GetConnectionManagedRoots200) isGetConnectionManagedRootsOutput() {}
+
 // GetConnectionSummaryInput is the decoded input of getConnectionSummary: path, query and header parameters, then the body.
 type GetConnectionSummaryInput struct {
 }
@@ -473,6 +522,200 @@ func (o ListConnections200) ResponseBody() any                { return o.Body }
 func (ListConnections200) ResponseHeaders() map[string]string { return nil }
 func (ListConnections200) isListConnectionsOutput()           {}
 
+// PreviewSetConnectionManagedRootsInput is the decoded input of previewSetConnectionManagedRoots: path, query and header parameters, then the body.
+type PreviewSetConnectionManagedRootsInput struct {
+	ConnectionID apitypes.UUID // path "connectionId"
+	Body         ConnectionManagedRootsSet
+}
+
+func (in *PreviewSetConnectionManagedRootsInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+	{
+		vs := []string{r.PathValue("connectionId")}
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InPath, jsontext.Pointer("connectionId"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			if x, err := apitypes.ParseUUID(s); err != nil {
+				errs.Add(apitypes.InPath, jsontext.Pointer("connectionId"), apitypes.CodeType, "expected a valid value")
+			} else {
+				in.ConnectionID = apitypes.UUID(x)
+			}
+		default:
+			errs.Add(apitypes.InPath, jsontext.Pointer("connectionId"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+}
+
+func (in *PreviewSetConnectionManagedRootsInput) BodyTarget() any { return &in.Body }
+
+func (in *PreviewSetConnectionManagedRootsInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+	in.Body.Validate(jsontext.Pointer(""), errs)
+}
+
+func (in *PreviewSetConnectionManagedRootsInput) DestroySecrets() {}
+
+// PreviewSetConnectionManagedRootsOutput is one of the responses previewSetConnectionManagedRoots declares. Errors are returned as the error value.
+type PreviewSetConnectionManagedRootsOutput interface {
+	apihost.Response
+	isPreviewSetConnectionManagedRootsOutput()
+}
+
+// PreviewSetConnectionManagedRoots200 is the 200 response.
+type PreviewSetConnectionManagedRoots200 struct {
+	Body apitypes.OperationPreview
+}
+
+func (PreviewSetConnectionManagedRoots200) StatusCode() int                           { return 200 }
+func (o PreviewSetConnectionManagedRoots200) ResponseBody() any                       { return o.Body }
+func (PreviewSetConnectionManagedRoots200) ResponseHeaders() map[string]string        { return nil }
+func (PreviewSetConnectionManagedRoots200) isPreviewSetConnectionManagedRootsOutput() {}
+
+// PreviewUndoManagedRootsOperationInput is the decoded input of previewUndoManagedRootsOperation: path, query and header parameters, then the body.
+type PreviewUndoManagedRootsOperationInput struct {
+	OperationID apitypes.UUID // path "operationId"
+}
+
+func (in *PreviewUndoManagedRootsOperationInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+	{
+		vs := []string{r.PathValue("operationId")}
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InPath, jsontext.Pointer("operationId"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			if x, err := apitypes.ParseUUID(s); err != nil {
+				errs.Add(apitypes.InPath, jsontext.Pointer("operationId"), apitypes.CodeType, "expected a valid value")
+			} else {
+				in.OperationID = apitypes.UUID(x)
+			}
+		default:
+			errs.Add(apitypes.InPath, jsontext.Pointer("operationId"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+}
+
+func (in *PreviewUndoManagedRootsOperationInput) BodyTarget() any { return nil }
+
+func (in *PreviewUndoManagedRootsOperationInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+}
+
+func (in *PreviewUndoManagedRootsOperationInput) DestroySecrets() {}
+
+// PreviewUndoManagedRootsOperationOutput is one of the responses previewUndoManagedRootsOperation declares. Errors are returned as the error value.
+type PreviewUndoManagedRootsOperationOutput interface {
+	apihost.Response
+	isPreviewUndoManagedRootsOperationOutput()
+}
+
+// PreviewUndoManagedRootsOperation200 is the 200 response.
+type PreviewUndoManagedRootsOperation200 struct {
+	Body apitypes.OperationPreview
+}
+
+func (PreviewUndoManagedRootsOperation200) StatusCode() int                           { return 200 }
+func (o PreviewUndoManagedRootsOperation200) ResponseBody() any                       { return o.Body }
+func (PreviewUndoManagedRootsOperation200) ResponseHeaders() map[string]string        { return nil }
+func (PreviewUndoManagedRootsOperation200) isPreviewUndoManagedRootsOperationOutput() {}
+
+// SetConnectionManagedRootsInput is the decoded input of setConnectionManagedRoots: path, query and header parameters, then the body.
+type SetConnectionManagedRootsInput struct {
+	ConnectionID   apitypes.UUID // path "connectionId"
+	IdempotencyKey string        // header "Idempotency-Key"
+	Body           ConnectionManagedRootsSet
+}
+
+func (in *SetConnectionManagedRootsInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+	{
+		vs := []string{r.PathValue("connectionId")}
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InPath, jsontext.Pointer("connectionId"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			if x, err := apitypes.ParseUUID(s); err != nil {
+				errs.Add(apitypes.InPath, jsontext.Pointer("connectionId"), apitypes.CodeType, "expected a valid value")
+			} else {
+				in.ConnectionID = apitypes.UUID(x)
+			}
+		default:
+			errs.Add(apitypes.InPath, jsontext.Pointer("connectionId"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+	{
+		vs := r.Header.Values("Idempotency-Key")
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InHeader, jsontext.Pointer("Idempotency-Key"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			in.IdempotencyKey = string(s)
+		default:
+			errs.Add(apitypes.InHeader, jsontext.Pointer("Idempotency-Key"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+}
+
+func (in *SetConnectionManagedRootsInput) BodyTarget() any { return &in.Body }
+
+func (in *SetConnectionManagedRootsInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+	{
+		apitypes.CheckLen(errs, apitypes.InHeader, jsontext.Pointer("Idempotency-Key"), string(in.IdempotencyKey), 8, 128)
+		if !pattern3.MatchString(string(in.IdempotencyKey)) {
+			errs.Add(apitypes.InHeader, jsontext.Pointer("Idempotency-Key"), apitypes.CodePattern, "value does not match the required pattern")
+		}
+	}
+	in.Body.Validate(jsontext.Pointer(""), errs)
+}
+
+func (in *SetConnectionManagedRootsInput) DestroySecrets() {}
+
+// SetConnectionManagedRootsOutput is one of the responses setConnectionManagedRoots declares. Errors are returned as the error value.
+type SetConnectionManagedRootsOutput interface {
+	apihost.Response
+	isSetConnectionManagedRootsOutput()
+}
+
+// SetConnectionManagedRoots200 is the 200 response.
+type SetConnectionManagedRoots200 struct {
+	Body                 ConnectionManagedRoots
+	ActiveDiqOperationID string // header ActiveDIQ-Operation-Id
+}
+
+func (SetConnectionManagedRoots200) StatusCode() int     { return 200 }
+func (o SetConnectionManagedRoots200) ResponseBody() any { return o.Body }
+func (o SetConnectionManagedRoots200) ResponseHeaders() map[string]string {
+	h := map[string]string{}
+	if o.ActiveDiqOperationID != "" {
+		h["ActiveDIQ-Operation-Id"] = o.ActiveDiqOperationID
+	}
+	return h
+}
+func (SetConnectionManagedRoots200) isSetConnectionManagedRootsOutput() {}
+
+// SetConnectionManagedRoots202 is the 202 response.
+type SetConnectionManagedRoots202 struct {
+	Body                 apitypes.OperationRef
+	ActiveDiqOperationID string // header ActiveDIQ-Operation-Id
+}
+
+func (SetConnectionManagedRoots202) StatusCode() int     { return 202 }
+func (o SetConnectionManagedRoots202) ResponseBody() any { return o.Body }
+func (o SetConnectionManagedRoots202) ResponseHeaders() map[string]string {
+	h := map[string]string{}
+	if o.ActiveDiqOperationID != "" {
+		h["ActiveDIQ-Operation-Id"] = o.ActiveDiqOperationID
+	}
+	return h
+}
+func (SetConnectionManagedRoots202) isSetConnectionManagedRootsOutput() {}
+
 // SetTakeoverAttestationMaxAgeInput is the decoded input of setTakeoverAttestationMaxAge: path, query and header parameters, then the body.
 type SetTakeoverAttestationMaxAgeInput struct {
 	ConnectionID apitypes.UUID // path "connectionId"
@@ -572,6 +815,81 @@ func (o StartTakeoverAttestation200) ResponseBody() any                { return 
 func (StartTakeoverAttestation200) ResponseHeaders() map[string]string { return nil }
 func (StartTakeoverAttestation200) isStartTakeoverAttestationOutput()  {}
 
+// UndoManagedRootsOperationInput is the decoded input of undoManagedRootsOperation: path, query and header parameters, then the body.
+type UndoManagedRootsOperationInput struct {
+	OperationID apitypes.UUID // path "operationId"
+	Body        apitypes.OperationUndoRequest
+}
+
+func (in *UndoManagedRootsOperationInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+	{
+		vs := []string{r.PathValue("operationId")}
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InPath, jsontext.Pointer("operationId"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			if x, err := apitypes.ParseUUID(s); err != nil {
+				errs.Add(apitypes.InPath, jsontext.Pointer("operationId"), apitypes.CodeType, "expected a valid value")
+			} else {
+				in.OperationID = apitypes.UUID(x)
+			}
+		default:
+			errs.Add(apitypes.InPath, jsontext.Pointer("operationId"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+}
+
+func (in *UndoManagedRootsOperationInput) BodyTarget() any { return &in.Body }
+
+func (in *UndoManagedRootsOperationInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+	in.Body.Validate(jsontext.Pointer(""), errs)
+}
+
+func (in *UndoManagedRootsOperationInput) DestroySecrets() {}
+
+// UndoManagedRootsOperationOutput is one of the responses undoManagedRootsOperation declares. Errors are returned as the error value.
+type UndoManagedRootsOperationOutput interface {
+	apihost.Response
+	isUndoManagedRootsOperationOutput()
+}
+
+// UndoManagedRootsOperation200 is the 200 response.
+type UndoManagedRootsOperation200 struct {
+	Body                 apitypes.OperationRef
+	ActiveDiqOperationID string // header ActiveDIQ-Operation-Id
+}
+
+func (UndoManagedRootsOperation200) StatusCode() int     { return 200 }
+func (o UndoManagedRootsOperation200) ResponseBody() any { return o.Body }
+func (o UndoManagedRootsOperation200) ResponseHeaders() map[string]string {
+	h := map[string]string{}
+	if o.ActiveDiqOperationID != "" {
+		h["ActiveDIQ-Operation-Id"] = o.ActiveDiqOperationID
+	}
+	return h
+}
+func (UndoManagedRootsOperation200) isUndoManagedRootsOperationOutput() {}
+
+// UndoManagedRootsOperation202 is the 202 response.
+type UndoManagedRootsOperation202 struct {
+	Body                 apitypes.OperationRef
+	ActiveDiqOperationID string // header ActiveDIQ-Operation-Id
+}
+
+func (UndoManagedRootsOperation202) StatusCode() int     { return 202 }
+func (o UndoManagedRootsOperation202) ResponseBody() any { return o.Body }
+func (o UndoManagedRootsOperation202) ResponseHeaders() map[string]string {
+	h := map[string]string{}
+	if o.ActiveDiqOperationID != "" {
+		h["ActiveDIQ-Operation-Id"] = o.ActiveDiqOperationID
+	}
+	return h
+}
+func (UndoManagedRootsOperation202) isUndoManagedRootsOperationOutput() {}
+
 // VerifyConnectionInput is the decoded input of verifyConnection: path, query and header parameters, then the body.
 type VerifyConnectionInput struct {
 	ConnectionID   apitypes.UUID // path "connectionId"
@@ -647,12 +965,17 @@ type Handlers interface {
 	CompleteTakeoverAttestation(ctx context.Context, in CompleteTakeoverAttestationInput) (CompleteTakeoverAttestationOutput, error)
 	CreateConnection(ctx context.Context, in CreateConnectionInput) (CreateConnectionOutput, error)
 	GetConnection(ctx context.Context, in GetConnectionInput) (GetConnectionOutput, error)
+	GetConnectionManagedRoots(ctx context.Context, in GetConnectionManagedRootsInput) (GetConnectionManagedRootsOutput, error)
 	GetConnectionSummary(ctx context.Context, in GetConnectionSummaryInput) (GetConnectionSummaryOutput, error)
 	IssueConnectorToken(ctx context.Context, in IssueConnectorTokenInput) (IssueConnectorTokenOutput, error)
 	ListConnectionHealth(ctx context.Context, in ListConnectionHealthInput) (ListConnectionHealthOutput, error)
 	ListConnections(ctx context.Context, in ListConnectionsInput) (ListConnectionsOutput, error)
+	PreviewSetConnectionManagedRoots(ctx context.Context, in PreviewSetConnectionManagedRootsInput) (PreviewSetConnectionManagedRootsOutput, error)
+	PreviewUndoManagedRootsOperation(ctx context.Context, in PreviewUndoManagedRootsOperationInput) (PreviewUndoManagedRootsOperationOutput, error)
+	SetConnectionManagedRoots(ctx context.Context, in SetConnectionManagedRootsInput) (SetConnectionManagedRootsOutput, error)
 	SetTakeoverAttestationMaxAge(ctx context.Context, in SetTakeoverAttestationMaxAgeInput) (SetTakeoverAttestationMaxAgeOutput, error)
 	StartTakeoverAttestation(ctx context.Context, in StartTakeoverAttestationInput) (StartTakeoverAttestationOutput, error)
+	UndoManagedRootsOperation(ctx context.Context, in UndoManagedRootsOperationInput) (UndoManagedRootsOperationOutput, error)
 	VerifyConnection(ctx context.Context, in VerifyConnectionInput) (VerifyConnectionOutput, error)
 }
 
@@ -727,6 +1050,22 @@ func Bind(h Handlers) apihost.TagHandlers {
 				return out, nil
 			}),
 		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "getConnectionManagedRoots", Tag: "connections", Method: "GET", Path: "/connections/{connectionId}/managed-roots",
+			Permission: "connections.read", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "read", MaxBody: 0, Body: apihost.BodyNone, MediaType: "", Secret: false,
+		},
+			func() apihost.Input { return new(GetConnectionManagedRootsInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.GetConnectionManagedRoots(ctx, *in.(*GetConnectionManagedRootsInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("GetConnectionManagedRoots returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
 			OperationID: "getConnectionSummary", Tag: "connections", Method: "GET", Path: "/connections/summary",
 			Permission: "authenticated", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
 			Class: "read", MaxBody: 0, Body: apihost.BodyNone, MediaType: "", Secret: false,
@@ -792,6 +1131,55 @@ func Bind(h Handlers) apihost.TagHandlers {
 				return out, nil
 			}),
 		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "previewSetConnectionManagedRoots", Tag: "connections", Method: "POST", Path: "/connections/{connectionId}/previews/update",
+			Permission: "connections.manage", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "read", MaxBody: 65536, Body: apihost.BodyJSON, MediaType: "application/json", Secret: false,
+		},
+			func() apihost.Input { return new(PreviewSetConnectionManagedRootsInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.PreviewSetConnectionManagedRoots(ctx, *in.(*PreviewSetConnectionManagedRootsInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("PreviewSetConnectionManagedRoots returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "previewUndoManagedRootsOperation", Tag: "connections", Method: "POST", Path: "/connections/operations/{operationId}/previews/undo",
+			Permission: "connections.manage", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "read", MaxBody: 0, Body: apihost.BodyNone, MediaType: "", Secret: false,
+		},
+			func() apihost.Input { return new(PreviewUndoManagedRootsOperationInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.PreviewUndoManagedRootsOperation(ctx, *in.(*PreviewUndoManagedRootsOperationInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("PreviewUndoManagedRootsOperation returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "setConnectionManagedRoots", Tag: "connections", Method: "PUT", Path: "/connections/{connectionId}/managed-roots",
+			Permission: "connections.manage", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "write", MaxBody: 65536, Body: apihost.BodyJSON, MediaType: "application/json", Secret: false,
+			Headers: []string{"Idempotency-Key"},
+		},
+			func() apihost.Input { return new(SetConnectionManagedRootsInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.SetConnectionManagedRoots(ctx, *in.(*SetConnectionManagedRootsInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("SetConnectionManagedRoots returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
 			OperationID: "setTakeoverAttestationMaxAge", Tag: "connections", Method: "PUT", Path: "/connections/{connectionId}/takeover-attestation/max-age",
 			Permission: "connections.takeover.attest", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
 			Class: "write", MaxBody: 1024, Body: apihost.BodyJSON, MediaType: "application/json", Secret: false,
@@ -820,6 +1208,22 @@ func Bind(h Handlers) apihost.TagHandlers {
 				}
 				if out == nil {
 					return nil, fmt.Errorf("StartTakeoverAttestation returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "undoManagedRootsOperation", Tag: "connections", Method: "POST", Path: "/connections/operations/{operationId}/undo",
+			Permission: "connections.manage", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "write", MaxBody: 32768, Body: apihost.BodyJSON, MediaType: "application/json", Secret: false,
+		},
+			func() apihost.Input { return new(UndoManagedRootsOperationInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.UndoManagedRootsOperation(ctx, *in.(*UndoManagedRootsOperationInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("UndoManagedRootsOperation returned no output and no error")
 				}
 				return out, nil
 			}),

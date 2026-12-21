@@ -457,15 +457,40 @@ message CheckResult {
   optional ConnectorError error = 3;
 }
 
+// A write or read family whose expected rights the connector actually judged on one root's DACL,
+// pass or miss (contract §8.4). No entry means the family was not checked there, never that it
+// holds. For R9 the root is the domain NC head and both the head DACL and the Deleted Objects
+// container were judged.
+message FamilyEvidence {
+  RightsFamily family = 1;
+  Guid root = 2;
+}
+
+// What the connector did with one managed root of the request (contract §8.4).
+enum RootOutcome {
+  ROOT_OUTCOME_UNSPECIFIED = 0;
+  ROOT_OUTCOME_EVALUATED = 1;
+  // A tier0 object: judged by V7, never evidence for a family.
+  ROOT_OUTCOME_TIER0_SKIPPED = 2;
+  // The DACL could not be read or parsed, or the run could not decide whether the root is tier0.
+  ROOT_OUTCOME_UNREADABLE = 3;
+  ROOT_OUTCOME_NOT_FOUND = 4;
+}
+
+message RootEvaluation {
+  Guid root = 1;
+  RootOutcome outcome = 2;
+}
+
 message VerificationCompleted {
   VerificationVerdict verdict = 1;
   repeated CheckResult checks = 2;
   google.protobuf.Timestamp completed_at = 3;
   uint32 finding_count = 4;
   uint32 tier0_member_count = 5;
-  // Whether this run, by itself, opens the connector's write gate: V7/EV3 PASS, or FAIL with
-  // overridable findings only (the server's Tier0Override decides those, contract §8.2). False for
-  // COULD_NOT_VERIFY, NOT_RUN or a FAILED verdict.
+  // Whether this run, by itself, opens the connector's write gate: true for a PASS verdict only.
+  // Admitting overridable findings is the server's Tier0Override decision and the write gate's
+  // (contract §8.2); a v7e.identity_in_root finding is admitted by neither.
   bool write_gate_openable = 6;
   // Contract v1.2 §8.3a (TM-D23 rule 8): the number of entries of the tier0_set_shrink record this
   // run wrote on the connector host (objects the previous epoch reported as designated or
@@ -479,6 +504,10 @@ message VerificationCompleted {
   // and rejects a run that lacks it, or carries the other directory kind, fail-closed
   // (client.ErrIdentityMissing / ErrIdentityMismatch). Identifiers only, never names.
   DirectoryIdentity directory_identity = 8;
+  // AD, contract §8.4: one entry per family and root judged.
+  repeated FamilyEvidence family_evidence = 9;
+  // AD, contract §8.4: exactly one entry per distinct managed root of the request.
+  repeated RootEvaluation root_evaluations = 10;
 }
 
 message VerifyConnectionResponse {

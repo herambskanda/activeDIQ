@@ -156,7 +156,8 @@ func StreamAD(ctx context.Context, d provider.RightsDirectory, epoch *EpochState
 		Verdict: res.Verdict, Checks: checks, CompletedAt: timestamppb.New(now()),
 		FindingCount: uint32(len(res.Findings)), Tier0MemberCount: uint32(len(res.Tier0Set)),
 		WriteGateOpenable: res.WriteGateOpenable, Tier0InputsDropped: dropped,
-		DirectoryIdentity: proto.Clone(directory).(*v1.DirectoryIdentity)}}})
+		DirectoryIdentity: proto.Clone(directory).(*v1.DirectoryIdentity),
+		FamilyEvidence:    res.FamilyEvidence, RootEvaluations: res.RootEvaluations}}})
 }
 
 func guidText(g *v1.Guid) string {
