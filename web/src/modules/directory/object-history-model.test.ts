@@ -5,6 +5,7 @@ import {
   changeHeadline,
   historyQueryOf,
   historyTypeOf,
+  isShownChange,
   memberCountsLine,
   type ObjectChange,
   readHistory,
@@ -54,7 +55,7 @@ describe("actorLine", () => {
     );
   });
   it("says who is not recorded for a native change and names no one", () => {
-    expect(actorLine(change())).toBe("who: not recorded (needs DC event collection, M3)");
+    expect(actorLine(change())).toBe("who: not recorded (needs DC event collection)");
     expect(actorLine(change({ actor: { kind: "someday" } }))).toContain("not recorded");
   });
 });
@@ -104,5 +105,19 @@ describe("readHistory", () => {
     expect(() => readHistory({ ...ok, items: "no" }, "t-1")).toThrow(MalformedObjectError);
     expect(() => readHistory({ ...ok, items: [{}] }, undefined)).toThrow(MalformedObjectError);
     expect(() => readHistory(null, undefined)).toThrow(MalformedObjectError);
+  });
+});
+
+describe("the sync's own bookkeeping", () => {
+  it("is never named as an edit, and a change of only that is not shown", () => {
+    const only = change({ changeKind: "edited", attributesChanged: ["attrRead"] });
+    expect(isShownChange(only)).toBe(false);
+    const mixed = change({ changeKind: "edited", attributesChanged: ["attrRead", "title"] });
+    expect(isShownChange(mixed)).toBe(true);
+    expect(changeHeadline(mixed)).toBe("Edited: title");
+    expect(isShownChange(change({ changeKind: "created", attributesChanged: [] }))).toBe(true);
+  });
+  it("never shows a milestone code", () => {
+    expect(actorLine(change())).not.toMatch(/\bM\d\b/);
   });
 });

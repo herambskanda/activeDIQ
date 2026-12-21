@@ -1,8 +1,15 @@
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 
+/** Tone is never colour alone: ok, warn and crit lead with a glyph. */
+const GLYPH: Partial<Record<NonNullable<ToastProps["tone"]>, string>> = {
+  ok: "✓",
+  warn: "⚠",
+  crit: "✕",
+};
+
 export interface ToastProps {
-  readonly tone?: "info" | "ok";
+  readonly tone?: "info" | "ok" | "warn" | "crit";
   readonly children: ReactNode;
   /** One follow-up on what just happened ("Undo", "Run details"). */
   readonly action?: { readonly label: string; readonly onAction: () => void };
@@ -47,6 +54,11 @@ export function Toast({
         if (from instanceof Element && !root.current?.contains(from)) cameFrom.current = from;
       }}
     >
+      {GLYPH[tone] !== undefined && (
+        <span className="diq-toast__glyph" aria-hidden="true">
+          {GLYPH[tone]}
+        </span>
+      )}
       <span className="diq-toast__text">{children}</span>
       {action ? (
         <button

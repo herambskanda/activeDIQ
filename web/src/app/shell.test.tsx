@@ -930,7 +930,9 @@ describe("T-1101 AC 2: request count and stale answers", () => {
     await typeQuery("");
     await act(async () => r.resolve?.(answer("First Person")));
     expect(document.body.textContent).not.toContain("First Person");
-    expect(document.body.querySelector('[role="option"]')).toBeNull();
+    // The empty palette offers pages, never the answer that came late.
+    const rows = [...document.body.querySelectorAll('[role="option"]')];
+    expect(rows.every((o) => o.textContent?.startsWith("Page"))).toBe(true);
   });
 
   it("ignores a late failure after the input was cleared", async () => {
@@ -1090,5 +1092,65 @@ describe("T-1101 AC 4: Show all N", () => {
     const row = document.querySelector<HTMLElement>('[role="option"]');
     await act(async () => row?.click());
     expect(window.location.pathname + window.location.search).toBe("/directory/users/u-x");
+  });
+});
+
+describe("narrow-window drawer", () => {
+  beforeEach(() => {
+    hasSession = true;
+    vi.stubGlobal("matchMedia", () => ({
+      matches: true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const menuButton = () =>
+    container.querySelector<HTMLButtonElement>(".diq-shell__header button[aria-expanded]");
+  const openDrawer = async () => {
+    await mount();
+    await act(async () => menuButton()?.click());
+    expect(menuButton()?.getAttribute("aria-expanded")).toBe("true");
+  };
+
+  it("takes focus on opening; Escape closes it and returns focus", async () => {
+    await openDrawer();
+    expect(document.activeElement?.closest(".diq-shell__rail")).not.toBeNull();
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(menuButton()?.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(menuButton());
+  });
+
+  it("closes when the path changes by any route", async () => {
+    await openDrawer();
+    await act(async () => container.querySelector<HTMLAnchorElement>(".diq-shell__brand")?.click());
+    expect(window.location.pathname).toBe("/");
+    expect(menuButton()?.getAttribute("aria-expanded")).toBe("false");
+  });
+});
+
+describe("old user-search bookmarks", () => {
+  it("sends /?q= to the user search, keeping the query", async () => {
+    hasSession = true;
+    window.history.replaceState(null, "", "/?q=ada%20l");
+    await mount();
+    expect(window.location.pathname + window.location.search).toBe("/directory/users?q=ada%20l");
+    expect(text()).toContain("Users screen");
+  });
+
+  it("does so after signing in first", async () => {
+    window.history.replaceState(null, "", "/?q=ada");
+    await mount();
+    await fill("Account name", "breakglass");
+    await fill("Password", "right");
+    await submit();
+    await fill("Authenticator code", "123456");
+    await submit();
+    expect(window.location.pathname + window.location.search).toBe("/directory/users?q=ada");
   });
 });

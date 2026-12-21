@@ -16,7 +16,14 @@ export const directoryModule: WebModule = {
       r.route({ path: `/directory/${kind}/*`, component: ObjectPage });
     }
     r.route({ path: SEARCH_PATH, component: SearchResultsPage });
-    r.nav({ id: "directory.users", label: t("navUsers"), route: USERS_PATH });
+    r.nav({
+      id: "directory.users",
+      label: t("navUsers"),
+      route: USERS_PATH,
+      section: "directory",
+      icon: "user",
+      order: 10,
+    });
     r.palette({
       id: "directory.search-users",
       label: t("paletteSearchUsers"),

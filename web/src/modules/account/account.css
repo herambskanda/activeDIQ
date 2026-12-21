@@ -1,0 +1,46 @@
+/* My profile: tokens only. */
+.ac-cards {
+  max-width: 60ch;
+}
+.ac-id {
+  display: flex;
+  align-items: center;
+  gap: var(--diq-space-4);
+  margin-bottom: var(--diq-space-4);
+}
+.ac-avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--diq-control) * 1.5);
+  height: calc(var(--diq-control) * 1.5);
+  background: var(--diq-signal-soft);
+  border: var(--diq-border) solid var(--diq-signal-border);
+  border-radius: var(--diq-radius-round);
+  color: var(--diq-signal-text);
+  font-weight: var(--diq-weight-semibold);
+}
+.ac-name {
+  margin: 0;
+  font-size: var(--diq-text-section);
+  font-weight: var(--diq-weight-semibold);
+}
+.ac-list {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: var(--diq-space-5);
+  margin: 0;
+}
+.ac-list dt,
+.ac-list dd {
+  padding: var(--diq-space-2) 0;
+  border-top: var(--diq-border) solid var(--diq-line);
+}
+.ac-list dt {
+  color: var(--diq-text-3);
+}
+.ac-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

@@ -199,13 +199,21 @@ export function mapHitToPaletteItem(hit: DirectorySearchHit): PaletteItem {
     ? hit.status.map(mapStatusChip).filter((c): c is PaletteChip => c !== undefined)
     : undefined;
 
+  // A name that is the DN (an object with no display name) is not shown again under it, and an
+  // identifier that only repeats the name adds nothing.
+  const name = objectName(hit);
+  const shown = (v: string | undefined) =>
+    v !== undefined && v.toLowerCase() === name.toLowerCase();
+  if (shown(identifier)) identifier = undefined;
+  const dn = hit.distinguishedName && !shown(hit.distinguishedName) ? hit.distinguishedName : "";
+
   const item: PaletteItem = {
     id: hit.objectId,
     typeTag,
-    name: objectName(hit),
+    name,
     ...(identifier ? { identifier } : {}),
     ...(disambiguator ? { disambiguator } : {}),
-    ...(hit.distinguishedName ? { dn: hit.distinguishedName } : {}),
+    ...(dn ? { dn } : {}),
     ...(hit.domain ? { domain: hit.domain } : {}),
     ...(chips && chips.length > 0 ? { chips } : {}),
   };
@@ -258,6 +266,18 @@ export function matchPages(
   return matched;
 }
 
+/** What an empty palette offers: the pages that are registered and reachable. */
+export function suggestedPages(
+  registeredPalette: readonly PaletteEntry[],
+  routes: readonly RouteSpec[],
+): PaletteGroup[] {
+  const items: PaletteItem[] = registeredPalette
+    .filter((entry) => matchRoute(routes, entry.route) !== undefined)
+    .slice(0, 5)
+    .map((entry) => ({ id: `page:${entry.id}`, typeTag: "Page", name: entry.label }));
+  return items.length === 0 ? [] : [{ id: "pages", label: "Pages", items }];
+}
+
 export function buildPaletteGroups(
   result: DirectorySearchResult,
   registeredPalette: readonly PaletteEntry[],
@@ -290,12 +310,13 @@ export function buildPaletteGroups(
     // Filter out items that already appear in the Exact group
     const items = g.items.filter((h) => h.matchClass !== "exact");
     if (items.length > 0) {
-      const total = g.count ?? (g.more ? items.length + 1 : undefined);
       groups.push({
         id: type,
         label: type.charAt(0).toUpperCase() + type.slice(1),
         items: items.slice(0, 5).map(mapHitToPaletteItem),
-        ...(total !== undefined ? { total } : {}),
+        // Only a count the server gave: an invented "shown + 1" is a wrong number.
+        ...(g.count !== undefined ? { total: g.count } : {}),
+        ...(g.count === undefined && g.more === true ? { more: true } : {}),
       });
     }
   }

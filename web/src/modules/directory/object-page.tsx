@@ -1,10 +1,19 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { objectName } from "../../app/object-name";
 import { api } from "../../api/client";
 import { formatDateTime } from "../../app/i18n";
 import { navigate, useLocation } from "../../app/location";
-import { Banner, Breadcrumb, Button, Chip, Skeleton, StatePanel, Tabs } from "../../ds/components";
+import {
+  Banner,
+  Button,
+  Card,
+  Chip,
+  PageHeader,
+  Skeleton,
+  StatePanel,
+  Tabs,
+} from "../../ds/components";
 import "./object-page.css";
 import { t } from "./messages";
 import {
@@ -12,6 +21,7 @@ import {
   defaultTabOf,
   type DirectoryObject,
   identityLine,
+  initialsOf,
   objectRouteOf,
   type ObjectTab,
   objectTabOf,
@@ -146,6 +156,12 @@ function Loaded({
     computers: { label: t("objKindComputers") },
     contacts: { label: t("objKindContacts") },
   };
+  const kindTag: Record<ObjectUrlKind, string> = {
+    users: t("objTypeUser"),
+    groups: t("objTypeGroup"),
+    computers: t("objTypeComputer"),
+    contacts: t("objTypeContact"),
+  };
   const first =
     kind === "groups"
       ? {
@@ -167,29 +183,41 @@ function Loaded({
         };
   return (
     <main className="diq-page">
-      <Breadcrumb
-        label={t("objBreadcrumb")}
-        items={[{ label: t("objDirectory") }, crumb[kind], { label: o.connection.name }]}
+      <PageHeader
+        breadcrumb={{
+          label: t("objBreadcrumb"),
+          items: [{ label: t("objDirectory") }, crumb[kind], { label: objectName(o) }],
+        }}
+        title={
+          <span className="obj-title">
+            <span className="obj-avatar" aria-hidden="true">
+              {initialsOf(objectName(o))}
+            </span>
+            <span className="obj-title__name">{objectName(o)}</span>
+            <span className="obj-kindtag">{kindTag[kind]}</span>
+          </span>
+        }
+        subtitle={identityLine(kind, o)}
       />
-      <header className="obj-head">
-        <h1 className="diq-page__title obj-head__title">{objectName(o)}</h1>
-        <p className="obj-head__line">{identityLine(kind, o)}</p>
-        <div className="obj-chips">
-          {o.enabled === true && <Chip tone="ok">{t("objEnabled")}</Chip>}
-          {o.enabled === false && <Chip tone="muted">{t("objDisabled")}</Chip>}
-          {o.locked === true && <Chip tone="warn">{t("objLockedChip")}</Chip>}
-          {deleted && <Chip tone="crit">{t("objDeletedChip")}</Chip>}
+      <Card>
+        <div className="obj-idblock">
+          <div className="obj-chips">
+            {o.enabled === true && <Chip tone="ok">{t("objEnabled")}</Chip>}
+            {o.enabled === false && <Chip tone="muted">{t("objDisabled")}</Chip>}
+            {o.locked === true && <Chip tone="warn">{t("objLockedChip")}</Chip>}
+            {deleted && <Chip tone="crit">{t("objDeletedChip")}</Chip>}
+          </div>
+          <Identifier label={t("objDn")} value={o.dn} what={t("objWhatDn")} />
+          <details className="obj-more">
+            <summary>{t("objMoreIds")}</summary>
+            <Identifier label={t("objGuid")} value={o.objectGuid} what={t("objWhatGuid")} />
+            {o.sid !== undefined && (
+              <Identifier label={t("objSid")} value={o.sid} what={t("objWhatSid")} />
+            )}
+          </details>
+          {o.ambiguous === true && <p className="diq-hint">{t("objAmbiguous")}</p>}
         </div>
-        <Identifier label={t("objDn")} value={o.dn} what={t("objWhatDn")} />
-        <details className="obj-more">
-          <summary>{t("objMoreIds")}</summary>
-          <Identifier label={t("objGuid")} value={o.objectGuid} what={t("objWhatGuid")} />
-          {o.sid !== undefined && (
-            <Identifier label={t("objSid")} value={o.sid} what={t("objWhatSid")} />
-          )}
-        </details>
-        {o.ambiguous === true && <p className="diq-hint">{t("objAmbiguous")}</p>}
-      </header>
+      </Card>
       <Banners object={o} />
       <Tabs
         label={t("objTabs")}
@@ -251,8 +279,7 @@ function Overview({
   return (
     <div className="obj-cards">
       {overviewRows(subject.kind, o).map((card) => (
-        <section key={card.title} className="obj-card" aria-label={card.title}>
-          <h2 className="obj-card__title">{card.title}</h2>
+        <Card key={card.title} title={card.title}>
           <dl className="obj-facts">
             {card.rows.map((r) => (
               <Fact key={r.label} label={r.label}>
@@ -260,7 +287,7 @@ function Overview({
               </Fact>
             ))}
           </dl>
-        </section>
+        </Card>
       ))}
       <RecentChanges client={client} subject={subject} onViewAll={onViewAll} />
     </div>
@@ -278,7 +305,7 @@ function Attributes({
 }) {
   if (deleted) return <StatePanel>{t("objAttributesGone")}</StatePanel>;
   return (
-    <section aria-label={t("objAttributesCaption")}>
+    <Card title={t("objAttributesCaption")}>
       <dl className="obj-facts">
         {attributeRows(kind, o).map((r) => (
           <Fact key={r.label} label={r.label}>
@@ -298,7 +325,7 @@ function Attributes({
         </Fact>
       </dl>
       <p className="obj-note">{t("objAttributesNote")}</p>
-    </section>
+    </Card>
   );
 }
 
@@ -306,7 +333,7 @@ function Fact({ label, children }: { readonly label: string; readonly children: 
   return (
     <>
       <dt>{label}</dt>
-      <dd>{children}</dd>
+      <dd>{typeof children === "string" ? breakAfterAt(children) : children}</dd>
     </>
   );
 }
@@ -351,4 +378,16 @@ function Identifier({
       </span>
     </span>
   );
+}
+
+/** A line break may fall after "@", so an address wraps between its name and domain and never mid-word. */
+function breakAfterAt(value: string): ReactNode {
+  const parts = value.split("@");
+  if (parts.length === 1) return value;
+  return parts.map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {i > 0 ? `@${part}` : part}
+    </Fragment>
+  ));
 }

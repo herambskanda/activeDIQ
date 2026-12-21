@@ -5,6 +5,7 @@ import { navigate, useLocation } from "../../app/location";
 import {
   Banner,
   Button,
+  Card,
   Chip,
   DataGrid,
   type DataGridColumn,
@@ -31,6 +32,7 @@ import { RowDetailPane } from "./row-detail";
 import { SubjectPicker } from "./subjects";
 import {
   ageFromSeconds,
+  categoryLabel,
   cellText,
   failureText,
   filtersTest,
@@ -252,7 +254,11 @@ function Banners({
       <Banner
         key={`hidden-${group.id}`}
         tone="info"
-        title={t("hiddenGroupTitle", { count: group.count, label: group.label })}
+        title={t("hiddenGroupTitle", {
+          count: group.count,
+          label: group.label,
+          stated: String(/\b(hidden|excluded)\b/.test(group.label)),
+        })}
         actions={
           canShow ? (
             <Button onClick={() => change({ showServiceAccounts: true })}>{t("show")}</Button>
@@ -309,7 +315,7 @@ function HistoryEmpty({
           {wider && <Button onClick={() => change({ days: 30 })}>{t("widenTo30")}</Button>}
           {hidden && (
             <Button onClick={() => change({ showServiceAccounts: true })}>
-              {t("showHidden", { label: hidden.label })}
+              {t("showHidden", { label: hidden.label.replace(/ hidden$/, "") })}
             </Button>
           )}
           {view.filters.length > 0 && (
@@ -678,17 +684,17 @@ export function ReportPage({ client = api }: { readonly client?: ApiClient }) {
     )?.meName;
     content = (
       <>
-        <h2 className="rp-title">{d.name}</h2>
         {alias !== undefined && <p className="diq-hint">{t("alsoKnownAs", { name: alias })}</p>}
         {run !== null && <RunStrip run={run} />}
-        {run !== null && <ReportActions client={client} definition={d} run={run} view={view} />}
         {needsSubjects(d) && (
-          <SubjectPicker
-            client={client}
-            kind={subjectKindOf(d)}
-            applied={view.subjects}
-            onRun={(subjects) => change({ subjects })}
-          />
+          <Card title={t("parameters")}>
+            <SubjectPicker
+              client={client}
+              kind={subjectKindOf(d)}
+              applied={view.subjects}
+              onRun={(subjects) => change({ subjects })}
+            />
+          </Card>
         )}
         {needsSubjects(d) && view.subjects.length === 0 ? (
           <StatePanel
@@ -737,5 +743,30 @@ export function ReportPage({ client = api }: { readonly client?: ApiClient }) {
       </>
     );
   }
-  return <ReportsFrame client={client}>{content}</ReportsFrame>;
+  return (
+    <ReportsFrame
+      client={client}
+      title={definition?.name}
+      subtitle={definition?.description}
+      crumbs={
+        definition === null
+          ? undefined
+          : [
+              {
+                label: categoryLabel(definition.category),
+                to: `/reports?category=${encodeURIComponent(definition.category)}`,
+              },
+              { label: definition.name },
+            ]
+      }
+      actions={
+        definition !== null &&
+        run !== null && (
+          <ReportActions client={client} definition={definition} run={run} view={view} />
+        )
+      }
+    >
+      {content}
+    </ReportsFrame>
+  );
 }

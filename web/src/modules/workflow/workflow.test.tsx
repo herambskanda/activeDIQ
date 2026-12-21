@@ -967,7 +967,7 @@ describe("module registration", () => {
       "/approvals",
     ]);
     expect(c.nav[0]).toMatchObject({ id: "workflow.requests", route: "/requests" });
-    expect(typeof c.nav[0]?.badge).toBe("function");
+    expect(typeof c.nav[0]?.useCount).toBe("function");
     expect(c.palette[0]?.route).toBe("/requests");
   });
 });

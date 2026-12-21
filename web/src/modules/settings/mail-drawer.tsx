@@ -125,13 +125,13 @@ export function MailDrawer({
       onClose={onClose}
       title={t("drawerTitle")}
       description={t("drawerDescription")}
-      closeLabel={t("cancel")}
+      closeLabel={t("close")}
     >
       <form className="st-form" onSubmit={submit} noValidate>
         <fieldset className="st-fields" disabled={saving}>
           <TextInput
             label={t("server")}
-            className="diq-mono"
+            className="st-host"
             value={form.host}
             error={problems.host}
             autoComplete="off"

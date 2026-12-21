@@ -1,24 +1,65 @@
-/* The sign-in screen: a centred auth card with the wordmark lockup above the heading. Tokens only. */
+/* The sign-in screen: the brand panel beside the auth card; one column on a narrow window. Tokens only. */
 .diq-auth {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
   min-height: 100vh;
-  padding: var(--diq-space-6) var(--diq-space-4);
   background: var(--diq-bg);
+}
+.diq-auth__hero {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--diq-space-5);
+  padding: var(--diq-space-8);
+  background: var(--diq-surface);
+  border-right: var(--diq-border) solid var(--diq-line);
+}
+.diq-auth__mark {
+  align-self: flex-start;
+  font-size: var(--diq-text-title);
+}
+.diq-auth__headline {
+  max-width: 18ch;
+  margin: 0;
+  font-size: var(--diq-text-hero);
+  font-weight: var(--diq-weight-semibold);
+  letter-spacing: var(--diq-tracking-title);
+  line-height: var(--diq-leading-tight);
+}
+.diq-auth__points {
+  display: grid;
+  gap: var(--diq-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--diq-text-2);
+}
+.diq-auth__points li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--diq-space-2);
+}
+.diq-auth__points .diq-icon {
+  margin-top: var(--diq-space-1);
+  color: var(--diq-signal-text);
+}
+.diq-auth__main {
+  display: grid;
+  place-items: center;
+  padding: var(--diq-space-5) var(--diq-space-4);
 }
 .diq-auth__panel {
   width: 100%;
-  max-width: 360px;
-  padding: var(--diq-space-7) var(--diq-space-6);
+  max-width: 420px;
+  padding: var(--diq-space-6);
   background: var(--diq-surface);
   border: var(--diq-border) solid var(--diq-line);
-  border-radius: var(--diq-radius-2);
+  border-radius: var(--diq-radius-3);
+  box-shadow: var(--diq-shadow-2);
 }
 .diq-auth__brand {
-  display: flex;
+  display: none;
   align-items: center;
-  justify-content: center;
   gap: var(--diq-space-2);
   margin-bottom: var(--diq-space-6);
 }
@@ -28,8 +69,6 @@
 }
 .diq-auth__panel .diq-page__title {
   margin: 0 0 var(--diq-space-5);
-  text-align: center;
-  font-size: var(--diq-text-section);
 }
 .diq-auth__fields {
   display: flex;
@@ -38,7 +77,21 @@
 }
 .diq-auth__panel form > p {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: var(--diq-space-2);
   margin: var(--diq-space-5) 0 0;
+}
+.diq-auth__panel form > p > .diq-btn {
+  min-height: var(--diq-row-comfortable);
+}
+@media (max-width: 899px) {
+  .diq-auth {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .diq-auth__hero {
+    display: none;
+  }
+  .diq-auth__brand {
+    display: flex;
+  }
 }

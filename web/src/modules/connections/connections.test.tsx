@@ -154,6 +154,25 @@ describe("list", () => {
     expect(text()).toContain("1 connection is being removed and not listed");
   });
 
+  it("says the domain controllers are not reported instead of 0 of 0", async () => {
+    answers["GET /connections/health"] = {
+      body: { items: [{ ...healthRow, state: "synced", dcReachable: 0, dcTotal: 0 }] },
+    };
+    answers["GET /connections"] = listed([listRow("active")]);
+    await show(<ConnectionsPage client={client} />);
+    expect(text()).toContain("Not reported");
+    expect(text()).not.toContain("0 of 0");
+  });
+
+  it("heads the status column Health, the word the detail uses", async () => {
+    answers["GET /connections/health"] = { body: { items: [healthRow] } };
+    answers["GET /connections"] = listed([listRow("active")]);
+    await show(<ConnectionsPage client={client} />);
+    const headers = [...host.querySelectorAll("thead th")].map((h) => h.textContent);
+    expect(headers).toContain("Health");
+    expect(headers).not.toContain("State");
+  });
+
   it("names the problem title on 403, with no retry", async () => {
     answers["GET /connections/health"] = problem(403, "You may not read connections");
     answers["GET /connections"] = listed();
@@ -387,6 +406,18 @@ describe("connector token", () => {
 });
 
 describe("detail", () => {
+  it("says suspended once, and does not claim 0 of 0 domain controllers", async () => {
+    answers["GET /auth/session"] = { body: { permissions: [] } };
+    answers[`GET /connections/${ID}`] = { body: connection({ state: "suspended" }) };
+    answers["GET /connections/health"] = {
+      body: { items: [{ ...healthRow, state: "suspended", dcReachable: 0, dcTotal: 0 }] },
+    };
+    await show(<ConnectionDetail id={ID} client={client} />);
+    expect(text().match(/Suspended/g)).toHaveLength(1);
+    expect(text()).toContain("Not reported");
+    expect(text()).not.toContain("0 of 0");
+  });
+
   it("shows what the API says about a draft", async () => {
     answers["GET /auth/session"] = { body: { permissions: [] } };
     answers[`GET /connections/${ID}`] = { body: connection() };
@@ -395,5 +426,17 @@ describe("detail", () => {
     expect(text()).toContain("Draft");
     expect(text()).toContain("Not read yet");
     expect(calls.map((c) => c.key)).not.toContain("GET /connections/health");
+  });
+
+  it("shows the credential reference short and muted, with the whole value kept", async () => {
+    answers["GET /auth/session"] = { body: { permissions: [] } };
+    answers[`GET /connections/${ID}`] = { body: connection() };
+    await show(<ConnectionDetail id={ID} client={client} />);
+    const short = document.querySelector<HTMLElement>(".cn-shortid");
+    expect(short?.getAttribute("title")).toBe("22222222-2222-4222-8222-222222222222");
+    expect(short?.querySelector("[aria-hidden]")?.textContent).toBe("22222222…");
+    expect(short?.querySelector(".diq-sr-only")?.textContent).toBe(
+      "22222222-2222-4222-8222-222222222222",
+    );
   });
 });

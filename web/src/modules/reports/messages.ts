@@ -98,6 +98,16 @@ export const catalogue = defineCatalogue("reports", {
 
   // library page
   libraryTitle: "Reports",
+  librarySub:
+    "Reports computed from the directory. Pick one to see its rows, export them or schedule it.",
+  tabsLabel: "Report areas",
+  tabLibrary: "Library",
+  reportCount: "{count, plural, one {# report} other {# reports}}",
+  libraryRun: "Run",
+  parameters: "Parameters",
+  schedulesSub: "Reports that run on their own and are sent to a list of people.",
+  schedulesCrumb: "Schedules",
+  breadcrumb: "Breadcrumb",
   loadingReports: "Loading reports",
   retry: "Retry",
   traceId: "Trace ID",
@@ -168,7 +178,8 @@ export const catalogue = defineCatalogue("reports", {
   unreachableDcsLabel: "Unreachable DCs",
   dcCoverageBody:
     "{missing, number} did not answer. Dates are the latest logon found, “at least”: no value from the {answered, number} that answered does not mean the account never logged on.",
-  hiddenGroupTitle: "{count, number} {label} hidden",
+  // `stated`: the server's label already says what was done ("… hidden", "… excluded (…)").
+  hiddenGroupTitle: "{count, number} {label}{stated, select, true {} other { hidden}}",
   show: "Show",
   paletteReports: "Reports",
   hiddenLockedBody: "This report does not show them. They are counted, not deleted.",
@@ -463,6 +474,8 @@ export const catalogue = defineCatalogue("reports", {
   detailNotifyOnly: "Only send if there is data: on",
   lastRunLine: "{outcome} · started {at}",
   outcomeSent: "Sent",
+  outcomeQueued: "Queued, not all sent yet",
+  outcomeRan: "Ran",
   outcomeNothing: "Ran, nothing to send",
   outcomePartly: "Partly failed",
   outcomeFailed: "Failed",
@@ -571,7 +584,7 @@ export const catalogue = defineCatalogue("reports", {
   showHidden: "Show {label}",
   emptyChecked:
     "{known, select, true {{count, number} objects were checked} other {The objects in scope were checked}}{hasAsOf, select, true { as of {at}} other {}}. None had a recorded change that matches.",
-  emptyHidden: " {count, number} {label} are hidden, not missing.",
+  emptyHidden: " Left out, not missing: {count, number} {label}.",
 });
 
 export const t = translator(catalogue);

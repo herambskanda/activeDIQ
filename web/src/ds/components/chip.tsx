@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 
-export type ChipTone = "ok" | "muted" | "warn" | "crit";
+export type ChipTone = "ok" | "muted" | "warn" | "crit" | "info" | "tier0";
 
-/** Warn and crit carry a glyph of their own shape, so the two never differ by colour alone. */
-const GLYPH: Partial<Record<ChipTone, string>> = { warn: "⚠", crit: "✕" };
+/** Warn, crit, info and tier0 carry a glyph of their own shape, so the two never differ by colour alone. */
+const GLYPH: Partial<Record<ChipTone, string>> = { warn: "⚠", crit: "✕", info: "i", tier0: "◆" };
 
 /** A status chip. The tone is never the only signal: the text always says the state, and warn / crit add a glyph. */
 export function Chip({

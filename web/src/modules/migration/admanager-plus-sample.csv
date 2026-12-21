@@ -1,0 +1,2 @@
+sAMAccountName,givenName,sn,displayName,department,telephoneNumber,OUName,memberOf,manager
+a.example,Alex,Example,Alex Example,Finance,555-0100,Finance,Finance-Staff,b.example

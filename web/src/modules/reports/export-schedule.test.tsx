@@ -618,6 +618,53 @@ describe("the schedules list and detail", () => {
     expect(text()).toContain("1 of 3 recipients failed. The others were delivered.");
   });
 
+  it("names the report in the list and the detail, not its id", async () => {
+    respond = ({ path }) =>
+      path === `/reports/schedules/${quiet.id}`
+        ? json(200, quiet)
+        : path === "/reports/schedules"
+          ? list([quiet, failing])
+          : undefined;
+    await mount(<SchedulesPage client={client()} />, `/reports/schedules/${quiet.id}`);
+    expect(find("a", "Logon activity")?.getAttribute("href")).toBe("/reports/usr-03?preset=recent");
+    expect(text()).not.toContain("usr-03");
+    const asked = calls.filter((c) => c.url.pathname.endsWith("/reports/definitions/usr-03"));
+    expect(asked.length).toBeLessThanOrEqual(2); // the list once and the detail once
+  });
+
+  it("falls back to the report id when the name cannot be read", async () => {
+    const gone = schedule({ definitionId: "usr-99" });
+    respond = ({ path }) => (path === "/reports/schedules" ? list([gone]) : undefined);
+    await mount(<SchedulesPage client={client()} />, "/reports/schedules");
+    expect(text()).toContain("usr-99");
+  });
+
+  it.each([
+    ["queued", "Queued, not all sent yet"],
+    ["sent", "Sent · started"],
+  ])("words the last run by its deliveries (%s)", async (state, words) => {
+    const s = schedule({
+      recipients: [
+        {
+          kind: "email",
+          address: "a@lab.test",
+          external: false,
+          formats: ["csv"],
+          delivery: delivery(state),
+        },
+      ],
+    });
+    respond = ({ path }) =>
+      path === `/reports/schedules/${s.id}`
+        ? json(200, s)
+        : path === "/reports/schedules"
+          ? list([s])
+          : undefined;
+    await mount(<SchedulesPage client={client()} />, `/reports/schedules/${s.id}`);
+    expect(text()).toContain(words);
+    if (state === "queued") expect(text()).not.toContain("Sent · started");
+  });
+
   it("says why a schedule is paused and that nothing is sent", async () => {
     respond = ({ path }) =>
       path === `/reports/schedules/${pausedOwner.id}`

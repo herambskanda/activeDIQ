@@ -308,6 +308,17 @@ describe("a report opens and runs without a Generate step", () => {
   });
 });
 
+describe("the viewer heading", () => {
+  it("is the report's name, under a breadcrumb back to the library", async () => {
+    await mount("/reports/usr-03?preset=recent", "report");
+    const headings = [...container.querySelectorAll("h1")].map((h) => h.textContent);
+    expect(headings).toEqual(["Logon activity"]);
+    const crumb = container.querySelector('nav[aria-label="Breadcrumb"] a');
+    expect(crumb?.textContent).toBe("Reports");
+    expect(crumb?.getAttribute("href")).toBe("/reports");
+  });
+});
+
 describe("states", () => {
   it("names the cause when the scope grants nothing", async () => {
     respond = ({ method, url }) =>
@@ -502,6 +513,32 @@ describe("states", () => {
     );
   });
 
+  it("says “hidden” once when the server's label already says it", async () => {
+    const label = "objects with only automatic updates hidden";
+    respond = ({ method, url }) =>
+      url.pathname.endsWith("/reports/runs") && method === "POST"
+        ? json(202, run({ hiddenGroups: [hidden({ label, count: 3 })] }))
+        : undefined;
+    await mount("/reports/usr-03?preset=inactive", "report");
+    expect(text()).toContain("3 objects with only automatic updates hidden");
+    expect(text()).not.toContain("hidden hidden");
+  });
+
+  it("does not repeat “hidden” on an empty change history", async () => {
+    const label = "probable service accounts hidden";
+    respond = ({ method, url }) => {
+      if (url.pathname.endsWith("/reports/definitions/usr-03"))
+        return json(200, { ...definition, dataset: "inventory.object_changes" });
+      if (url.pathname.endsWith("/reports/runs") && method === "POST")
+        return json(202, run({ rowCount: 0, hiddenGroups: [hidden({ label, count: 3 })] }));
+      return undefined;
+    };
+    await mount("/reports/usr-03?preset=inactive", "report");
+    expect(button("Show probable service accounts")).toBeDefined();
+    expect(text()).toContain("Left out, not missing: 3 probable service accounts hidden.");
+    expect(text()).not.toContain("hidden hidden");
+  });
+
   it("shows no hidden banner when nothing was hidden", async () => {
     await mount("/reports/usr-03?preset=inactive", "report");
     expect(text()).not.toContain("hidden");
@@ -585,6 +622,12 @@ describe("states", () => {
 });
 
 describe("the library", () => {
+  it("adds no “more” suffix to a report with a single other name", async () => {
+    await mount("/reports", "library");
+    expect(text()).toContain("Also known as: Recently Logged on Users");
+    expect(text()).not.toContain("more");
+  });
+
   it("lists reports by category with their ManageEngine names, and filters on the server", async () => {
     await mount("/reports", "library");
     expect(text()).toContain("Logon activity");
