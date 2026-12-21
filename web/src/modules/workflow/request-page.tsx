@@ -23,14 +23,9 @@ import {
 import { FailurePanel } from "./failure-panel";
 import { t } from "./messages";
 import { requestPath, REQUESTS_PATH } from "./paths";
+import { RequestTimeline } from "./timeline";
 import { effectText, isOpen, isPolled, isRunning, requestNumber, StateChip } from "./status";
-import {
-  type RequestAlert,
-  type RequestDecision,
-  type RequestDetail,
-  type RequestItem,
-  WorkflowError,
-} from "./types";
+import { type RequestAlert, type RequestDetail, type RequestItem, WorkflowError } from "./types";
 import { asWorkflowError, useAsync } from "./use-async";
 
 /** A running request re-reads itself so the page follows the result. */
@@ -184,22 +179,7 @@ function RequestView({
             </section>
           )}
           <WhyCard detail={d} />
-          <section className="wf-card">
-            <h2>{t("timelineTitle")}</h2>
-            <ol className="wf-timeline">
-              <li>
-                <strong>{t("timelineSubmitted", { by: r.requester.displayName })}</strong>
-                <span className="diq-mono wf-sub-line">{formatDateTime(r.submittedAt)}</span>
-              </li>
-              {d.decisions.map((e, i) => (
-                <li key={`${e.decidedAt}-${i}`}>
-                  <strong>{decisionTitle(e)}</strong>
-                  <span className="diq-mono wf-sub-line">{formatDateTime(e.decidedAt)}</span>
-                  {e.comment !== null && <span>{e.comment}</span>}
-                </li>
-              ))}
-            </ol>
-          </section>
+          <RequestTimeline detail={d} />
           <section className="wf-card">
             <h2>{t("auditTitle")}</h2>
             <p>
@@ -210,17 +190,6 @@ function RequestView({
       </div>
     </div>
   );
-}
-
-function decisionTitle(e: RequestDecision): string {
-  const by = e.decider.displayName;
-  return e.decision === "approve"
-    ? t("timelineApproved", { by })
-    : e.decision === "reject"
-      ? t("timelineRejected", { by })
-      : e.decision === "pass"
-        ? t("timelinePassed", { by })
-        : by;
 }
 
 /** The result line of a closed request. The counts of failed items are not in the contract, so none are shown. */

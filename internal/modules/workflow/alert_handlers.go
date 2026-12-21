@@ -104,20 +104,20 @@ func alertSettings(ctx context.Context, tx dbstore.Tx, tid tenant.ID) (api.Workf
 		return out, err
 	}
 	out.AlertsEnabled, out.NotifyAdmins, out.EmailEnabled = s.AlertsEnabled, s.NotifyAdmins, s.EmailEnabled
-	by, at, err := alerts.LastChange(ctx, tx, tid.String())
-	if err != nil || at == nil {
+	c, err := alerts.LastChange(ctx, tx, tid.String())
+	if err != nil || c == nil {
 		return out, err
 	}
-	names, err := authn.DisplayNames(ctx, tx, tid, []string{by})
+	names, err := authn.DisplayNames(ctx, tx, tid, []string{c.By})
 	if err != nil {
 		return out, err
 	}
-	actor, err := person(by, names)
+	actor, err := person(c.By, names)
 	if err != nil {
 		return out, err
 	}
-	out.LastChange = &api.WorkflowAlertSettingsChange{At: apitypes.NewTimestamp(*at),
-		ActorAccountID: actor.AccountID, ActorDisplayName: actor.DisplayName}
+	out.LastChange = &api.WorkflowAlertSettingsChange{At: apitypes.NewTimestamp(c.At),
+		ActorAccountID: actor.AccountID, ActorDisplayName: actor.DisplayName, Reduced: c.Reduced}
 	return out, nil
 }
 

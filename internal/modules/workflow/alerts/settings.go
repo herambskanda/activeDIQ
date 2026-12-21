@@ -66,8 +66,8 @@ func SetSettings(ctx context.Context, tx store.Tx, sink audit.Sink, notice Notic
 	if cur.Reduces(next) && !stepUp {
 		return ErrStepUp
 	}
-	if _, err := tx.Exec(ctx, `UPDATE public.workflow_alert_settings SET alerts_enabled = $2, notify_admins = $3, changed_by = $4, email_enabled = $5, changed_at = now()
-  WHERE tenant_id = $1::uuid`, tenantID, next.AlertsEnabled, next.NotifyAdmins, account, next.EmailEnabled); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE public.workflow_alert_settings SET alerts_enabled = $2, notify_admins = $3, changed_by = $4, email_enabled = $5, changed_at = now(), last_change_reduced = $6
+  WHERE tenant_id = $1::uuid`, tenantID, next.AlertsEnabled, next.NotifyAdmins, account, next.EmailEnabled, cur.Reduces(next)); err != nil {
 		return fmt.Errorf("workflow alerts: write settings: %w", err)
 	}
 	actor := authority.Chain{Requester: authority.Principal{ID: authority.PrincipalID(account), Kind: authority.Human}}
@@ -124,12 +124,25 @@ func (n Notice) send(ctx context.Context, tx store.Tx, eventID, tenantID, actor 
 	return err
 }
 
-// LastChange says who last changed the settings and when; at is nil while they were never changed.
-func LastChange(ctx context.Context, tx store.Tx, tenantID string) (by string, at *time.Time, err error) {
-	err = tx.QueryRow(ctx, `SELECT coalesce(changed_by, ''), changed_at FROM public.workflow_alert_settings WHERE tenant_id = $1::uuid`,
-		tenantID).Scan(&by, &at)
+// Change is the last settings change: who, when, and whether it told fewer people (the banner reads Reduced).
+type Change struct {
+	By      string
+	At      time.Time
+	Reduced bool
+}
+
+// LastChange is the last settings change, or nil while they were never changed.
+func LastChange(ctx context.Context, tx store.Tx, tenantID string) (*Change, error) {
+	var c Change
+	var at *time.Time
+	err := tx.QueryRow(ctx, `SELECT coalesce(changed_by, ''), changed_at, last_change_reduced FROM public.workflow_alert_settings WHERE tenant_id = $1::uuid`,
+		tenantID).Scan(&c.By, &at, &c.Reduced)
 	if err != nil && !store.IsNoRows(err) {
-		return "", nil, fmt.Errorf("workflow alerts: read last change: %w", err)
+		return nil, fmt.Errorf("workflow alerts: read last change: %w", err)
 	}
-	return by, at, nil
+	if at == nil {
+		return nil, nil
+	}
+	c.At = *at
+	return &c, nil
 }

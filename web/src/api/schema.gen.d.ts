@@ -6662,6 +6662,8 @@ export interface components {
             actorDisplayName: string;
             /** Format: date-time */
             at: string;
+            /** @description True when that change told fewer people (a switch turned off). The console shows the 14-day banner only for a reduction and only until a later change widens the settings again. Ids and names only, never a recipient address. */
+            reduced: boolean;
         };
         /** @description An empty or absent criterion means any. */
         WorkflowAppliesTo: {
