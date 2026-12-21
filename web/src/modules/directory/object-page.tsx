@@ -200,6 +200,7 @@ function Loaded({
         subtitle={identityLine(kind, o)}
       />
       <Card>
+        <div className="obj-idblock">
         <div className="obj-chips">
           {o.enabled === true && <Chip tone="ok">{t("objEnabled")}</Chip>}
           {o.enabled === false && <Chip tone="muted">{t("objDisabled")}</Chip>}
@@ -215,6 +216,7 @@ function Loaded({
           )}
         </details>
         {o.ambiguous === true && <p className="diq-hint">{t("objAmbiguous")}</p>}
+        </div>
       </Card>
       <Banners object={o} />
       <Tabs

@@ -36,6 +36,33 @@
 .diq-page > .diq-panel {
   margin-bottom: var(--diq-space-4);
 }
+.obj-idblock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--diq-space-3);
+}
+.obj-idblock .obj-chips,
+.obj-idblock .obj-id,
+.obj-idblock .obj-more {
+  margin: 0;
+}
+.obj-idblock .obj-id {
+  align-items: baseline;
+  gap: var(--diq-space-3);
+}
+.obj-idblock .obj-id .diq-mono {
+  min-width: 0;
+  font-size: var(--diq-text-table);
+}
+.obj-idblock .obj-more summary {
+  width: max-content;
+  color: var(--diq-text-3);
+  font-size: var(--diq-text-cap);
+  cursor: pointer;
+}
+.obj-idblock .obj-more[open] summary {
+  margin-block-end: var(--diq-space-2);
+}
 .obj-chips {
   display: flex;
   flex-wrap: wrap;

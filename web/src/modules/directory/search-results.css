@@ -25,3 +25,17 @@
 .sr-more a {
   color: var(--diq-signal-text);
 }
+.sr-filterbar {
+  margin: 0 0 var(--diq-space-3);
+  padding: var(--diq-space-3);
+  background: var(--diq-surface);
+  border: var(--diq-border) solid var(--diq-line);
+  border-radius: var(--diq-radius-2);
+}
+.sr-count {
+  margin: 0 0 var(--diq-space-2);
+  color: var(--diq-text-2);
+  font-family: var(--diq-font-mono);
+  font-size: var(--diq-text-cap);
+  font-variant-numeric: tabular-nums;
+}

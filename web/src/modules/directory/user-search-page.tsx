@@ -76,7 +76,7 @@ export function UserSearchPage({ client = api }: { readonly client?: ApiClient }
           items: [{ label: t("objDirectory") }, { label: t("objKindUsers") }],
         }}
       />
-      <form role="search" onSubmit={submit}>
+      <form role="search" className="sr-filterbar" onSubmit={submit}>
         <TextInput
           label={t("searchLabel")}
           inputRef={input}
@@ -186,7 +186,7 @@ function Answer({
   const to = from + users.length - 1;
   return (
     <>
-      <p className="diq-hint" role="status">
+      <p className="sr-count" role="status">
         {page === 1 && next === undefined
           ? t("usersFound", { count: users.length })
           : group?.count === undefined
