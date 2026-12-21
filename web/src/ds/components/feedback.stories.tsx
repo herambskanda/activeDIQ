@@ -2,7 +2,21 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 
 import "./components.css";
-import { Banner, Button, Chip, Kbd, Progress, StatePanel } from "./index";
+import {
+  Banner,
+  BulkBar,
+  Button,
+  Chip,
+  EmptyState,
+  ErrorState,
+  ImpactPreview,
+  Kbd,
+  NoAccessState,
+  NoMatchState,
+  NotFoundState,
+  Progress,
+  StatePanel,
+} from "./index";
 
 /** Fixture text: the reports state messages (reports-2a-flows.md §3). Real screens pass their own. */
 const meta: Meta = { title: "Design system/Feedback", parameters: { layout: "padded" } };
@@ -117,4 +131,38 @@ export const StatePanelWithActions: Story = {
       </div>
     );
   },
+};
+
+export const StatesKit: Story = {
+  render: () => (
+    <div>
+      <EmptyState title="No users yet">Connect a domain to see its users here.</EmptyState>
+      <NoMatchState onClear={() => {}}>No users match "zz". Try fewer filters.</NoMatchState>
+      <ErrorState onRetry={() => {}} details="DC dc-01 · LDAP 51 · trace 7f3a">
+        The directory did not answer. Nothing was changed.
+      </ErrorState>
+      <NoAccessState>Your role cannot see audit events. Ask an administrator for the Auditor role.</NoAccessState>
+      <NotFoundState>This user was deleted or never existed.</NotFoundState>
+    </div>
+  ),
+};
+
+export const BulkAndImpact: Story = {
+  render: () => (
+    <div style={{ display: "grid", gap: "var(--diq-space-4)" }}>
+      <BulkBar count={50} matching={5000} onSelectMatching={() => {}} onClear={() => {}}>
+        <Button>Disable 50 users</Button>
+      </BulkBar>
+      <ImpactPreview
+        title="Disable 12 users"
+        tone="crit"
+        items={[
+          { key: "a", label: "Accounts disabled", value: "12" },
+          { key: "b", label: "Tier 0 members", value: "2" },
+        ]}
+      >
+        Sessions end at next ticket renewal.
+      </ImpactPreview>
+    </div>
+  ),
 };

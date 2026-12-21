@@ -54,3 +54,6 @@ export {
 export { Card, type CardProps } from "./card";
 export { Icon, ICON_NAMES, type IconName, type IconProps } from "./icon";
 export { PageHeader, type PageHeaderProps } from "./page-header";
+export { BulkBar, type BulkBarProps } from "./bulk-bar";
+export { ImpactPreview, type ImpactItem } from "./impact-preview";
+export { EmptyState, ErrorState, NoAccessState, NoMatchState, NotFoundState } from "./states";
