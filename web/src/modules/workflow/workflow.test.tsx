@@ -964,6 +964,7 @@ describe("module registration", () => {
       "/requests",
       "/requests/*",
       "/automation/workflows",
+      "/approvals",
     ]);
     expect(c.nav[0]).toMatchObject({ id: "workflow.requests", route: "/requests" });
     expect(typeof c.nav[0]?.useCount).toBe("function");
@@ -1003,14 +1004,38 @@ describe("failed-change alert settings", () => {
           at: "2026-12-14T09:30:00Z",
           actorAccountId: "a",
           actorDisplayName: "Priya Raman",
+          reduced: false,
         },
       })),
     });
     await show(<AlertSettingsPage />, api, "/automation/workflows");
+    expect(text()).not.toContain("turned down");
     expect(box(/Alert the people involved/).checked).toBe(true);
     expect(box(/Alert workflow administrators/).checked).toBe(false);
     expect(text()).toContain("Priya Raman");
     expect(button("Save alert settings")?.disabled).toBe(true);
+  });
+
+  it("shows the reduction banner for 14 days and drops it after", async () => {
+    const reduced = (at: string) => ({
+      alertsEnabled: false,
+      notifyAdmins: true,
+      emailEnabled: true,
+      lastChange: { at, actorAccountId: "a", actorDisplayName: "Priya Raman", reduced: true },
+    });
+    await show(
+      <AlertSettingsPage />,
+      fakeApi({ getAlertSettings: vi.fn(async () => reduced(new Date().toISOString())) }),
+      "/automation/workflows",
+    );
+    expect(text()).toContain("Failed-change alerts were turned down");
+    expect(text()).toContain("Priya Raman");
+    await show(
+      <AlertSettingsPage />,
+      fakeApi({ getAlertSettings: vi.fn(async () => reduced("2020-01-01T00:00:00Z")) }),
+      "/automation/workflows",
+    );
+    expect(text()).not.toContain("turned down");
   });
 
   it("saves a widening change without a code", async () => {

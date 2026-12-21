@@ -187,7 +187,7 @@ func (r *Runner) SubmitDirectory(ctx context.Context, req Request) (Submission, 
 	}
 	row := directoryOpRow{Tenant: req.Tenant, ID: opID, Action: d.ID, Version: d.Version, Origin: req.Origin, Actor: req.Actor,
 		MaxObjects: req.MaxObjects, StepUpFresh: req.FreshStepUp, IdempotencyKey: req.IdempotencyKey, UndoOf: req.UndoOf,
-		UndoNeededApproval: req.UndoNeededApproval, LinkRef: req.LinkRef, Seed: seed}
+		UndoNeededApproval: req.UndoNeededApproval, LinkRef: req.LinkRef, RetryOf: req.RetryOf, Seed: seed}
 	if !d.SecretInput {
 		row.Input = req.Input
 	}
@@ -306,6 +306,9 @@ func (r *Runner) planAndRoute(ctx, pctx context.Context, t tenant.ID, opID strin
 		steps, err = act.Plan(pin.PlanCtx(ctx), PlanContext{Tx: tx, Facts: pin, Pins: pin.Pins(), Tenant: t, Actor: op.Chain, Templates: r.templateGate(op.Chain, t)}, input)
 		return err
 	})
+	if perr == nil && op.RetryOf != "" {
+		steps, perr = r.retryFilter(ctx, t, op, steps)
+	}
 	if perr == nil {
 		perr = u.checkPlan(steps)
 	}
@@ -780,7 +783,7 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, string(reason),
 				return err
 			}
 			if err := r.onHeld(ctx, tx, HeldOperation{Tenant: t, Operation: opID, Action: cur.Action, PlanHash: cur.PlanHash,
-				Hold: reason, Origin: cur.Origin, Chain: cur.Chain, LinkRef: cur.LinkRef, Items: sum.Items}, route.Ref); err != nil {
+				Hold: reason, Origin: cur.Origin, Chain: cur.Chain, LinkRef: cur.LinkRef, RetryOf: cur.RetryOf, Items: sum.Items}, route.Ref); err != nil {
 				return err
 			}
 			if err := r.onSpent(ctx, tx, t, opID, route.Ref, cur.Revision); err != nil {
@@ -792,6 +795,9 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, string(reason),
 			}
 			if cur.LinkRef != "" {
 				kv = append(kv, "link_ref", cur.LinkRef)
+			}
+			if cur.RetryOf != "" {
+				kv = append(kv, "retry_of", cur.RetryOf)
 			}
 			return r.emit(ctx, tx, ev(KindOperationHeld, audit.Success, string(reason), kv...))
 		}

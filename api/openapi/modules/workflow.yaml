@@ -1638,7 +1638,7 @@ components:
     WorkflowAlertSettingsChange:
       description: Who last changed the alert settings and when. Absent while they were never changed.
       type: object
-      required: [at, actorAccountId, actorDisplayName]
+      required: [at, actorAccountId, actorDisplayName, reduced]
       properties:
         at:
           type: string
@@ -1649,6 +1649,11 @@ components:
         actorDisplayName:
           type: string
           maxLength: 256
+        reduced:
+          type: boolean
+          description: >-
+            True when that change told fewer people (a switch turned off). The console shows the 14-day banner only for a reduction
+            and only until a later change widens the settings again. Ids and names only, never a recipient address.
     SetWorkflowAlertSettingsRequest:
       type: object
       required: [alertsEnabled, notifyAdmins, emailEnabled]

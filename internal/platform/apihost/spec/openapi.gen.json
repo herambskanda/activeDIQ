@@ -11024,12 +11024,17 @@
           "at": {
             "format": "date-time",
             "type": "string"
+          },
+          "reduced": {
+            "description": "True when that change told fewer people (a switch turned off). The console shows the 14-day banner only for a reduction and only until a later change widens the settings again. Ids and names only, never a recipient address.",
+            "type": "boolean"
           }
         },
         "required": [
           "at",
           "actorAccountId",
-          "actorDisplayName"
+          "actorDisplayName",
+          "reduced"
         ],
         "type": "object",
         "x-activediq-tag": "workflow"
