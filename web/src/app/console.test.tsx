@@ -74,7 +74,7 @@ describe("pages not built yet", () => {
   const { routes, nav } = collectContributions(webModules);
 
   it("registers no route and no menu entry for them", () => {
-    for (const path of ["/requests", "/directory/groups", "/settings/delegation"]) {
+    for (const path of ["/directory/groups", "/settings/delegation"]) {
       expect(matchRoute(routes, path)).toBeUndefined();
     }
     expect(nav.map((n) => n.label)).not.toContain("Groups");
@@ -91,7 +91,9 @@ describe("Home", () => {
     await mount("/");
     expect(h1()).toBe("Overview");
     const hrefs = [...container.querySelectorAll("main a")].map((a) => a.getAttribute("href"));
-    expect(hrefs).toEqual(["/directory/users", "/reports", "/reports/schedules", "/settings/mail"]);
+    expect([...hrefs].sort()).toEqual(
+      ["/directory/users", "/reports", "/reports/schedules", "/requests", "/settings/mail"].sort(),
+    );
     expect(container.querySelector("main")?.textContent).not.toContain("Under development");
   });
 });
